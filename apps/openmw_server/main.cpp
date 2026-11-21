@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 
@@ -17,6 +18,7 @@
 
 #include "../openmw/options.hpp"
 
+#include "asynclog.hpp"
 #include "crashtrace.hpp"
 #include "serverengine.hpp"
 
@@ -31,7 +33,9 @@ namespace
             "duration", bpo::value<double>()->default_value(0.0), "seconds to run, 0 for no limit")("walk",
             bpo::value<std::string>()->default_value(""), "drive the player along a test route (seyda-neen-balmora)")(
             "tick-log", bpo::value<std::string>()->default_value(""), "write one CSV row per tick to this file")(
-            "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines");
+            "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines")(
+            "test-players", bpo::value<int>()->default_value(1),
+            "players in the headless load test; each one after the first is a body walking a loop in another town");
         desc.add(server);
     }
 
@@ -106,6 +110,7 @@ namespace
         options.mTickRate = variables["tick-rate"].as<double>();
         options.mDurationSeconds = variables["duration"].as<double>();
         options.mWalkRoute = variables["walk"].as<std::string>();
+        options.mTestPlayers = variables["test-players"].as<int>();
         options.mTickLog = variables["tick-log"].as<std::string>();
         options.mReportIntervalSeconds = variables["report-interval"].as<double>();
         if (options.mTickRate <= 0)
@@ -148,6 +153,8 @@ namespace
         {
             if (!Misc::checkRequiredOSGPluginsArePresent())
                 return 1;
+            // From here on no log write blocks the tick.
+            OMWServer::AsyncLog asyncLog;
             engine->run();
         }
         return 0;
@@ -156,5 +163,14 @@ namespace
 
 int main(int argc, char** argv)
 {
+    // Info unless told otherwise; Verbose, the client default, floods the log
+    if (std::getenv("OPENMW_DEBUG_LEVEL") == nullptr)
+    {
+#ifdef _WIN32
+        _putenv_s("OPENMW_DEBUG_LEVEL", "INFO");
+#else
+        setenv("OPENMW_DEBUG_LEVEL", "INFO", 0);
+#endif
+    }
     return Debug::wrapApplication(&runApplication, argc, argv, "OpenMW-Server");
 }

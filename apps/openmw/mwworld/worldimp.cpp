@@ -277,6 +277,33 @@ namespace MWWorld
         mTimeManager->setup(mGlobalVariables);
     }
 
+    void World::addRemotePlayer(const MWWorld::Ptr& ptr)
+    {
+        const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+        if (!refNum.isSet())
+            throw std::logic_error("A remote player must be registered in the world model");
+        if (std::find(mRemotePlayers.begin(), mRemotePlayers.end(), refNum) == mRemotePlayers.end())
+            mRemotePlayers.push_back(refNum);
+    }
+
+    void World::removeRemotePlayer(const MWWorld::Ptr& ptr)
+    {
+        std::erase(mRemotePlayers, ptr.getCellRef().getRefNum());
+    }
+
+    std::vector<MWWorld::Ptr> World::getRemotePlayers() const
+    {
+        std::vector<MWWorld::Ptr> players;
+        players.reserve(mRemotePlayers.size());
+        for (const ESM::RefNum& refNum : mRemotePlayers)
+        {
+            MWWorld::Ptr ptr = mWorldModel.getPtr(refNum);
+            if (!ptr.isEmpty() && ptr.isInCell())
+                players.push_back(ptr);
+        }
+        return players;
+    }
+
     void World::startNewGame(bool bypass)
     {
         mGoToJail = false;

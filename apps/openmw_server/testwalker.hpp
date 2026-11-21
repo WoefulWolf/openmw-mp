@@ -1,14 +1,21 @@
 #ifndef OPENMW_SERVER_TESTWALKER_H
 #define OPENMW_SERVER_TESTWALKER_H
 
+#include <functional>
 #include <string>
 #include <vector>
 
 #include <osg/Vec2f>
 
+namespace MWWorld
+{
+    class Ptr;
+}
+
 namespace OMWServer
 {
-    /// Walks the player along exterior waypoints with normal movement, for headless load tests
+    /// Walks an actor along exterior waypoints with the engine's movement, as input would, for
+    /// headless load tests. The actor is kept alive: the tests measure streaming.
     class TestWalker
     {
     public:
@@ -17,14 +24,20 @@ namespace OMWServer
             std::string mName;
             std::string mStartCell;
             std::vector<osg::Vec2f> mWaypoints;
+            bool mLoop = false;
         };
+
+        using ActorSource = std::function<MWWorld::Ptr()>;
 
         /// False if the name is unknown
         static bool findRoute(const std::string& name, Route& route);
 
-        explicit TestWalker(Route route);
+        /// Square loop starting and ending at start
+        static Route makeLoop(std::string name, const osg::Vec2f& start, float side);
 
-        /// Call once per tick before mechanics
+        TestWalker(std::string label, Route route, ActorSource actor);
+
+        /// Once per tick before mechanics
         void update(float dt);
 
         void reportStatus() const;
@@ -34,8 +47,11 @@ namespace OMWServer
         std::size_t teleports() const { return mTeleports; }
 
     private:
+        std::string mLabel;
         Route mRoute;
+        ActorSource mActor;
         std::size_t mNext = 0;
+        std::size_t mLaps = 0;
         bool mFinished = false;
         float mProgressTimer = 0;
         osg::Vec2f mProgressMark;

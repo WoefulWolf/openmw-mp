@@ -256,6 +256,29 @@ namespace OMWServer
         mLuaWorker = std::make_unique<MWLua::Worker>(*mLuaManager);
     }
 
+    void ServerEngine::spawnTestPlayers()
+    {
+        // Far-apart towns so each player has its own grid
+        static const std::vector<std::string> towns = { "Balmora", "Caldera", "Ald-ruhn", "Pelagiad", "Suran",
+            "Maar Gan", "Gnisis", "Vivec", "Molag Mar", "Tel Mora", "Sadrith Mora", "Khuul", "Dagon Fel",
+            "Gnaar Mok", "Hla Oad", "Ebonheart" };
+        constexpr float loopSide = 12000.f; // about 1.5 cells, so every loop changes the grid
+
+        const int remote = std::min<int>(mOptions.mTestPlayers - 1, static_cast<int>(towns.size()));
+        for (int i = 0; i < remote; ++i)
+        {
+            const std::string name = "Test Player " + std::to_string(i + 2);
+            const ESM::RefNum refNum = mRemotePlayers.spawn(name, towns[i]);
+            const MWWorld::Ptr body = mRemotePlayers.find(refNum);
+            const osg::Vec3f start = body.getRefData().getPosition().asVec3();
+            mRemoteWalkers.emplace_back("player " + std::to_string(i + 2),
+                TestWalker::makeLoop("loop-" + towns[i], osg::Vec2f(start.x(), start.y()), loopSide),
+                [this, refNum] { return mRemotePlayers.find(refNum); });
+        }
+        if (remote > 0)
+            Log(Debug::Info) << "Spawned " << remote << " remote test players";
+    }
+
     void ServerEngine::executeLocalScripts()
     {
         MWWorld::LocalScripts& localScripts = mWorld->getLocalScripts();
@@ -321,8 +344,14 @@ namespace OMWServer
 
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::Server);
-                if (mWalker && running)
-                    mWalker->update(dt);
+                if (running)
+                {
+                    if (mWalker)
+                        mWalker->update(dt);
+                    for (TestWalker& walker : mRemoteWalkers)
+                        walker.update(dt);
+                    mRemotePlayers.updateGrids();
+                }
             }
 
             {
@@ -391,7 +420,9 @@ namespace OMWServer
                 throw std::runtime_error("Unknown walk route: " + mOptions.mWalkRoute);
             if (mCellName.empty())
                 mCellName = route.mStartCell;
-            mWalker.emplace(std::move(route));
+            mWalker.emplace("player 1", std::move(route), [] {
+                return MWBase::Environment::get().getWorld()->getPlayerPtr();
+            });
         }
 
         prepare();
@@ -405,6 +436,8 @@ namespace OMWServer
             // The walk measures streaming, and a level-1 character on the Bitter Coast won't last
             mWorld->toggleGodMode();
         }
+        spawnTestPlayers();
+
         // The first tick sets up weather, time and scripts (50 to 90 ms); run it before
         // reporting ready and before ticks are measured.
         {
@@ -470,12 +503,14 @@ namespace OMWServer
                 mTickStats->reportWindow();
                 if (mWalker)
                     mWalker->reportStatus();
+                for (const TestWalker& walker : mRemoteWalkers)
+                    walker.reportStatus();
                 nextReport = now
                     + std::chrono::duration_cast<Clock::duration>(
                         std::chrono::duration<double>(mOptions.mReportIntervalSeconds));
             }
 
-            if (mWalker && mWalker->finished())
+            if (mWalker && mWalker->finished() && mRemoteWalkers.empty())
                 break;
             if (mOptions.mDurationSeconds > 0
                 && now - start >= std::chrono::duration<double>(mOptions.mDurationSeconds))

@@ -17,6 +17,7 @@
 #include "../openmw/mwbase/environment.hpp"
 
 #include "cellownership.hpp"
+#include "remoteplayers.hpp"
 #include "testwalker.hpp"
 #include "tickstats.hpp"
 
@@ -110,6 +111,7 @@ namespace OMWServer
         double mTickRate = 30.0;
         double mDurationSeconds = 0; // 0: until stopped or the walk finishes
         std::string mWalkRoute;
+        int mTestPlayers = 1; // headless load test, the engine's player included
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };
@@ -142,6 +144,7 @@ namespace OMWServer
         void executeLocalScripts();
         std::vector<ESM::RefId> activeCellIds() const;
         std::size_t activeActorCount() const;
+        void spawnTestPlayers();
 
         Files::ConfigurationManager& mCfgMgr;
         MWBase::Environment mEnvironment;
@@ -185,6 +188,8 @@ namespace OMWServer
 
         CellOwnership mCellOwnership;
         std::optional<TestWalker> mWalker;
+        RemotePlayers mRemotePlayers;
+        std::vector<TestWalker> mRemoteWalkers;
         std::optional<TickStats> mTickStats;
     };
 }

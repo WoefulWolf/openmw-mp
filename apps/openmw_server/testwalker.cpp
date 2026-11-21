@@ -21,6 +21,19 @@ namespace OMWServer
         constexpr float stuckInterval = 3.f; // seconds
         constexpr float stuckDistance = 64.f;
         constexpr float unstickStep = 384.f;
+
+        void keepAlive(const MWWorld::Ptr& actor)
+        {
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (stats.isDead())
+                return;
+            MWMechanics::DynamicStat<float> health = stats.getHealth();
+            health.setCurrent(health.getModified());
+            stats.setHealth(health);
+            MWMechanics::DynamicStat<float> fatigue = stats.getFatigue();
+            fatigue.setCurrent(fatigue.getModified());
+            stats.setFatigue(fatigue);
+        }
     }
 
     bool TestWalker::findRoute(const std::string& name, Route& route)
@@ -44,57 +57,85 @@ namespace OMWServer
         return false;
     }
 
-    TestWalker::TestWalker(Route route)
-        : mRoute(std::move(route))
+    TestWalker::Route TestWalker::makeLoop(std::string name, const osg::Vec2f& start, float side)
+    {
+        Route route;
+        route.mName = std::move(name);
+        route.mWaypoints = {
+            start + osg::Vec2f(side, 0.f),
+            start + osg::Vec2f(side, side),
+            start + osg::Vec2f(0.f, side),
+            start,
+        };
+        route.mLoop = true;
+        return route;
+    }
+
+    TestWalker::TestWalker(std::string label, Route route, ActorSource actor)
+        : mLabel(std::move(label))
+        , mRoute(std::move(route))
+        , mActor(std::move(actor))
     {
     }
 
     void TestWalker::reportStatus() const
     {
-        MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
-        if (player.isEmpty() || !player.isInCell())
+        const MWWorld::Ptr actor = mActor();
+        if (actor.isEmpty() || !actor.isInCell())
+        {
+            Log(Debug::Info) << "walker " << mLabel << ": not in a cell";
             return;
-        const osg::Vec3f position = player.getRefData().getPosition().asVec3();
-        const MWWorld::Cell& cell = *player.getCell()->getCell();
-        Log(Debug::Info) << "walker: at (" << static_cast<int>(position.x()) << ", " << static_cast<int>(position.y())
-                         << ", " << static_cast<int>(position.z()) << ") in cell (" << cell.getGridX() << ", "
-                         << cell.getGridY() << "), heading for waypoint " << mNext << ", unstick teleports "
-                         << mTeleports
-                         << (player.getClass().getCreatureStats(player).isDead() ? ", DEAD" : "");
+        }
+        const osg::Vec3f position = actor.getRefData().getPosition().asVec3();
+        const MWWorld::Cell& cell = *actor.getCell()->getCell();
+        Log(Debug::Info) << "walker " << mLabel << ": at (" << static_cast<int>(position.x()) << ", "
+                         << static_cast<int>(position.y()) << ", " << static_cast<int>(position.z()) << ") in cell ("
+                         << cell.getGridX() << ", " << cell.getGridY() << "), waypoint " << mNext << ", laps "
+                         << mLaps << ", unstick teleports " << mTeleports
+                         << (actor.getClass().getCreatureStats(actor).isDead() ? ", DEAD" : "");
     }
 
     void TestWalker::update(float dt)
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
-        MWWorld::Ptr player = world.getPlayerPtr();
-        if (mFinished || player.isEmpty() || !player.isInCell() || !player.getCell()->isExterior())
+        const MWWorld::Ptr actor = mActor();
+        if (mFinished || actor.isEmpty() || !actor.isInCell() || !actor.getCell()->isExterior())
             return;
 
-        MWMechanics::Movement& movement = player.getClass().getMovementSettings(player);
-        const osg::Vec3f position = player.getRefData().getPosition().asVec3();
+        keepAlive(actor);
+
+        MWMechanics::Movement& movement = actor.getClass().getMovementSettings(actor);
+        const osg::Vec3f position = actor.getRefData().getPosition().asVec3();
         const osg::Vec2f here(position.x(), position.y());
 
         while (mNext < mRoute.mWaypoints.size() && (mRoute.mWaypoints[mNext] - here).length() < arrivalRadius)
         {
-            Log(Debug::Info) << "walker: reached waypoint " << mNext << " of " << mRoute.mName;
+            Log(Debug::Info) << "walker " << mLabel << ": reached waypoint " << mNext << " of " << mRoute.mName;
             ++mNext;
+            if (mNext >= mRoute.mWaypoints.size() && mRoute.mLoop)
+            {
+                mNext = 0;
+                ++mLaps;
+                break;
+            }
         }
         if (mNext >= mRoute.mWaypoints.size())
         {
             mFinished = true;
             movement.mPosition[1] = 0;
-            Log(Debug::Info) << "walker: finished " << mRoute.mName << " with " << mTeleports << " unstick teleports";
+            Log(Debug::Info) << "walker " << mLabel << ": finished " << mRoute.mName << " with " << mTeleports
+                             << " unstick teleports";
             return;
         }
 
         const osg::Vec2f toTarget = mRoute.mWaypoints[mNext] - here;
         const float yaw = std::atan2(toTarget.x(), toTarget.y());
-        world.rotateObject(player, osg::Vec3f(0.f, 0.f, yaw), MWBase::RotationFlag_none);
+        world.rotateObject(actor, osg::Vec3f(0.f, 0.f, yaw), MWBase::RotationFlag_none);
 
         movement.mPosition[0] = 0;
         movement.mPosition[1] = 1;
         movement.mPosition[2] = 0;
-        player.getClass().getCreatureStats(player).setMovementFlag(MWMechanics::CreatureStats::Flag_Run, true);
+        actor.getClass().getCreatureStats(actor).setMovementFlag(MWMechanics::CreatureStats::Flag_Run, true);
 
         // The engine's movement can wedge on rocks and fences; step past them
         if (!mHasMark)
@@ -115,15 +156,13 @@ namespace OMWServer
             const float reach = unstickStep * static_cast<float>(mConsecutiveStuck);
             const osg::Vec2f step = here + direction * reach;
             const float ground = world.getTerrainHeightAt(
-                osg::Vec3f(step.x(), step.y(), 0.f), player.getCell()->getCell()->getWorldSpace());
+                osg::Vec3f(step.x(), step.y(), 0.f), actor.getCell()->getCell()->getWorldSpace());
             const osg::Vec3f target(step.x(), step.y(), std::max(ground, position.z()) + 128.f + reach);
-            // As SetPos does: moveObject alone leaves the physics body behind
-            const MWWorld::Ptr moved = world.moveObjectBy(player, target - position, false);
+            // Like SetPos: moveObjectBy also moves the physics body, or the next step puts it back
+            world.moveObjectBy(actor, target - position, false);
             ++mTeleports;
-            const osg::Vec3f after = moved.getRefData().getPosition().asVec3();
-            Log(Debug::Info) << "walker: stuck at (" << position.x() << ", " << position.y() << ", " << position.z()
-                             << "), stepped to (" << target.x() << ", " << target.y() << ", " << target.z() << "), now ("
-                             << after.x() << ", " << after.y() << ", " << after.z() << ")";
+            Log(Debug::Verbose) << "walker " << mLabel << ": stuck at (" << position.x() << ", " << position.y()
+                                << "), stepped " << reach;
         }
         else
             mConsecutiveStuck = 0;

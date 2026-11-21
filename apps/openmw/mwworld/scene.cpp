@@ -575,6 +575,89 @@ namespace MWWorld
         }
     }
 
+    bool Scene::isInLocalGrid(const CellStore& cell) const
+    {
+        if (mCurrentCell == nullptr)
+            return false;
+        if (!mCurrentCell->isExterior())
+            return &cell == mCurrentCell;
+        const MWWorld::Cell& c = *cell.getCell();
+        return c.isExterior() && c.getWorldSpace() == mCurrentCell->getCell()->getWorldSpace()
+            && std::abs(c.getGridX() - mCurrentGridCenter.x()) <= mHalfGridSize
+            && std::abs(c.getGridY() - mCurrentGridCenter.y()) <= mHalfGridSize;
+    }
+
+    bool Scene::isInRemoteGrid(const CellStore& cell) const
+    {
+        const MWWorld::Cell& c = *cell.getCell();
+        if (!c.isExterior())
+            return false;
+        for (const ESM::ExteriorCellLocation& center : mRemoteGridCenters)
+        {
+            const int radius = isEsm4Ext(center.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
+            if (center.mWorldspace == c.getWorldSpace() && std::abs(c.getGridX() - center.mX) <= radius
+                && std::abs(c.getGridY() - center.mY) <= radius)
+                return true;
+        }
+        return false;
+    }
+
+    void Scene::setRemoteGridCenters(std::vector<ESM::ExteriorCellLocation> centers)
+    {
+        if (centers == mRemoteGridCenters)
+            return;
+        mRemoteGridCenters = std::move(centers);
+
+        auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+        for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
+        {
+            CellStore* cell = *iter++;
+            if (!isInLocalGrid(*cell) && !isInRemoteGrid(*cell))
+                unloadCell(cell, navigatorUpdateGuard.get());
+        }
+        navigatorUpdateGuard.reset();
+        std::erase_if(mDeferredLoads, [&](const DeferredCellLoad& load) {
+            CellStore& cell = mWorld.getWorldModel().getExterior(load.mLocation);
+            return !isInLocalGrid(cell) && !isInRemoteGrid(cell);
+        });
+
+        loadRemoteGrids();
+    }
+
+    void Scene::loadRemoteGrids()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const MWWorld::Ptr player = mWorld.getPlayerPtr();
+        const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
+        for (const ESM::ExteriorCellLocation& center : mRemoteGridCenters)
+        {
+            const int radius = isEsm4Ext(center.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
+            std::vector<std::pair<int, int>> positions;
+            iterateOverCellsAround(center.mX, center.mY, radius, [&](int x, int y) { positions.emplace_back(x, y); });
+            sortCellsToLoad(center.mX, center.mY, positions);
+            for (const auto& [x, y] : positions)
+            {
+                const ESM::ExteriorCellLocation location(x, y, center.mWorldspace);
+                if (isCellInCollection(location, mActiveCells))
+                    continue;
+                if (std::any_of(mDeferredLoads.begin(), mDeferredLoads.end(),
+                        [&](const DeferredCellLoad& load) { return load.mLocation == location; }))
+                    continue;
+                CellStore& cell = mWorld.getWorldModel().getExterior(location);
+                if (mIncrementalLoading && (x != center.mX || y != center.mY))
+                {
+                    preloadCell(cell);
+                    mDeferredLoads.push_back(DeferredCellLoad{ location, true, now });
+                    continue;
+                }
+                auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+                loadCell(cell, MWBase::Environment::get().getWindowManager()->getLoadingScreen(), true, playerPos,
+                    navigatorUpdateGuard.get());
+                mNavigator.update(playerPos, navigatorUpdateGuard.get());
+            }
+        }
+    }
+
     void Scene::clear()
     {
         mDeferredLoads.clear();
@@ -674,10 +757,10 @@ namespace MWWorld
             {
                 const auto dx = std::abs(playerCellX - cell->getCell()->getGridX());
                 const auto dy = std::abs(playerCellY - cell->getCell()->getGridY());
-                if (dx > halfGridSize || dy > halfGridSize)
+                if ((dx > halfGridSize || dy > halfGridSize) && !isInRemoteGrid(*cell))
                     unloadCell(cell, navigatorUpdateGuard.get());
             }
-            else
+            else if (!isInRemoteGrid(*cell))
                 unloadCell(cell, navigatorUpdateGuard.get());
         }
 
@@ -744,6 +827,9 @@ namespace MWWorld
         mNavigator.update(pos, navigatorUpdateGuard.get());
 
         navigatorUpdateGuard.reset();
+
+        // Queuing the local grid dropped the remote grids' pending cells.
+        loadRemoteGrids();
 
         CellStore& current = mWorld.getWorldModel().getExterior(playerCellIndex);
         MWBase::Environment::get().getWindowManager()->changeCell(&current);
@@ -1014,9 +1100,9 @@ namespace MWWorld
         for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
         {
             auto* cellToUnload = *iter++;
-            unloadCell(cellToUnload, navigatorUpdateGuard.get());
+            if (!isInRemoteGrid(*cellToUnload))
+                unloadCell(cellToUnload, navigatorUpdateGuard.get());
         }
-        assert(mActiveCells.empty());
 
         loadingListener->setProgressRange(cell.count());
 

@@ -1,8 +1,10 @@
 set(OPENMW_SERVER_SOURCES
     main.cpp
     crashtrace.cpp
+    asynclog.cpp
     serverengine.cpp
     cellownership.cpp
+    remoteplayers.cpp
     tickstats.cpp
     testwalker.cpp
     headless/headlesscontext.cpp
@@ -12,7 +14,9 @@ set(OPENMW_SERVER_SOURCES
 set(OPENMW_SERVER_HEADERS
     serverengine.hpp
     crashtrace.hpp
+    asynclog.hpp
     cellownership.hpp
+    remoteplayers.hpp
     tickstats.hpp
     testwalker.hpp
     headless/headlesscontext.hpp

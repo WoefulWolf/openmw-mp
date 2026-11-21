@@ -143,6 +143,9 @@ namespace MWWorld
         bool mIdsRebuilt{};
 
         // not implemented
+        // By RefNum so they survive cell moves
+        std::vector<ESM::RefNum> mRemotePlayers;
+
         World(const World&) = delete;
         World& operator=(const World&) = delete;
 
@@ -241,6 +244,10 @@ namespace MWWorld
         Player& getPlayer() override;
         MWWorld::Ptr getPlayerPtr() override;
         MWWorld::ConstPtr getPlayerConstPtr() const override;
+
+        void addRemotePlayer(const MWWorld::Ptr& ptr) override;
+        void removeRemotePlayer(const MWWorld::Ptr& ptr) override;
+        std::vector<MWWorld::Ptr> getRemotePlayers() const override;
 
         MWWorld::ESMStore& getStore() override { return mStore; }
 

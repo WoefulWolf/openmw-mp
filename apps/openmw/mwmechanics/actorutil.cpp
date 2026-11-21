@@ -1,8 +1,13 @@
 #include "actorutil.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/player.hpp"
 
@@ -40,5 +45,33 @@ namespace MWMechanics
         const MagicEffects& magicEffects = actor.getClass().getCreatureStats(actor).getMagicEffects();
         return (magicEffects.getOrDefault(ESM::MagicEffect::Invisibility).getMagnitude() > 0)
             || (magicEffects.getOrDefault(ESM::MagicEffect::Chameleon).getMagnitude() >= 75);
+    }
+
+    PlayerAnchors::PlayerAnchors()
+    {
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const auto add = [&](const MWWorld::Ptr& ptr) {
+            if (!ptr.isEmpty() && ptr.isInCell())
+                mAnchors.push_back(Anchor{ ptr.getCell()->getCell()->getWorldSpace(),
+                    ptr.getRefData().getPosition().asVec3() });
+        };
+        add(world->getPlayerPtr());
+        for (const MWWorld::Ptr& remote : world->getRemotePlayers())
+            add(remote);
+    }
+
+    float PlayerAnchors::distanceSqToNearest(const MWWorld::Ptr& actor) const
+    {
+        float nearest = std::numeric_limits<float>::max();
+        if (!actor.isInCell())
+            return nearest;
+        const ESM::RefId worldspace = actor.getCell()->getCell()->getWorldSpace();
+        const osg::Vec3f position = actor.getRefData().getPosition().asVec3();
+        for (const Anchor& anchor : mAnchors)
+        {
+            if (anchor.mWorldspace == worldspace)
+                nearest = std::min(nearest, (anchor.mPosition - position).length2());
+        }
+        return nearest;
     }
 }

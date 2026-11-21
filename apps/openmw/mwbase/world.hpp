@@ -158,6 +158,12 @@ namespace MWBase
         virtual MWWorld::Ptr getPlayerPtr() = 0;
         virtual MWWorld::ConstPtr getPlayerConstPtr() const = 0;
 
+        /// Multiplayer: remote player bodies; the world simulates around them too
+        virtual void addRemotePlayer(const MWWorld::Ptr& ptr) = 0;
+        virtual void removeRemotePlayer(const MWWorld::Ptr& ptr) = 0;
+        /// Only those currently in a cell
+        virtual std::vector<MWWorld::Ptr> getRemotePlayers() const = 0;
+
         virtual MWWorld::ESMStore& getStore() = 0;
         virtual const MWWorld::ESMStore& getStore() const = 0;
 
