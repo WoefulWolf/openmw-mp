@@ -1,0 +1,160 @@
+#include <filesystem>
+#include <set>
+
+#include <boost/program_options/options_description.hpp>
+#include <boost/program_options/variables_map.hpp>
+
+#include <osg/Notify>
+
+#include <components/debug/debugging.hpp>
+#include <components/fallback/fallback.hpp>
+#include <components/fallback/validate.hpp>
+#include <components/files/configurationmanager.hpp>
+#include <components/misc/osgpluginchecker.hpp>
+#include <components/platform/platform.hpp>
+#include <components/settings/settings.hpp>
+#include <components/version/version.hpp>
+
+#include "../openmw/options.hpp"
+
+#include "crashtrace.hpp"
+#include "serverengine.hpp"
+
+namespace
+{
+    namespace bpo = boost::program_options;
+
+    void addServerOptions(bpo::options_description& desc)
+    {
+        bpo::options_description server("Server");
+        server.add_options()("tick-rate", bpo::value<double>()->default_value(30.0), "simulation ticks per second")(
+            "duration", bpo::value<double>()->default_value(0.0), "seconds to run, 0 for no limit")("walk",
+            bpo::value<std::string>()->default_value(""), "drive the player along a test route (seyda-neen-balmora)")(
+            "tick-log", bpo::value<std::string>()->default_value(""), "write one CSV row per tick to this file")(
+            "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines");
+        desc.add(server);
+    }
+
+    bool parseOptions(int argc, char** argv, OMWServer::ServerEngine& engine, Files::ConfigurationManager& cfgMgr)
+    {
+        bpo::options_description desc = OpenMW::makeOptionsDescription();
+        addServerOptions(desc);
+        bpo::variables_map variables;
+        Files::parseArgs(argc, argv, variables, desc);
+        bpo::notify(variables);
+
+        if (variables.count("help"))
+        {
+            Debug::getRawStdout() << desc << std::endl;
+            return false;
+        }
+        if (variables.count("version"))
+        {
+            Debug::getRawStdout() << Version::getOpenmwVersionDescription() << std::endl;
+            return false;
+        }
+
+        cfgMgr.processPaths(variables, std::filesystem::current_path());
+        cfgMgr.readConfiguration(variables, desc);
+        Debug::setupLogging(cfgMgr.getLogPath(), "OpenMW-Server");
+        Log(Debug::Info) << Version::getOpenmwVersionDescription() << " (headless server)";
+        Settings::Manager::load(cfgMgr);
+
+        const std::string encoding(variables["encoding"].as<std::string>());
+        engine.setEncoding(ToUTF8::calculateEncoding(encoding));
+
+        // Before data dirs, which include its vfs folder
+        engine.setResourceDir(variables["resources"].as<Files::MaybeQuotedPath>().u8string());
+
+        Files::PathContainer dataDirs(asPathContainer(variables["data"].as<Files::MaybeQuotedPathContainer>()));
+        Files::PathContainer::value_type local(
+            variables["data-local"].as<Files::MaybeQuotedPathContainer::value_type>().u8string());
+        if (!local.empty())
+            dataDirs.push_back(std::move(local));
+        cfgMgr.filterOutNonExistingPaths(dataDirs);
+        engine.setDataDirs(dataDirs);
+
+        for (const std::string& archive : variables["fallback-archive"].as<std::vector<std::string>>())
+            engine.addArchive(archive);
+
+        const auto content = variables["content"].as<std::vector<std::string>>();
+        if (content.empty())
+        {
+            Log(Debug::Error) << "No content file given (esm/esp, nor omwgame/omwaddon). Aborting...";
+            return false;
+        }
+        engine.addContentFile("builtin.omwscripts");
+        std::set<std::string> contentDedupe{ "builtin.omwscripts" };
+        for (const std::string& file : content)
+        {
+            if (!contentDedupe.insert(file).second)
+            {
+                Log(Debug::Error) << "Content file specified more than once: " << file << ". Aborting...";
+                return false;
+            }
+            engine.addContentFile(file);
+        }
+        for (const std::string& file : variables["groundcover"].as<std::vector<std::string>>())
+            engine.addGroundcoverFile(file);
+
+        engine.setCell(variables["start"].as<std::string>());
+        engine.setWarningsMode(variables["script-warn"].as<int>());
+        engine.setRandomSeed(variables["random-seed"].as<unsigned int>());
+        Fallback::Map::init(variables["fallback"].as<Fallback::FallbackMap>().mMap);
+
+        OMWServer::ServerOptions options;
+        options.mTickRate = variables["tick-rate"].as<double>();
+        options.mDurationSeconds = variables["duration"].as<double>();
+        options.mWalkRoute = variables["walk"].as<std::string>();
+        options.mTickLog = variables["tick-log"].as<std::string>();
+        options.mReportIntervalSeconds = variables["report-interval"].as<double>();
+        if (options.mTickRate <= 0)
+        {
+            Log(Debug::Error) << "tick-rate must be positive";
+            return false;
+        }
+        engine.setOptions(std::move(options));
+        return true;
+    }
+
+    class OSGLogHandler : public osg::NotifyHandler
+    {
+        void notify(osg::NotifySeverity severity, const char* msg) override
+        {
+            std::string message(msg);
+            while (!message.empty() && message.back() == '\n')
+                message.pop_back();
+            if (message.empty())
+                return;
+            Debug::Level level = Debug::Debug;
+            if (severity <= osg::FATAL)
+                level = Debug::Error;
+            else if (severity <= osg::NOTICE)
+                level = Debug::Warning;
+            else if (severity == osg::INFO)
+                level = Debug::Info;
+            Log(level) << message;
+        }
+    };
+
+    int runApplication(int argc, char* argv[])
+    {
+        OMWServer::installCrashTrace();
+        Platform::init();
+        osg::setNotifyHandler(new OSGLogHandler());
+        Files::ConfigurationManager cfgMgr;
+        auto engine = std::make_unique<OMWServer::ServerEngine>(cfgMgr);
+        if (parseOptions(argc, argv, *engine, cfgMgr))
+        {
+            if (!Misc::checkRequiredOSGPluginsArePresent())
+                return 1;
+            engine->run();
+        }
+        return 0;
+    }
+}
+
+int main(int argc, char** argv)
+{
+    return Debug::wrapApplication(&runApplication, argc, argv, "OpenMW-Server");
+}

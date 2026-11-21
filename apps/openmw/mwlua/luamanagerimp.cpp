@@ -129,7 +129,13 @@ namespace MWLua
 
     void LuaManager::initConfiguration(bool reload)
     {
-        mConfiguration.init(MWBase::Environment::get().getESMStore()->getLuaScriptsCfg(), reload);
+        ESM::LuaScriptsCfg cfg = MWBase::Environment::get().getESMStore()->getLuaScriptsCfg();
+        if (!mClientScriptsEnabled)
+        {
+            for (ESM::LuaScriptCfg& script : cfg.mScripts)
+                script.mFlags &= ~(ESM::LuaScriptCfg::sPlayer | ESM::LuaScriptCfg::sMenu);
+        }
+        mConfiguration.init(std::move(cfg), reload);
         Log(Debug::Verbose) << "Lua scripts configuration (" << mConfiguration.size() << " scripts):";
         for (size_t i = 0; i < mConfiguration.size(); ++i)
             Log(Debug::Verbose) << "#" << i << " " << LuaUtil::scriptCfgToString(mConfiguration[i]);

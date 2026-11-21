@@ -1,0 +1,485 @@
+#include "serverengine.hpp"
+
+#include <chrono>
+#include <thread>
+
+#include <osgViewer/Viewer>
+
+#include <components/compiler/extensions0.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/debug/debuglog.hpp>
+#include <components/files/configurationmanager.hpp>
+#include <components/l10n/manager.hpp>
+#include <components/misc/framestats.hpp>
+#include <components/misc/rng.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/unrefqueue.hpp>
+#include <components/sceneutil/workqueue.hpp>
+#include <components/settings/values.hpp>
+#include <components/stereo/stereomanager.hpp>
+#include <components/version/version.hpp>
+#include <components/vfs/manager.hpp>
+#include <components/vfs/registerarchives.hpp>
+
+#include "../openmw/mwclass/classes.hpp"
+#include "../openmw/mwdialogue/dialoguemanagerimp.hpp"
+#include "../openmw/mwdialogue/journalimp.hpp"
+#include "../openmw/mwlua/luamanagerimp.hpp"
+#include "../openmw/mwlua/worker.hpp"
+#include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwmechanics/mechanicsmanagerimp.hpp"
+#include "../openmw/mwscript/interpretercontext.hpp"
+#include "../openmw/mwscript/scriptmanagerimp.hpp"
+#include "../openmw/mwsound/soundmanagerimp.hpp"
+#include "../openmw/mwstate/statemanagerimp.hpp"
+#include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/datetimemanager.hpp"
+#include "../openmw/mwworld/globals.hpp"
+#include "../openmw/mwworld/scene.hpp"
+#include "../openmw/mwworld/worldimp.hpp"
+
+#include "headless/headlesscontext.hpp"
+#include "headless/nullinputmanager.hpp"
+#include "headless/nullwindowmanager.hpp"
+
+namespace OMWServer
+{
+    namespace
+    {
+        // Nothing reads viewer frame stats here; TickStats measures the tick
+        class NoFrameStats final : public Misc::FrameStats
+        {
+        public:
+            bool collectStats(const std::string&) const override { return false; }
+            void setAttribute(unsigned int, const std::string&, double) override {}
+        };
+    }
+
+    ServerEngine::ServerEngine(Files::ConfigurationManager& configurationManager)
+        : mCfgMgr(configurationManager)
+        , mEncoding(ToUTF8::WINDOWS_1252)
+        , mCellOwnership("world-0")
+    {
+    }
+
+    ServerEngine::~ServerEngine()
+    {
+        if (mLuaWorker)
+            mLuaWorker->join();
+        mLuaWorker = nullptr;
+        mMechanicsManager = nullptr;
+        mDialogueManager = nullptr;
+        mJournal = nullptr;
+        mScriptManager = nullptr;
+        mWorld = nullptr;
+        mStereoManager = nullptr;
+        mSoundManager = nullptr;
+        mInputManager = nullptr;
+        mWindowManager = nullptr;
+        mLuaManager = nullptr;
+        mL10nManager = nullptr;
+        mStateManager = nullptr;
+        mUnrefQueue = nullptr;
+        mWorkQueue = nullptr;
+        mResourceSystem = nullptr;
+        mViewer = nullptr;
+        mHeadlessContext = nullptr;
+    }
+
+    void ServerEngine::setDataDirs(const Files::PathContainer& dataDirs)
+    {
+        mDataDirs = dataDirs;
+        mDataDirs.insert(mDataDirs.begin(), mResDir / "vfs");
+        mFileCollections = Files::Collections(mDataDirs);
+    }
+
+    void ServerEngine::addArchive(const std::string& archive)
+    {
+        mArchives.push_back(archive);
+    }
+
+    void ServerEngine::setResourceDir(const std::filesystem::path& parResDir)
+    {
+        mResDir = parResDir;
+        if (!Version::checkResourcesVersion(mResDir))
+            Log(Debug::Error) << "Resources dir " << mResDir << " doesn't match the server binary";
+    }
+
+    void ServerEngine::addContentFile(const std::string& file)
+    {
+        mContentFiles.push_back(file);
+    }
+
+    void ServerEngine::addGroundcoverFile(const std::string& file)
+    {
+        mGroundcoverFiles.push_back(file);
+    }
+
+    void ServerEngine::setCell(const std::string& cellName)
+    {
+        mCellName = cellName;
+    }
+
+    void ServerEngine::setEncoding(const ToUTF8::FromType& encoding)
+    {
+        mEncoding = encoding;
+    }
+
+    void ServerEngine::setWarningsMode(int mode)
+    {
+        mWarningsMode = mode;
+    }
+
+    void ServerEngine::setRandomSeed(unsigned int seed)
+    {
+        mRandomSeed = seed;
+    }
+
+    void ServerEngine::setOptions(ServerOptions options)
+    {
+        mOptions = std::move(options);
+    }
+
+    void ServerEngine::prepare()
+    {
+        mStateManager = std::make_unique<MWState::StateManager>(mCfgMgr.getUserDataPath() / "saves", mContentFiles);
+        mEnvironment.setStateManager(*mStateManager);
+
+        // The scene graph is kept for animation, bounds and rays; nothing is ever rendered
+        mViewer = new osgViewer::Viewer;
+        mViewer->setReleaseContextAtEndOfFrameHint(false);
+        mViewer->setUseConfigureAffinity(false);
+        mHeadlessContext = std::make_unique<HeadlessContext>();
+        mHeadlessContext->attach(*mViewer);
+
+        Log(Debug::Info) << "startup: viewer ready";
+        mStereoManager = std::make_unique<Stereo::Manager>(
+            mViewer, false, Settings::camera().mNearClip, Settings::camera().mViewingDistance);
+
+        osg::ref_ptr<osg::Group> rootNode(new osg::Group);
+        mViewer->setSceneData(rootNode);
+
+        Log(Debug::Info) << "startup: stereo ready";
+        mVFS = std::make_unique<VFS::Manager>();
+        VFS::registerArchives(mVFS.get(), mFileCollections, mArchives, true, &mEncoder->getStatelessEncoder());
+
+        Log(Debug::Info) << "startup: vfs ready";
+        mResourceSystem = std::make_unique<Resource::ResourceSystem>(
+            mVFS.get(), Settings::cells().mCacheExpiryDelay, &mEncoder->getStatelessEncoder());
+        mResourceSystem->getSceneManager()->getShaderManager().setMaxTextureUnits(8);
+        mResourceSystem->getSceneManager()->setUnRefImageDataAfterApply(false);
+        mEnvironment.setResourceSystem(*mResourceSystem);
+
+        mWorkQueue = std::make_shared<SceneUtil::WorkQueue>(Settings::cells().mPreloadNumThreads);
+        mUnrefQueue = std::make_unique<SceneUtil::UnrefQueue>();
+
+        mL10nManager = std::make_unique<L10n::Manager>(mVFS.get());
+        mL10nManager->setPreferredLocales(Settings::general().mPreferredLocales, Settings::general().mGmstOverridesL10n);
+        mEnvironment.setL10nManager(*mL10nManager);
+
+        mLuaManager = std::make_unique<MWLua::LuaManager>(mVFS.get(), mResDir / "lua_libs");
+        mLuaManager->setClientScriptsEnabled(false);
+        mEnvironment.setLuaManager(*mLuaManager);
+
+        mResourceSystem->getSceneManager()->setShaderPath(mResDir / "shaders");
+
+        Log(Debug::Info) << "startup: lua ready";
+        mWindowManager = std::make_unique<NullWindowManager>(
+            mTranslationDataStorage, Version::getOpenmwVersionDescription());
+        mEnvironment.setWindowManager(*mWindowManager);
+
+        mInputManager = std::make_unique<NullInputManager>();
+        mEnvironment.setInputManager(*mInputManager);
+
+        mSoundManager = std::make_unique<MWSound::SoundManager>(mVFS.get(), false);
+        mEnvironment.setSoundManager(*mSoundManager);
+
+        Log(Debug::Info) << "startup: sound ready";
+        mWorld = std::make_unique<MWWorld::World>(mResourceSystem.get(), -1, mCellName, mCfgMgr.getUserDataPath());
+        mEnvironment.setWorld(*mWorld);
+        mEnvironment.setWorldModel(mWorld->getWorldModel());
+        mEnvironment.setESMStore(mWorld->getStore());
+
+        const MWWorld::Store<ESM::GameSetting>* gmst = &mWorld->getStore().get<ESM::GameSetting>();
+        mL10nManager->setGmstLoader([gmst](std::string_view gmstName) -> const std::string* {
+            const ESM::GameSetting* res = gmst->search(gmstName);
+            if (res && res->mValue.getType() == ESM::VT_String)
+                return &res->mValue.getString();
+            return nullptr;
+        });
+        mWindowManager->setStore(mWorld->getStore());
+
+        mTranslationDataStorage.setEncoder(mEncoder.get());
+        for (const std::string& contentFile : mContentFiles)
+            mTranslationDataStorage.loadTranslationData(mFileCollections, contentFile);
+
+        Compiler::registerExtensions(mExtensions);
+        mScriptContext = std::make_unique<MWScript::CompilerContext>(MWScript::CompilerContext::Type_Full);
+        mScriptContext->setExtensions(&mExtensions);
+        mScriptManager = std::make_unique<MWScript::ScriptManager>(mWorld->getStore(), *mScriptContext, mWarningsMode);
+        mEnvironment.setScriptManager(*mScriptManager);
+
+        mMechanicsManager = std::make_unique<MWMechanics::MechanicsManager>();
+        mEnvironment.setMechanicsManager(*mMechanicsManager);
+
+        mJournal = std::make_unique<MWDialogue::Journal>();
+        mEnvironment.setJournal(*mJournal);
+
+        mDialogueManager = std::make_unique<MWDialogue::DialogueManager>(mExtensions, mTranslationDataStorage);
+        mEnvironment.setDialogueManager(*mDialogueManager);
+
+        Log(Debug::Info) << "startup: scripts ready";
+        mLuaManager->loadPermanentStorage(mCfgMgr.getUserConfigPath());
+        mLuaManager->initPreLoad();
+
+        const auto loadStart = std::chrono::steady_clock::now();
+        Loading::Listener listener;
+        mWorld->loadData(mFileCollections, mContentFiles, mGroundcoverFiles, mEncoder.get(), &listener);
+        Log(Debug::Info) << "Content loaded in "
+                         << std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count()
+                         << " s";
+
+        Log(Debug::Info) << "startup: content ready";
+        mWorld->init(Debug::Error, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue);
+        mEnvironment.setWorldScene(mWorld->getWorldScene());
+        mWorld->setupPlayer();
+        mWorld->setRandomSeed(mRandomSeed);
+        mLuaManager->initPostLoad();
+
+        Log(Debug::Info) << "startup: world ready";
+        mFrameStats = std::make_unique<NoFrameStats>();
+        mLuaWorker = std::make_unique<MWLua::Worker>(*mLuaManager);
+    }
+
+    void ServerEngine::executeLocalScripts()
+    {
+        MWWorld::LocalScripts& localScripts = mWorld->getLocalScripts();
+        localScripts.startIteration();
+        std::pair<ESM::RefId, MWWorld::Ptr> script;
+        while (localScripts.getNext(script))
+        {
+            MWScript::InterpreterContext interpreterContext(&script.second.getRefData().getLocals(), script.second);
+            mScriptManager->run(script.first, interpreterContext);
+        }
+    }
+
+    std::vector<ESM::RefId> ServerEngine::activeCellIds() const
+    {
+        std::vector<ESM::RefId> ids;
+        for (const MWWorld::CellStore* cell : mWorld->getWorldScene().getActiveCells())
+            ids.push_back(cell->getCell()->getId());
+        return ids;
+    }
+
+    std::size_t ServerEngine::activeActorCount() const
+    {
+        std::size_t count = 0;
+        for (MWWorld::CellStore* cell : mWorld->getWorldScene().getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>([&](const MWWorld::Ptr& ptr) {
+                if (ptr.getRefData().isEnabled())
+                    ++count;
+                return true;
+            });
+            cell->forEachType<ESM::Creature>([&](const MWWorld::Ptr& ptr) {
+                if (ptr.getRefData().isEnabled())
+                    ++count;
+                return true;
+            });
+        }
+        return count;
+    }
+
+    // Mirrors OMW::Engine::frame without input, sound, GUI and drawing.
+    void ServerEngine::tick(float dt, unsigned tickNumber)
+    {
+        TickStats& stats = *mTickStats;
+        const Misc::FrameClock::time_point statsEpoch = Misc::FrameClock::now();
+        Misc::FrameStats& frameStats = *mFrameStats;
+        mEnvironment.setFrameDuration(dt);
+
+        try
+        {
+            mLuaWorker->finishGc();
+
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Lua);
+                mLuaManager->synchronizedUpdate();
+            }
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::State);
+                mStateManager->update(dt);
+            }
+
+            const bool paused = mWorld->getTimeManager()->isPaused();
+            const bool running = mStateManager->getState() != MWBase::StateManager::State_NoGame;
+
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Server);
+                if (mWalker && running)
+                    mWalker->update(dt);
+            }
+
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Scripts);
+                if (running)
+                {
+                    if (mWorld->getScriptsEnabled())
+                    {
+                        executeLocalScripts();
+                        mScriptManager->getGlobalScripts().run();
+                    }
+                    mWorld->getWorldScene().markCellAsUnchanged();
+                    if (!paused)
+                    {
+                        const double hours = (dt * mWorld->getTimeManager()->getGameTimeScale()) / 3600.0;
+                        mWorld->advanceTime(hours, true);
+                        mWorld->rechargeItems(dt, true);
+                    }
+                }
+            }
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Mechanics);
+                if (running)
+                    mMechanicsManager->update(dt, paused);
+            }
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Physics);
+                if (running)
+                    mWorld->updatePhysics(dt, paused, statsEpoch, tickNumber, frameStats);
+            }
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::World);
+                if (running)
+                    mWorld->update(dt, paused);
+            }
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Error in tick: " << e.what();
+        }
+
+        mUnrefQueue->flush(*mWorkQueue);
+
+        {
+            // Update callbacks still drive gameplay; cull and draw never run
+            TickStats::ScopedPhase phase(stats, TickPhase::SceneGraph);
+            mViewer->advance(mWorld->getTimeManager()->getRenderingSimulationTime());
+            mViewer->updateTraversal();
+        }
+
+        mLuaWorker->allowUpdate(statsEpoch, tickNumber, frameStats);
+        mLuaWorker->finishUpdate(statsEpoch, tickNumber, frameStats);
+        mLuaWorker->gc();
+    }
+
+    void ServerEngine::run()
+    {
+        Misc::Rng::init(mRandomSeed);
+        MWClass::registerClasses();
+        mEncoder = std::make_unique<ToUTF8::Utf8Encoder>(mEncoding);
+
+        if (!mOptions.mWalkRoute.empty())
+        {
+            TestWalker::Route route;
+            if (!TestWalker::findRoute(mOptions.mWalkRoute, route))
+                throw std::runtime_error("Unknown walk route: " + mOptions.mWalkRoute);
+            if (mCellName.empty())
+                mCellName = route.mStartCell;
+            mWalker.emplace(std::move(route));
+        }
+
+        prepare();
+
+        mTickStats.emplace(mOptions.mTickRate);
+        if (!mOptions.mTickLog.empty())
+            mTickStats->openCsv(mOptions.mTickLog);
+
+        // No character generation on a server
+        mStateManager->newGame(true);
+        if (mWalker && !mWorld->getGodModeState())
+        {
+            // The walk measures streaming, and a level-1 character on the Bitter Coast won't last
+            mWorld->toggleGodMode();
+        }
+        const MWWorld::Cell& startCell = *mWorld->getPlayerPtr().getCell()->getCell();
+        Log(Debug::Info) << "World running at " << mOptions.mTickRate << " Hz in " << startCell.getDisplayName()
+                         << " (" << startCell.getGridX() << ", " << startCell.getGridY() << ")";
+
+        using Clock = std::chrono::steady_clock;
+        const Clock::duration tickLength = std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(1.0 / mOptions.mTickRate));
+        const float dt = static_cast<float>(1.0 / mOptions.mTickRate);
+        const Clock::time_point start = Clock::now();
+        Clock::time_point deadline = start;
+        Clock::time_point nextReport = start + std::chrono::duration_cast<Clock::duration>(
+                                                   std::chrono::duration<double>(mOptions.mReportIntervalSeconds));
+        MWWorld::DateTimeManager& timeManager = *mWorld->getTimeManager();
+        unsigned tickNumber = 0;
+
+        while (!mStateManager->hasQuitRequest())
+        {
+            const Clock::duration lateness = Clock::now() - deadline;
+            mTickStats->beginTick();
+            mHeadlessContext->pumpEvents();
+            const std::vector<ESM::RefId> before = activeCellIds();
+
+            tick(dt, tickNumber);
+
+            timeManager.updateIsPaused();
+            if (!timeManager.isPaused())
+            {
+                timeManager.setSimulationTime(timeManager.getSimulationTime() + dt);
+                timeManager.setRenderingSimulationTime(timeManager.getRenderingSimulationTime() + dt);
+            }
+
+            std::vector<ESM::RefId> active;
+            {
+                TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
+                active = activeCellIds();
+                const CellOwnership::Changes changes = mCellOwnership.update(active);
+                if ((changes.mClaimed != 0 || changes.mReleased != 0))
+                    Log(Debug::Info) << "cells: claimed " << changes.mClaimed << ", released " << changes.mReleased
+                                     << ", owned " << mCellOwnership.ownedCount() << " by "
+                                     << mCellOwnership.processId();
+                if (!mCellOwnership.verify(active))
+                    Log(Debug::Error) << "Cell ownership does not match the active cells";
+            }
+            mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));
+            ++tickNumber;
+
+            const Clock::time_point now = Clock::now();
+            if (now >= nextReport)
+            {
+                mTickStats->reportWindow();
+                if (mWalker)
+                    mWalker->reportStatus();
+                nextReport = now
+                    + std::chrono::duration_cast<Clock::duration>(
+                        std::chrono::duration<double>(mOptions.mReportIntervalSeconds));
+            }
+
+            if (mWalker && mWalker->finished())
+                break;
+            if (mOptions.mDurationSeconds > 0
+                && now - start >= std::chrono::duration<double>(mOptions.mDurationSeconds))
+                break;
+
+            // Fixed rate, no catch-up: a late tick starts the next at once and the schedule restarts
+            deadline += tickLength;
+            if (deadline > now)
+                std::this_thread::sleep_until(deadline);
+            else
+                deadline = now;
+        }
+
+        mTickStats->reportWindow();
+        mTickStats->reportSummary();
+        if (mWalker)
+            Log(Debug::Info) << "walker " << (mWalker->finished() ? "finished" : "did not finish") << " "
+                             << mWalker->route().mName << ", unstick teleports " << mWalker->teleports();
+    }
+}

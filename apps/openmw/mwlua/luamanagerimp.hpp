@@ -203,6 +203,9 @@ namespace MWLua
 
         bool isSynchronizedUpdateRunning() const { return mRunningSynchronizedUpdates; }
 
+        // Multiplayer: off skips PLAYER and MENU scripts; call before content loads
+        void setClientScriptsEnabled(bool enabled) { mClientScriptsEnabled = enabled; }
+
     private:
         void initConfiguration(bool reload);
         LocalScripts* createLocalScripts(const MWWorld::Ptr& ptr,
@@ -211,6 +214,7 @@ namespace MWLua
         void synchronizedUpdateUnsafe();
 
         bool mInitialized = false;
+        bool mClientScriptsEnabled = true;
         bool mGlobalScriptsStarted = false;
         bool mProcessingInputEvents = false;
         bool mApplyingDelayedActions = false;
