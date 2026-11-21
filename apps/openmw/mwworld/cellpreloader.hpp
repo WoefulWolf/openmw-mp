@@ -54,6 +54,9 @@ namespace MWWorld
 
         void notifyLoaded(MWWorld::CellStore* cell);
 
+        /// True once the cell has been queued and its background preload has finished.
+        bool isPreloaded(const MWWorld::CellStore& cell) const;
+
         void clear();
 
         /// Removes preloaded cells that have not had a preload request for a while.

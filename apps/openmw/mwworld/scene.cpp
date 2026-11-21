@@ -358,6 +358,8 @@ namespace MWWorld
                 mChangeCellGridRequest->mChangeEvent);
             mChangeCellGridRequest.reset();
         }
+        else if (!mDeferredLoads.empty())
+            loadDeferredCell();
 
         mPreloader->updateCache(mRendering.getReferenceTime());
         preloadCells(duration);
@@ -532,8 +534,50 @@ namespace MWWorld
         mPreloader->notifyLoaded(&cell);
     }
 
+    void Scene::setIncrementalCellLoading(bool enabled, double maxPreloadWaitSeconds)
+    {
+        mIncrementalLoading = enabled;
+        mMaxPreloadWait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(maxPreloadWaitSeconds));
+        if (!enabled)
+            mDeferredLoads.clear();
+    }
+
+    void Scene::loadDeferredCell()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = mDeferredLoads.begin(); it != mDeferredLoads.end(); ++it)
+        {
+            if (isCellInCollection(it->mLocation, mActiveCells))
+            {
+                mDeferredLoads.erase(it);
+                return;
+            }
+            CellStore& cell = mWorld.getWorldModel().getExterior(it->mLocation);
+            if (!mPreloader->isPreloaded(cell) && now - it->mQueued < mMaxPreloadWait)
+            {
+                // Keep its preload alive; insert a farther cell that is ready instead.
+                preloadCell(cell);
+                continue;
+            }
+
+            if (!mPreloader->isPreloaded(cell))
+                Log(Debug::Warning) << "Inserting cell " << cell.getCell()->getDescription()
+                                    << " before its preload finished";
+            const DeferredCellLoad load = *it;
+            mDeferredLoads.erase(it);
+            const osg::Vec3f playerPos = mWorld.getPlayerPtr().getRefData().getPosition().asVec3();
+            auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+            loadCell(cell, MWBase::Environment::get().getWindowManager()->getLoadingScreen(), load.mRespawn, playerPos,
+                navigatorUpdateGuard.get());
+            mNavigator.update(playerPos, navigatorUpdateGuard.get());
+            return;
+        }
+    }
+
     void Scene::clear()
     {
+        mDeferredLoads.clear();
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
         {
@@ -679,12 +723,20 @@ namespace MWWorld
 
         sortCellsToLoad(playerCellX, playerCellY, cellsPositionsToLoad);
 
+        mDeferredLoads.clear();
+        const auto now = std::chrono::steady_clock::now();
         for (const auto& [x, y] : cellsPositionsToLoad)
         {
             ESM::ExteriorCellLocation indexToLoad = { x, y, playerCellIndex.mWorldspace };
             if (!isCellInCollection(indexToLoad, mActiveCells))
             {
                 CellStore& cell = mWorld.getWorldModel().getExterior(indexToLoad);
+                if (mIncrementalLoading && (x != playerCellX || y != playerCellY))
+                {
+                    preloadCell(cell);
+                    mDeferredLoads.push_back(DeferredCellLoad{ indexToLoad, changeEvent, now });
+                    continue;
+                }
                 loadCell(cell, loadingListener, changeEvent, pos, navigatorUpdateGuard.get());
             }
         }
@@ -934,6 +986,7 @@ namespace MWWorld
         std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
         CellStore& cell = mWorld.getWorldModel().getInterior(cellName);
+        mDeferredLoads.clear();
         bool useFading = (mCurrentCell != nullptr);
         if (useFading)
             MWBase::Environment::get().getWindowManager()->fadeScreenOut(0.5);

@@ -238,6 +238,13 @@ namespace MWWorld
         clearAllTasks();
     }
 
+    bool CellPreloader::isPreloaded(const CellStore& cell) const
+    {
+        const auto found = mPreloadCells.find(&cell);
+        return found != mPreloadCells.end()
+            && (found->second.mWorkItem == nullptr || found->second.mWorkItem->isDone());
+    }
+
     void CellPreloader::preload(CellStore& cell, double timestamp)
     {
         if (!mWorkQueue)

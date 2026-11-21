@@ -245,6 +245,8 @@ namespace OMWServer
         Log(Debug::Info) << "startup: content ready";
         mWorld->init(Debug::Error, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue);
         mEnvironment.setWorldScene(mWorld->getWorldScene());
+        // One preloaded cell per tick so grid changes don't stall
+        mWorld->getWorldScene().setIncrementalCellLoading(true, 5.0);
         mWorld->setupPlayer();
         mWorld->setRandomSeed(mRandomSeed);
         mLuaManager->initPostLoad();
@@ -394,9 +396,7 @@ namespace OMWServer
 
         prepare();
 
-        mTickStats.emplace(mOptions.mTickRate);
-        if (!mOptions.mTickLog.empty())
-            mTickStats->openCsv(mOptions.mTickLog);
+        mTickStats.emplace(mOptions.mTickRate); // replaced after the startup tick
 
         // No character generation on a server
         mStateManager->newGame(true);
@@ -404,6 +404,19 @@ namespace OMWServer
         {
             // The walk measures streaming, and a level-1 character on the Bitter Coast won't last
             mWorld->toggleGodMode();
+        }
+        // The first tick sets up weather, time and scripts (50 to 90 ms); run it before
+        // reporting ready and before ticks are measured.
+        {
+            const auto warmStart = std::chrono::steady_clock::now();
+            tick(static_cast<float>(1.0 / mOptions.mTickRate), 0);
+            Log(Debug::Info) << "First tick (startup) took "
+                             << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - warmStart)
+                                    .count()
+                             << " ms";
+            mTickStats.emplace(mOptions.mTickRate);
+            if (!mOptions.mTickLog.empty())
+                mTickStats->openCsv(mOptions.mTickLog);
         }
         const MWWorld::Cell& startCell = *mWorld->getPlayerPtr().getCell()->getCell();
         Log(Debug::Info) << "World running at " << mOptions.mTickRate << " Hz in " << startCell.getDisplayName()
@@ -418,7 +431,7 @@ namespace OMWServer
         Clock::time_point nextReport = start + std::chrono::duration_cast<Clock::duration>(
                                                    std::chrono::duration<double>(mOptions.mReportIntervalSeconds));
         MWWorld::DateTimeManager& timeManager = *mWorld->getTimeManager();
-        unsigned tickNumber = 0;
+        unsigned tickNumber = 1;
 
         while (!mStateManager->hasQuitRequest())
         {

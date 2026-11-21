@@ -7,6 +7,7 @@
 #include "positioncellgrid.hpp"
 #include "ptr.hpp"
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <set>
@@ -117,6 +118,19 @@ namespace MWWorld
 
         std::optional<ChangeCellGridRequest> mChangeCellGridRequest;
 
+        // Multiplayer: incremental grid loading, one queued cell per update, nearest first
+        struct DeferredCellLoad
+        {
+            ESM::ExteriorCellLocation mLocation;
+            bool mRespawn;
+            std::chrono::steady_clock::time_point mQueued;
+        };
+        bool mIncrementalLoading = false;
+        std::chrono::steady_clock::duration mMaxPreloadWait{};
+        std::vector<DeferredCellLoad> mDeferredLoads;
+
+        void loadDeferredCell();
+
         void insertCell(CellStore& cell, Loading::Listener* loadingListener,
             const DetourNavigator::UpdateGuard* navigatorUpdateGuard);
 
@@ -182,6 +196,11 @@ namespace MWWorld
         void markCellAsUnchanged();
 
         void update(float duration);
+
+        /// Spreads a new grid over several updates; the player's own cell still loads at once
+        void setIncrementalCellLoading(bool enabled, double maxPreloadWaitSeconds);
+
+        std::size_t getDeferredCellLoadCount() const { return mDeferredLoads.size(); }
 
         void addObjectToScene(const Ptr& ptr);
         ///< Add an object that already exists in the world model to the scene.
