@@ -497,7 +497,8 @@ namespace OMWServer
         {
             const Clock::duration lateness = Clock::now() - deadline;
             mTickStats->beginTick();
-            mHeadlessContext->pumpEvents();
+            if (mHeadlessContext->pumpEvents())
+                requestStop();
             const std::vector<ESM::RefId> before = activeCellIds();
 
             tick(dt, tickNumber);

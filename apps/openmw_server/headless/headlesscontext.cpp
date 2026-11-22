@@ -41,6 +41,8 @@ namespace OMWServer
 
     HeadlessContext::HeadlessContext()
     {
+        // Handle Ctrl+C ourselves; SDL would turn it into SDL_QUIT
+        SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (SDL_WasInit(SDL_INIT_VIDEO) == 0)
         {
             SDL_SetMainReady();
@@ -82,12 +84,16 @@ namespace OMWServer
             SDL_DestroyWindow(mWindow);
     }
 
-    void HeadlessContext::pumpEvents()
+    bool HeadlessContext::pumpEvents()
     {
+        bool quit = false;
         SDL_Event event;
         while (SDL_PollEvent(&event) != 0)
         {
+            if (event.type == SDL_QUIT)
+                quit = true;
         }
+        return quit;
     }
 
     void HeadlessContext::attach(osgViewer::Viewer& viewer)

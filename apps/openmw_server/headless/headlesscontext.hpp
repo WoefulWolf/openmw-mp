@@ -31,8 +31,8 @@ namespace OMWServer
         /// Realizing records the GL extensions and formats the scene code reads
         void attach(osgViewer::Viewer& viewer);
 
-        /// Call every tick: Windows treats a window that stops answering messages as frozen
-        void pumpEvents();
+        /// Call every tick, or Windows and the crash monitor see a frozen process. True on quit.
+        bool pumpEvents();
 
     private:
         SDL_Window* mWindow = nullptr;
