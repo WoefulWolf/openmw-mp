@@ -41,6 +41,27 @@ namespace OMWServer
         float mSettleZ = 0;
         float mArrivalZ = 0;
     };
+
+    /// A test body takes the nearest item as a client would; it must land in the inventory.
+    class ItemTest
+    {
+    public:
+        ItemTest(RemotePlayers& players, const std::string& town);
+
+        void update(float dt);
+
+        bool finished() const { return mDone; }
+
+    private:
+        RemotePlayers& mPlayers;
+        RemotePlayers::Id mBody;
+        float mTimer = 0;
+        bool mTaken = false;
+        bool mDone = false;
+        ESM::RefNum mItem;
+        ESM::RefId mRecord;
+        int mCountBefore = 0;
+    };
 }
 
 #endif

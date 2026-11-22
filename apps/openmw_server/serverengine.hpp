@@ -117,6 +117,7 @@ namespace OMWServer
         int mPort = 25565; // 0: no networking
         std::string mSpawnLocation = "Seyda Neen";
         std::string mDoorTest; // town, empty for none
+        std::string mItemTest; // town, empty for none
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };
@@ -200,6 +201,7 @@ namespace OMWServer
         std::vector<TestWalker> mRemoteWalkers;
         std::unique_ptr<NetServer> mNetServer;
         std::optional<DoorTest> mDoorTest;
+        std::optional<ItemTest> mItemTest;
         std::optional<TickStats> mTickStats;
     };
 }

@@ -3,10 +3,12 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include <components/esm3/cellref.hpp>
 #include <components/multiplayer/net/transport.hpp>
 #include <components/multiplayer/protocol/messages.hpp>
 
@@ -43,6 +45,12 @@ namespace OMWServer
         /// Bodies moved by doors, scripts or spells. Call after the Lua sync, before applyInputs
         void noticeTeleports();
 
+        /// Items players took; the take itself runs in the Lua sync
+        void noticeRemovals();
+
+        /// Call at the end of a tick
+        void syncInventories();
+
         /// Call before mechanics
         void applyInputs();
 
@@ -60,6 +68,9 @@ namespace OMWServer
             Multiplayer::Protocol::Input mInput;
             std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
             bool mJumpedThisTick = false;
+            std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
+            bool mInventorySent = false;
+            std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
@@ -82,6 +93,12 @@ namespace OMWServer
         std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;
         std::uint32_t mNextPlayerId = 1;
         std::vector<Multiplayer::Net::Event> mEvents;
+        struct PendingRemoval
+        {
+            ESM::RefNum mRefNum;
+            int mTicksLeft;
+        };
+        std::vector<PendingRemoval> mPendingRemovals;
     };
 }
 

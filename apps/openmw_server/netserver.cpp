@@ -5,7 +5,19 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadappa.hpp>
+#include <components/esm3/loadarmo.hpp>
+#include <components/esm3/loadbook.hpp>
+#include <components/esm3/loadclot.hpp>
 #include <components/esm3/loaddoor.hpp>
+#include <components/esm3/loadingr.hpp>
+#include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadmisc.hpp>
+#include <components/esm3/loadprob.hpp>
+#include <components/esm3/loadrepa.hpp>
+#include <components/esm3/loadweap.hpp>
+#include <components/esm3/loadalch.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
@@ -15,7 +27,9 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwworld/actiontake.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/scene.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
@@ -43,6 +57,58 @@ namespace OMWServer
             const MWWorld::Cell& c = *cell.getCell();
             return center && c.isExterior() && c.getWorldSpace() == center->mWorldspace
                 && std::abs(c.getGridX() - center->mX) <= 1 && std::abs(c.getGridY() - center->mY) <= 1;
+        }
+
+        bool isTakeable(const MWWorld::Ptr& ptr)
+        {
+            switch (ptr.getType())
+            {
+                case ESM::Apparatus::sRecordId:
+                case ESM::Armor::sRecordId:
+                case ESM::Book::sRecordId:
+                case ESM::Clothing::sRecordId:
+                case ESM::Ingredient::sRecordId:
+                case ESM::Lockpick::sRecordId:
+                case ESM::Miscellaneous::sRecordId:
+                case ESM::Potion::sRecordId:
+                case ESM::Probe::sRecordId:
+                case ESM::Repair::sRecordId:
+                case ESM::Weapon::sRecordId:
+                    return true;
+                case ESM::Light::sRecordId:
+                    return ptr.getClass().isItem(ptr); // carried lights only
+                default:
+                    return false;
+            }
+        }
+
+        std::vector<Protocol::InventoryItem> inventoryOf(const MWWorld::Ptr& actor)
+        {
+            MWWorld::InventoryStore& store = actor.getClass().getInventoryStore(actor);
+            std::map<const MWWorld::LiveCellRefBase*, int> slots;
+            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+            {
+                const MWWorld::ContainerStoreIterator equipped = store.getSlot(slot);
+                if (equipped != store.end())
+                    slots[equipped->mRef] = slot;
+            }
+            std::vector<Protocol::InventoryItem> items;
+            for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
+            {
+                const MWWorld::Ptr item = *it;
+                const auto slot = slots.find(item.mRef);
+                items.push_back(Protocol::InventoryItem{ item.getCellRef().getRefId().serializeText(),
+                    item.getCellRef().getCount(), static_cast<std::int8_t>(slot == slots.end() ? -1 : slot->second) });
+            }
+            return items;
+        }
+
+        bool sameInventory(const std::vector<Protocol::InventoryItem>& a, const std::vector<Protocol::InventoryItem>& b)
+        {
+            return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                [](const Protocol::InventoryItem& x, const Protocol::InventoryItem& y) {
+                    return x.mRecord == y.mRecord && x.mCount == y.mCount && x.mSlot == y.mSlot;
+                });
         }
 
         // Slack over the activation distance for client-server latency
@@ -232,11 +298,20 @@ namespace OMWServer
             return;
         }
 
-        // Doors only for now
-        if (target.getType() != ESM::Door::sRecordId)
+        // Doors and items only for now
+        const bool door = target.getType() == ESM::Door::sRecordId;
+        if (!door && !isTakeable(target))
             return;
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
-        MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
+        if (target.getType() == ESM::Book::sRecordId)
+        {
+            // Reading needs a screen: take it instead
+            MWWorld::ActionTake(target).execute(body);
+        }
+        else
+            MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
+        if (!door)
+            mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30 });
     }
 
     void NetServer::reject(Net::ConnectionId connection, const std::string& reason)
@@ -282,6 +357,54 @@ namespace OMWServer
                 ++player.mTeleports;
             player.mLastCell = body.getCell();
             player.mLastPosition = position;
+        }
+    }
+
+    void NetServer::noticeRemovals()
+    {
+        Protocol::ObjectsRemoved removed;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (auto it = mPendingRemovals.begin(); it != mPendingRemovals.end();)
+        {
+            const MWWorld::Ptr ptr = worldModel.getPtr(it->mRefNum);
+            // Taken items keep their refnum; out of a cell means taken
+            if (ptr.isEmpty() || !ptr.isInCell() || ptr.mRef->isDeleted())
+            {
+                if (it->mRefNum.hasContentFile())
+                    removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
+                it = mPendingRemovals.erase(it);
+            }
+            else if (--it->mTicksLeft <= 0)
+                it = mPendingRemovals.erase(it); // not taken (a script refused, or someone was first)
+            else
+                ++it;
+        }
+        if (removed.mObjects.empty())
+            return;
+        for (const auto& [connection, player] : mPlayers)
+        {
+            if (player.mWelcomed)
+                send(connection, removed, Net::Delivery::Reliable);
+        }
+    }
+
+    void NetServer::syncInventories()
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            std::vector<Protocol::InventoryItem> items = inventoryOf(body);
+            if (player.mInventorySent && sameInventory(items, player.mSentInventory))
+                continue;
+            if (items.size() > Protocol::maxInventoryItems)
+                items.resize(Protocol::maxInventoryItems);
+            send(connection, Protocol::InventoryState{ items }, Net::Delivery::Reliable);
+            player.mSentInventory = std::move(items);
+            player.mInventorySent = true;
         }
     }
 
@@ -373,15 +496,34 @@ namespace OMWServer
                         door.getRefData().getPosition().rot[2] });
                 return true;
             };
+            std::set<const void*> inViewNow;
+            Protocol::ObjectsRemoved removedInNewCells;
             for (MWWorld::CellStore* cell : activeCells)
             {
                 if (!inView(*cell, body, center))
                     continue;
+                inViewNow.insert(cell);
+                if (!player.mKnownCells.contains(cell))
+                {
+                    // New cell in view: tell the client which content objects are gone
+                    cell->forEach(
+                        [&](const MWWorld::Ptr& ptr) {
+                            const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+                            if (refNum.hasContentFile() && ptr.mRef->isDeleted()
+                                && removedInNewCells.mObjects.size() < Protocol::maxRemovedObjects)
+                                removedInNewCells.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
+                            return true;
+                        },
+                        true);
+                }
                 cell->forEachType<ESM::NPC>(addActor);
                 cell->forEachType<ESM::Creature>(addActor);
                 cell->forEachType<ESM::Door>(addDoor);
             }
 
+            if (!removedInNewCells.mObjects.empty())
+                send(connection, removedInNewCells, Net::Delivery::Reliable);
+            player.mKnownCells = std::move(inViewNow);
             send(connection, snapshot, Net::Delivery::Unreliable);
         }
     }

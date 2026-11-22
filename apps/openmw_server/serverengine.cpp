@@ -360,6 +360,7 @@ namespace OMWServer
                     if (mNetServer)
                     {
                         mNetServer->noticeTeleports();
+                        mNetServer->noticeRemovals();
                         mNetServer->applyInputs();
                     }
                     if (mWalker)
@@ -371,6 +372,8 @@ namespace OMWServer
                         mNetServer->welcomeArrivals();
                     if (mDoorTest)
                         mDoorTest->update(dt);
+                    if (mItemTest)
+                        mItemTest->update(dt);
                 }
             }
 
@@ -459,6 +462,8 @@ namespace OMWServer
         spawnTestPlayers();
         if (!mOptions.mDoorTest.empty())
             mDoorTest.emplace(mRemotePlayers, mOptions.mDoorTest);
+        if (!mOptions.mItemTest.empty())
+            mItemTest.emplace(mRemotePlayers, mOptions.mItemTest);
 
         if (mOptions.mPort > 0)
         {
@@ -533,6 +538,7 @@ namespace OMWServer
             {
                 TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
                 mNetServer->sendSnapshots(tickNumber);
+                mNetServer->syncInventories();
             }
             mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));
             ++tickNumber;
@@ -552,7 +558,8 @@ namespace OMWServer
 
             if (mWalker && mWalker->finished() && mRemoteWalkers.empty())
                 break;
-            if (mDoorTest && mDoorTest->finished())
+            if ((mDoorTest || mItemTest) && (!mDoorTest || mDoorTest->finished())
+                && (!mItemTest || mItemTest->finished()))
                 break;
             if (sStopRequested)
             {

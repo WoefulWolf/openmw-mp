@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,7 @@ namespace OMWMp
             std::optional<ESM::RefNum> mRefNum;
             Track mTrack;
             Multiplayer::Protocol::PlayerState mLastState; // drives the animation
+            bool mInView = false; // in the latest snapshot
         };
 
         void poll();
@@ -48,6 +50,8 @@ namespace OMWMp
         void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
         bool followTeleport(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
+        void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
+        void applyRemovals();
         bool interceptActivation(const MWWorld::Ptr& object);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
@@ -68,6 +72,8 @@ namespace OMWMp
         std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
+        std::set<std::uint64_t> mRemoved; // gone on the server, by RefNum
+        unsigned mFramesSinceRemovals = 0;
         std::uint32_t mSequence = 0;
         std::uint8_t mJumps = 0;
         bool mJumpHeld = false;

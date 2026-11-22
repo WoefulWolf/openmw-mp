@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 4;
+    constexpr std::uint16_t protocolVersion = 5;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -22,6 +22,9 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxSnapshotActors = 1024;
     constexpr std::size_t maxSnapshotDoors = 512;
     constexpr std::size_t maxCellIdLength = 256;
+    constexpr std::size_t maxInventoryItems = 1024;
+    constexpr std::size_t maxRecordIdLength = 256;
+    constexpr std::size_t maxRemovedObjects = 4096;
 
     struct Vec3
     {
@@ -138,8 +141,28 @@ namespace Multiplayer::Protocol
         std::vector<DoorState> mDoors;
     };
 
+    struct InventoryItem
+    {
+        std::string mRecord; // Serialized record id
+        std::int32_t mCount = 0;
+        std::int8_t mSlot = -1; // MWWorld::InventoryStore slot, -1 if not equipped
+    };
+
+    /// Sent whole when the server's copy changes
+    struct InventoryState
+    {
+        std::vector<InventoryItem> mItems;
+    };
+
+    /// Content objects that are gone, sent as it happens and for each cell coming into view
+    struct ObjectsRemoved
+    {
+        std::vector<RefNum> mObjects;
+    };
+
     using ClientMessage = std::variant<Hello, Input, Activate>;
-    using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot>;
+    using ServerMessage
+        = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState, ObjectsRemoved>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

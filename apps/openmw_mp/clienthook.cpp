@@ -26,6 +26,7 @@
 #include "../openmw/mwworld/doorstate.hpp"
 #include "../openmw/mwworld/player.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/scene.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
@@ -198,6 +199,14 @@ namespace OMWMp
             if (snapshot->mTick > mLatestTick)
                 ingestSnapshot(*snapshot);
         }
+        else if (const auto* inventory = std::get_if<Protocol::InventoryState>(&message))
+            applyInventory(*inventory);
+        else if (const auto* removed = std::get_if<Protocol::ObjectsRemoved>(&message))
+        {
+            for (const Protocol::RefNum& refNum : removed->mObjects)
+                mRemoved.insert(key(refNum));
+            mFramesSinceRemovals = 1000; // apply at the next frame
+        }
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
             mPuppets[joined->mPlayerId].mName = joined->mName;
@@ -239,6 +248,7 @@ namespace OMWMp
         }
 
         poll();
+        applyRemovals();
         if (!mClockOffset)
             return;
         const double renderTime = now() + *mClockOffset - interpolationDelay;
@@ -266,23 +276,74 @@ namespace OMWMp
 
         if (!followTeleport(snapshot))
             correctSelf(snapshot);
+        for (auto& [id, puppet] : mPuppets)
+            puppet.mInView = false;
         for (const Protocol::PlayerState& state : snapshot.mPlayers)
         {
             Puppet& puppet = mPuppets[state.mPlayerId];
             puppet.mTrack.push({ serverTime, fromWire(state.mPosition), state.mYaw });
             puppet.mLastState = state;
+            puppet.mInView = true;
         }
         for (const Protocol::ActorState& state : snapshot.mActors)
             mActorTracks[key(state.mRefNum)].push({ serverTime, fromWire(state.mPosition), state.mYaw });
         applyDoors(snapshot);
     }
 
+    void ClientHook::applyInventory(const Protocol::InventoryState& inventory)
+    {
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::InventoryStore& store = player.getClass().getInventoryStore(player);
+        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        store.clear();
+        for (const Protocol::InventoryItem& item : inventory.mItems)
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(item.mRecord);
+            if (records.find(id) == 0)
+            {
+                Log(Debug::Warning) << "Multiplayer: the server's inventory has an unknown item " << item.mRecord;
+                continue;
+            }
+            // InventoryStore hides the base's add-by-id overload
+            const MWWorld::ContainerStoreIterator added
+                = static_cast<MWWorld::ContainerStore&>(store).add(id, item.mCount, false);
+            if (item.mSlot >= 0 && item.mSlot < MWWorld::InventoryStore::Slots && added != store.end())
+            {
+                try
+                {
+                    store.equip(item.mSlot, added);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "Multiplayer: could not equip " << item.mRecord << ": " << e.what();
+                }
+            }
+        }
+    }
+
+    void ClientHook::applyRemovals()
+    {
+        // Kept on the list: a cell loaded later still has them
+        if (mRemoved.empty() || ++mFramesSinceRemovals < 10)
+            return;
+        mFramesSinceRemovals = 0;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (const std::uint64_t removed : mRemoved)
+        {
+            const ESM::RefNum refNum{ static_cast<std::uint32_t>(removed & 0xffffffffu),
+                static_cast<std::int32_t>(removed >> 32) };
+            const MWWorld::Ptr ptr = worldModel.getPtr(refNum);
+            if (!ptr.isEmpty() && ptr.isInCell() && !ptr.mRef->isDeleted())
+                MWBase::Environment::get().getWorld()->deleteObject(ptr);
+        }
+    }
+
     bool ClientHook::interceptActivation(const MWWorld::Ptr& object)
     {
-        if (object.getType() != ESM::Door::sRecordId)
+        if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object))
         {
             MWBase::Environment::get().getWindowManager()->messageBox(
-                "Only doors can be used in multiplayer so far.");
+                "Only doors and items can be used in multiplayer so far.");
             return true;
         }
         const ESM::RefNum refNum = object.getCellRef().getRefNum();
@@ -401,8 +462,8 @@ namespace OMWMp
         if (puppet.mRefNum)
             body = MWBase::Environment::get().getWorldModel()->getPtr(*puppet.mRefNum);
 
-        // Out of view: take the body away until they are back
-        if (renderTime - puppet.mTrack.latestTime() > 0.25)
+        // Snapshots list every player in view, so one left out has gone
+        if (!puppet.mInView)
         {
             if (!body.isEmpty() && body.isInCell())
             {

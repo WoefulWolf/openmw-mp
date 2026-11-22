@@ -110,6 +110,10 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* j = std::get_if<Protocol::PlayerJoined>(&message))
                     std::printf("%s: sees %s (player %u) join\n", name.c_str(), j->mName.c_str(), j->mPlayerId);
+                else if (const auto* inv = std::get_if<Protocol::InventoryState>(&message))
+                    std::printf("%s: inventory has %zu stacks\n", name.c_str(), inv->mItems.size());
+                else if (const auto* gone = std::get_if<Protocol::ObjectsRemoved>(&message))
+                    std::printf("%s: told %zu objects are gone\n", name.c_str(), gone->mObjects.size());
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))

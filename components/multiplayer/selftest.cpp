@@ -52,6 +52,23 @@ namespace
             "snapshot round trip");
     }
 
+    void testInventoryRoundTrip()
+    {
+        Protocol::InventoryState inventory;
+        inventory.mItems.push_back({ "\"iron dagger\"", 1, 16 });
+        inventory.mItems.push_back({ "\"gold_001\"", 125, -1 });
+        const auto decoded
+            = std::get<Protocol::InventoryState>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(inventory))));
+        check(decoded.mItems.size() == 2 && decoded.mItems[0].mSlot == 16 && decoded.mItems[1].mCount == 125,
+            "inventory round trip");
+
+        Protocol::ObjectsRemoved removed;
+        removed.mObjects.push_back({ 12, 1 });
+        const auto decodedRemoved
+            = std::get<Protocol::ObjectsRemoved>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(removed))));
+        check(decodedRemoved.mObjects.size() == 1 && decodedRemoved.mObjects[0].mIndex == 12, "removed objects round trip");
+    }
+
     void testRejects()
     {
         auto bytes = Protocol::encode(Protocol::ClientMessage(Protocol::Input{}));
@@ -161,6 +178,7 @@ namespace
 int main()
 {
     testRoundTrips();
+    testInventoryRoundTrip();
     testRejects();
     testLoopback();
     std::printf(failures == 0 ? "multiplayer selftest: all checks passed\n" : "multiplayer selftest: %d failures\n",

@@ -4,6 +4,7 @@
 #include <limits>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm3/loadbook.hpp>
 #include <components/esm3/loaddoor.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
@@ -11,7 +12,10 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/actiontake.hpp"
+#include "../openmw/mwworld/containerstore.hpp"
 #include "../openmw/mwworld/scene.hpp"
+#include "../openmw/mwworld/worldmodel.hpp"
 
 namespace OMWServer
 {
@@ -138,6 +142,83 @@ namespace OMWServer
                 break;
             default:
                 break;
+        }
+    }
+
+    ItemTest::ItemTest(RemotePlayers& players, const std::string& town)
+        : mPlayers(players)
+        , mBody(players.requestSpawn("Item Tester", town))
+    {
+    }
+
+    void ItemTest::update(float dt)
+    {
+        if (mDone)
+            return;
+        mTimer += dt;
+        const MWWorld::Ptr body = mPlayers.find(mBody);
+        if (body.isEmpty() || !MWBase::Environment::get().getWorldScene()->isCellActive(*body.getCell()))
+            return;
+
+        if (!mTaken)
+        {
+            if (mTimer < settleSeconds)
+                return;
+            const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+            MWWorld::Ptr nearest;
+            float nearestDistance = std::numeric_limits<float>::max();
+            for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            {
+                if (cell->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
+                    continue;
+                cell->forEach([&](const MWWorld::Ptr& ptr) {
+                    if (ptr.getClass().isItem(ptr) && ptr.getCellRef().getRefNum().hasContentFile()
+                        && ptr.getRefData().isEnabled())
+                    {
+                        const float distance = (ptr.getRefData().getPosition().asVec3() - position).length();
+                        if (distance < nearestDistance)
+                        {
+                            nearestDistance = distance;
+                            nearest = ptr;
+                        }
+                    }
+                    return true;
+                });
+            }
+            if (nearest.isEmpty())
+            {
+                Log(Debug::Error) << "ITEMTEST FAILED: no item near the start";
+                mDone = true;
+                return;
+            }
+            mItem = nearest.getCellRef().getRefNum();
+            mRecord = nearest.getCellRef().getRefId();
+            mCountBefore = body.getClass().getContainerStore(body).count(mRecord);
+            Log(Debug::Info) << "ITEMTEST: taking " << mRecord << " " << static_cast<int>(nearestDistance)
+                             << " units away";
+            // As for a client's activation of an item
+            if (nearest.getType() == ESM::Book::sRecordId)
+                MWWorld::ActionTake(nearest).execute(body);
+            else
+                MWBase::Environment::get().getLuaManager()->objectActivated(nearest, body);
+            mTaken = true;
+            mTimer = 0;
+            return;
+        }
+
+        const MWWorld::Ptr item = MWBase::Environment::get().getWorldModel()->getPtr(mItem);
+        const bool gone = item.isEmpty() || !item.isInCell() || item.mRef->isDeleted();
+        const int countNow = body.getClass().getContainerStore(body).count(mRecord);
+        if (gone && countNow > mCountBefore)
+        {
+            Log(Debug::Info) << "ITEMTEST PASSED: " << mRecord << " left the world; the body has " << countNow;
+            mDone = true;
+        }
+        else if (mTimer > settleSeconds)
+        {
+            Log(Debug::Error) << "ITEMTEST FAILED: item gone " << gone << ", count " << mCountBefore << " -> "
+                              << countNow;
+            mDone = true;
         }
     }
 }

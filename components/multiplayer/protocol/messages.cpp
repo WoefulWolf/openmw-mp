@@ -18,6 +18,8 @@ namespace Multiplayer::Protocol
             PlayerJoined = 103,
             PlayerLeft = 104,
             Snapshot = 105,
+            InventoryState = 106,
+            ObjectsRemoved = 107,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -146,6 +148,29 @@ namespace Multiplayer::Protocol
                     w.write(d.mYaw);
                 }
             }
+
+            void operator()(const InventoryState& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::InventoryState));
+                w.write(static_cast<std::uint16_t>(m.mItems.size()));
+                for (const InventoryItem& item : m.mItems)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mCount);
+                    w.write(item.mSlot);
+                }
+            }
+
+            void operator()(const ObjectsRemoved& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ObjectsRemoved));
+                w.write(static_cast<std::uint16_t>(m.mObjects.size()));
+                for (const RefNum& refNum : m.mObjects)
+                {
+                    w.write(refNum.mIndex);
+                    w.write(refNum.mContentFile);
+                }
+            }
         };
     }
 
@@ -163,6 +188,16 @@ namespace Multiplayer::Protocol
             if (snapshot->mPlayers.size() > maxSnapshotPlayers || snapshot->mActors.size() > maxSnapshotActors
                 || snapshot->mDoors.size() > maxSnapshotDoors)
                 throw std::length_error("snapshot too large for the wire format");
+        }
+        if (const auto* inventory = std::get_if<InventoryState>(&message))
+        {
+            if (inventory->mItems.size() > maxInventoryItems)
+                throw std::length_error("inventory too large for the wire format");
+        }
+        if (const auto* removed = std::get_if<ObjectsRemoved>(&message))
+        {
+            if (removed->mObjects.size() > maxRemovedObjects)
+                throw std::length_error("too many removed objects for one message");
         }
         Writer w;
         std::visit(ServerEncoder{ w }, message);
@@ -287,6 +322,35 @@ namespace Multiplayer::Protocol
                     if (d.mState > 2)
                         throw DecodeError("door state out of range");
                     d.mYaw = r.read<float>();
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::InventoryState:
+            {
+                InventoryState m;
+                const std::size_t items = r.readCount(maxInventoryItems);
+                m.mItems.resize(items);
+                for (InventoryItem& item : m.mItems)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = r.read<std::int32_t>();
+                    item.mSlot = r.read<std::int8_t>();
+                    if (item.mCount <= 0 || item.mSlot < -1 || item.mSlot > 31)
+                        throw DecodeError("inventory item out of range");
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::ObjectsRemoved:
+            {
+                ObjectsRemoved m;
+                const std::size_t objects = r.readCount(maxRemovedObjects);
+                m.mObjects.resize(objects);
+                for (RefNum& refNum : m.mObjects)
+                {
+                    refNum.mIndex = r.read<std::uint32_t>();
+                    refNum.mContentFile = r.read<std::int32_t>();
                 }
                 result = std::move(m);
                 break;
