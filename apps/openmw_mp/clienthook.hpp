@@ -1,0 +1,66 @@
+#ifndef OPENMW_MP_CLIENTHOOK_H
+#define OPENMW_MP_CLIENTHOOK_H
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <osg/Vec3f>
+
+#include <components/esm3/cellref.hpp>
+#include <components/multiplayer/net/transport.hpp>
+#include <components/multiplayer/protocol/messages.hpp>
+
+#include "../openmw/engine.hpp"
+
+namespace OMWMp
+{
+    /// Runs the engine as a client. Own movement is predicted with engine physics and
+    /// corrected by the server; everything else follows snapshots, with local AI off.
+    class ClientHook final : public OMW::FrameHook
+    {
+    public:
+        ClientHook(std::string address, std::string name, std::vector<std::string> contentFiles);
+        ~ClientHook() override;
+
+        bool startGame() override;
+        void beforeSimulation(float dt) override;
+        void afterMechanics(float dt) override;
+
+    private:
+        struct Puppet
+        {
+            std::string mName;
+            std::optional<ESM::RefNum> mRefNum;
+        };
+
+        void poll();
+        void handle(Multiplayer::Protocol::ServerMessage&& message);
+        void applySnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
+        void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
+        void updatePuppet(const Multiplayer::Protocol::PlayerState& state);
+        void updateActors(const Multiplayer::Protocol::Snapshot& snapshot);
+        void removePuppet(std::uint32_t playerId);
+
+        std::string mAddress;
+        std::string mName;
+        std::vector<std::string> mContentFiles;
+        std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
+        Multiplayer::Net::ConnectionId mConnection = 0;
+        bool mWelcomed = false;
+        bool mDisconnected = false;
+        Multiplayer::Protocol::Welcome mWelcome;
+        std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started
+        std::optional<Multiplayer::Protocol::Snapshot> mLatestSnapshot;
+        std::uint32_t mAppliedTick = 0;
+        std::uint32_t mSequence = 0;
+        std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position
+        std::map<std::uint32_t, Puppet> mPuppets; // other players
+        std::vector<Multiplayer::Net::Event> mEvents;
+    };
+}
+
+#endif

@@ -468,6 +468,9 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             mLuaManager->synchronizedUpdate();
         }
 
+        if (mFrameHook)
+            mFrameHook->beforeSimulation(frametime);
+
         // update game state
         {
             ScopedProfile<UserStatsType::State> profile(statsEpoch, frameNumber, frameStats);
@@ -520,6 +523,9 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
                     mStateManager->endGame();
             }
         }
+
+        if (mFrameHook && mStateManager->getState() == MWBase::StateManager::State_Running)
+            mFrameHook->afterMechanics(frametime);
 
         // update physics
         {
@@ -638,6 +644,8 @@ OMW::Engine::Engine(Files::ConfigurationManager& configurationManager)
 
 OMW::Engine::~Engine()
 {
+    mFrameHook = nullptr;
+
     if (mScreenCaptureOperation != nullptr)
     {
         mScreenCaptureOperation->stop();
@@ -1247,7 +1255,10 @@ void OMW::Engine::go()
         Resource::collectStatistics(*mViewer);
 
     // Start the game
-    if (!mSaveGameFile.empty())
+    if (mFrameHook && mFrameHook->startGame())
+    {
+    }
+    else if (!mSaveGameFile.empty())
     {
         mStateManager->loadGame(mSaveGameFile);
     }

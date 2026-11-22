@@ -128,6 +128,22 @@ struct SDL_Window;
 
 namespace OMW
 {
+    /// Multiplayer: client code that runs inside the engine's frame
+    class FrameHook
+    {
+    public:
+        virtual ~FrameHook() = default;
+
+        /// Replaces the main menu; returns true if it started the game
+        virtual bool startGame() { return false; }
+
+        /// After input and the Lua sync, before scripts and mechanics.
+        virtual void beforeSimulation(float /*dt*/) {}
+
+        /// After mechanics and this frame's controls, before physics
+        virtual void afterMechanics(float /*dt*/) {}
+    };
+
     /// \brief Main engine class, that brings together all the components of OpenMW
     class Engine
     {
@@ -193,6 +209,8 @@ namespace OMW
 
         Files::ConfigurationManager& mCfgMgr;
         int mGlMaxTextureImageUnits;
+
+        std::unique_ptr<FrameHook> mFrameHook;
 
         // not implemented
         Engine(const Engine&);
@@ -273,6 +291,9 @@ namespace OMW
         void setRandomSeed(unsigned int seed);
 
         void setRecastMaxLogLevel(Debug::Level value) { mMaxRecastLogLevel = value; }
+
+        /// Call before go()
+        void setFrameHook(std::unique_ptr<FrameHook> hook) { mFrameHook = std::move(hook); }
     };
 }
 

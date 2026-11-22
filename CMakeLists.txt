@@ -760,6 +760,10 @@ if (BUILD_OPENMW_SERVER)
     add_subdirectory( apps/openmw_server )
 endif()
 
+if (BUILD_OPENMW_SERVER)
+    add_subdirectory( apps/openmw_mp )
+endif()
+
 if (BUILD_BSATOOL)
     add_subdirectory( apps/bsatool )
 endif()
