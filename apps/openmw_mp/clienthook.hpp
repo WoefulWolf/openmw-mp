@@ -16,6 +16,8 @@
 
 #include "../openmw/engine.hpp"
 
+#include "interpolation.hpp"
+
 namespace OMWMp
 {
     /// Runs the engine as a client. Own movement is predicted with engine physics and
@@ -35,15 +37,18 @@ namespace OMWMp
         {
             std::string mName;
             std::optional<ESM::RefNum> mRefNum;
+            Track mTrack;
+            Multiplayer::Protocol::PlayerState mLastState; // drives the animation
         };
 
         void poll();
         void handle(Multiplayer::Protocol::ServerMessage&& message);
-        void applySnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
+        void ingestSnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
         void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
-        void updatePuppet(const Multiplayer::Protocol::PlayerState& state);
-        void updateActors(const Multiplayer::Protocol::Snapshot& snapshot);
+        void drawPuppet(Puppet& puppet, double renderTime);
+        void drawActors(double renderTime);
         void removePuppet(std::uint32_t playerId);
+        double now() const;
 
         std::string mAddress;
         std::string mName;
@@ -54,8 +59,9 @@ namespace OMWMp
         bool mDisconnected = false;
         Multiplayer::Protocol::Welcome mWelcome;
         std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started
-        std::optional<Multiplayer::Protocol::Snapshot> mLatestSnapshot;
-        std::uint32_t mAppliedTick = 0;
+        std::uint32_t mLatestTick = 0;
+        std::optional<double> mClockOffset; // server time minus local time, smoothed
+        std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
         std::uint32_t mSequence = 0;
         std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position
         std::map<std::uint32_t, Puppet> mPuppets; // other players

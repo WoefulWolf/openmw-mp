@@ -141,6 +141,9 @@ namespace OMWServer
         /// Loads content, starts a new game and ticks until the run ends
         void run();
 
+        /// Stops after the current tick. Safe from any thread, e.g. a Ctrl+C handler.
+        static void requestStop();
+
     private:
         void prepare();
         void tick(float dt, unsigned tickNumber);

@@ -1,5 +1,6 @@
 #include "serverengine.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -49,6 +50,8 @@ namespace OMWServer
 {
     namespace
     {
+        std::atomic<bool> sStopRequested{ false };
+
         // Nothing reads viewer frame stats here; TickStats measures the tick
         class NoFrameStats final : public Misc::FrameStats
         {
@@ -56,6 +59,11 @@ namespace OMWServer
             bool collectStats(const std::string&) const override { return false; }
             void setAttribute(unsigned int, const std::string&, double) override {}
         };
+    }
+
+    void ServerEngine::requestStop()
+    {
+        sStopRequested = true;
     }
 
     ServerEngine::ServerEngine(Files::ConfigurationManager& configurationManager)
@@ -536,6 +544,11 @@ namespace OMWServer
 
             if (mWalker && mWalker->finished() && mRemoteWalkers.empty())
                 break;
+            if (sStopRequested)
+            {
+                Log(Debug::Info) << "Stopping: requested from the console";
+                break;
+            }
             if (mOptions.mDurationSeconds > 0
                 && now - start >= std::chrono::duration<double>(mOptions.mDurationSeconds))
                 break;

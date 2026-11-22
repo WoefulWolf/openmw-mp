@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -15,6 +16,10 @@
 #include <components/platform/platform.hpp>
 #include <components/settings/settings.hpp>
 #include <components/version/version.hpp>
+
+#ifdef _WIN32
+#include <components/misc/windows.hpp>
+#endif
 
 #include "../openmw/options.hpp"
 
@@ -152,8 +157,30 @@ namespace
         }
     };
 
+#ifdef _WIN32
+    // Ctrl+C or Ctrl+Break: finish the tick, tell players, print the summary
+    BOOL WINAPI onConsoleControl(DWORD type)
+    {
+        if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT)
+            return FALSE;
+        OMWServer::ServerEngine::requestStop();
+        return TRUE;
+    }
+#else
+    void onSignal(int)
+    {
+        OMWServer::ServerEngine::requestStop();
+    }
+#endif
+
     int runApplication(int argc, char* argv[])
     {
+#ifdef _WIN32
+        SetConsoleCtrlHandler(onConsoleControl, TRUE);
+#else
+        std::signal(SIGINT, onSignal);
+        std::signal(SIGTERM, onSignal);
+#endif
         OMWServer::installCrashTrace();
         Platform::init();
         osg::setNotifyHandler(new OSGLogHandler());

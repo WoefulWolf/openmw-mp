@@ -37,8 +37,25 @@ namespace OMWMp
         constexpr auto joinTimeout = std::chrono::seconds(20);
         // Prediction error tolerated before snapping, in game units (a character is ~128 tall)
         constexpr float selfCorrectionThreshold = 96.f;
-        constexpr float puppetCorrectionThreshold = 48.f;
-        constexpr float actorCorrectionThreshold = 4.f;
+        constexpr double interpolationDelay = 0.1; // seconds, three ticks at 30 Hz
+        constexpr double trackTimeout = 2.0; // seconds without a sample before dropping the track
+
+        std::uint64_t key(const Protocol::RefNum& refNum)
+        {
+            return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32)
+                | refNum.mIndex;
+        }
+
+        // Tiny offsets are skipped to leave physics alone
+        void place(const MWWorld::Ptr& ptr, const osg::Vec3f& position, float yaw)
+        {
+            const osg::Vec3f offset = position - ptr.getRefData().getPosition().asVec3();
+            if (offset.length2() > 0.25f)
+                MWBase::Environment::get().getWorld()->moveObjectBy(ptr, offset, false);
+            if (std::abs(ptr.getRefData().getPosition().rot[2] - yaw) > 0.001f)
+                MWBase::Environment::get().getWorld()->rotateObject(
+                    ptr, osg::Vec3f(0.f, 0.f, yaw), MWBase::RotationFlag_none);
+        }
 
         osg::Vec3f fromWire(const Protocol::Vec3& v)
         {
@@ -53,11 +70,6 @@ namespace OMWMp
             return MWBase::Environment::get().getWorldScene()->isCellActive(cell) ? &cell : nullptr;
         }
 
-        void face(const MWWorld::Ptr& ptr, float yaw)
-        {
-            MWBase::Environment::get().getWorld()->rotateObject(
-                ptr, osg::Vec3f(0.f, 0.f, yaw), MWBase::RotationFlag_none);
-        }
     }
 
     ClientHook::ClientHook(std::string address, std::string name, std::vector<std::string> contentFiles)
@@ -171,10 +183,10 @@ namespace OMWMp
 
     void ClientHook::handle(Protocol::ServerMessage&& message)
     {
-        if (auto* snapshot = std::get_if<Protocol::Snapshot>(&message))
+        if (const auto* snapshot = std::get_if<Protocol::Snapshot>(&message))
         {
-            if (!mLatestSnapshot || snapshot->mTick > mLatestSnapshot->mTick)
-                mLatestSnapshot = std::move(*snapshot);
+            if (snapshot->mTick > mLatestTick)
+                ingestSnapshot(*snapshot);
         }
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
@@ -200,19 +212,40 @@ namespace OMWMp
             mPredicted[mSequence] = player.getRefData().getPosition().asVec3();
 
         poll();
-        if (mLatestSnapshot && mLatestSnapshot->mTick > mAppliedTick)
-        {
-            mAppliedTick = mLatestSnapshot->mTick;
-            applySnapshot(*mLatestSnapshot);
-        }
+        if (!mClockOffset)
+            return;
+        const double renderTime = now() + *mClockOffset - interpolationDelay;
+        for (auto& [id, puppet] : mPuppets)
+            drawPuppet(puppet, renderTime);
+        drawActors(renderTime);
     }
 
-    void ClientHook::applySnapshot(const Protocol::Snapshot& snapshot)
+    double ClientHook::now() const
     {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    void ClientHook::ingestSnapshot(const Protocol::Snapshot& snapshot)
+    {
+        mLatestTick = snapshot.mTick;
+        const double serverTime = snapshot.mTick / static_cast<double>(mWelcome.mTickRate);
+
+        // Smoothed so network jitter doesn't shake what's drawn
+        const double offset = serverTime - now();
+        if (!mClockOffset || std::abs(offset - *mClockOffset) > 1.0)
+            mClockOffset = offset;
+        else
+            *mClockOffset += (offset - *mClockOffset) * 0.05;
+
         correctSelf(snapshot);
         for (const Protocol::PlayerState& state : snapshot.mPlayers)
-            updatePuppet(state);
-        updateActors(snapshot);
+        {
+            Puppet& puppet = mPuppets[state.mPlayerId];
+            puppet.mTrack.push({ serverTime, fromWire(state.mPosition), state.mYaw });
+            puppet.mLastState = state;
+        }
+        for (const Protocol::ActorState& state : snapshot.mActors)
+            mActorTracks[key(state.mRefNum)].push({ serverTime, fromWire(state.mPosition), state.mYaw });
     }
 
     void ClientHook::correctSelf(const Protocol::Snapshot& snapshot)
@@ -238,18 +271,19 @@ namespace OMWMp
         Log(Debug::Verbose) << "Multiplayer: corrected the player by " << error.length() << " units";
     }
 
-    void ClientHook::updatePuppet(const Protocol::PlayerState& state)
+    void ClientHook::drawPuppet(Puppet& puppet, double renderTime)
     {
+        const std::optional<Track::Sample> sample = puppet.mTrack.at(renderTime);
+        if (!sample)
+            return;
         MWBase::World& world = *MWBase::Environment::get().getWorld();
-        Puppet& puppet = mPuppets[state.mPlayerId];
-        const osg::Vec3f target = fromWire(state.mPosition);
 
         MWWorld::Ptr body;
         if (puppet.mRefNum)
             body = MWBase::Environment::get().getWorldModel()->getPtr(*puppet.mRefNum);
         if (body.isEmpty() || !body.isInCell())
         {
-            MWWorld::CellStore* cell = activeExteriorCellAt(target);
+            MWWorld::CellStore* cell = activeExteriorCellAt(sample->mPosition);
             if (cell == nullptr)
                 return;
             MWWorld::ESMStore& store = world.getStore();
@@ -258,18 +292,19 @@ namespace OMWMp
             const ESM::NPC* created = store.insert(record);
             MWWorld::ManualRef ref(store, created->mId);
             ESM::Position position;
-            position.pos[0] = target.x();
-            position.pos[1] = target.y();
-            position.pos[2] = target.z();
+            position.pos[0] = sample->mPosition.x();
+            position.pos[1] = sample->mPosition.y();
+            position.pos[2] = sample->mPosition.z();
             position.rot[0] = 0;
             position.rot[1] = 0;
-            position.rot[2] = state.mYaw;
+            position.rot[2] = sample->mYaw;
             body = world.placeObject(ref.getPtr(), cell, position);
             puppet.mRefNum = body.getCellRef().getRefNum();
         }
 
-        // Drive the body like its player does so it animates
-        face(body, state.mYaw);
+        // Movement settings only pick the walk or run animation
+        place(body, sample->mPosition, sample->mYaw);
+        const Protocol::PlayerState& state = puppet.mLastState;
         MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
         movement.mPosition[0] = state.mRight;
         movement.mPosition[1] = state.mForward;
@@ -277,10 +312,6 @@ namespace OMWMp
         MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
         stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (state.mFlags & Protocol::Input::sRun) != 0);
         stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Sneak, (state.mFlags & Protocol::Input::sSneak) != 0);
-
-        const osg::Vec3f drift = target - body.getRefData().getPosition().asVec3();
-        if (drift.length() > puppetCorrectionThreshold)
-            world.moveObjectBy(body, drift, false);
     }
 
     void ClientHook::removePuppet(std::uint32_t playerId)
@@ -297,21 +328,24 @@ namespace OMWMp
         mPuppets.erase(found);
     }
 
-    void ClientHook::updateActors(const Protocol::Snapshot& snapshot)
+    void ClientHook::drawActors(double renderTime)
     {
-        MWBase::World& world = *MWBase::Environment::get().getWorld();
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
         MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
-        for (const Protocol::ActorState& state : snapshot.mActors)
+        for (auto it = mActorTracks.begin(); it != mActorTracks.end();)
         {
-            const MWWorld::Ptr actor = worldModel.getPtr(ESM::RefNum{ state.mRefNum.mIndex, state.mRefNum.mContentFile });
-            if (actor.isEmpty() || !actor.isInCell() || !scene.isCellActive(*actor.getCell()))
+            if (renderTime - it->second.latestTime() > trackTimeout)
+            {
+                it = mActorTracks.erase(it); // out of view
                 continue;
-            const osg::Vec3f offset = fromWire(state.mPosition) - actor.getRefData().getPosition().asVec3();
-            if (offset.length() > actorCorrectionThreshold)
-                world.moveObjectBy(actor, offset, false);
-            if (std::abs(actor.getRefData().getPosition().rot[2] - state.mYaw) > 0.01f)
-                face(actor, state.mYaw);
+            }
+            const ESM::RefNum refNum{ static_cast<std::uint32_t>(it->first & 0xffffffffu),
+                static_cast<std::int32_t>(it->first >> 32) };
+            const MWWorld::Ptr actor = worldModel.getPtr(refNum);
+            const std::optional<Track::Sample> sample = it->second.at(renderTime);
+            if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
+                place(actor, sample->mPosition, sample->mYaw);
+            ++it;
         }
     }
 
