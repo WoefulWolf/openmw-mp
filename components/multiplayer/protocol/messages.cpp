@@ -65,6 +65,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mRight);
                 w.write(m.mFlags);
                 w.write(m.mJumps);
+                w.write(m.mTeleports);
             }
 
             void operator()(const Activate& m) const
@@ -196,6 +197,7 @@ namespace Multiplayer::Protocol
                 m.mRight = readUnit(r);
                 m.mFlags = r.read<std::uint8_t>();
                 m.mJumps = r.read<std::uint8_t>();
+                m.mTeleports = r.read<std::uint8_t>();
                 result = m;
                 break;
             }

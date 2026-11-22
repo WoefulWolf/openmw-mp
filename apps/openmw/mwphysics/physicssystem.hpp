@@ -158,6 +158,9 @@ namespace MWPhysics
             int collisionType = CollisionType_World);
         void addActor(const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh);
 
+        /// Multiplayer: player bodies pass through each other
+        void setPlayerBody(const MWWorld::Ptr& ptr, bool playerBody);
+
         int addProjectile(
             const MWWorld::Ptr& caster, const osg::Vec3f& position, VFS::Path::NormalizedView mesh, bool computeRadius);
         void setCaster(int projectileId, const MWWorld::Ptr& caster);

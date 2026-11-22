@@ -65,6 +65,7 @@ namespace OMWMp
         std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started
         std::uint32_t mLatestTick = 0;
         std::optional<std::uint8_t> mTeleports; // server's teleport count
+        std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
         std::uint32_t mSequence = 0;

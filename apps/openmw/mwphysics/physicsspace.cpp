@@ -14,14 +14,22 @@ namespace MWPhysics
     namespace
     {
         thread_local int sCurrentSpace = sAllSpaces;
+        thread_local bool sCurrentIsPlayer = false;
+
+        bool filtering()
+        {
+            return sCurrentSpace != sAllSpaces || sCurrentIsPlayer;
+        }
 
         bool visible(const btBroadphaseProxy* proxy)
         {
-            if (sCurrentSpace == sAllSpaces)
-                return true;
             const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
-            const int space = object != nullptr ? getSpace(object) : sAllSpaces;
-            return space == sAllSpaces || space == sCurrentSpace;
+            if (object == nullptr)
+                return true;
+            if (sCurrentIsPlayer && isPlayerBody(object))
+                return false; // the querying body itself is excluded by its own callbacks anyway
+            const int space = getSpace(object);
+            return sCurrentSpace == sAllSpaces || space == sAllSpaces || space == sCurrentSpace;
         }
 
         // Keeps the inner callback's traversal state in step while skipping hidden proxies
@@ -95,7 +103,7 @@ namespace MWPhysics
             void rayTest(const btVector3& rayFrom, const btVector3& rayTo, btBroadphaseRayCallback& rayCallback,
                 const btVector3& aabbMin, const btVector3& aabbMax) override
             {
-                if (sCurrentSpace == sAllSpaces)
+                if (!filtering())
                     return mInner->rayTest(rayFrom, rayTo, rayCallback, aabbMin, aabbMax);
                 FilteringRayCallback filter(rayCallback);
                 mInner->rayTest(rayFrom, rayTo, filter, aabbMin, aabbMax);
@@ -103,7 +111,7 @@ namespace MWPhysics
 
             void aabbTest(const btVector3& aabbMin, const btVector3& aabbMax, btBroadphaseAabbCallback& callback) override
             {
-                if (sCurrentSpace == sAllSpaces)
+                if (!filtering())
                     return mInner->aabbTest(aabbMin, aabbMax, callback);
                 FilteringAabbCallback filter(callback);
                 mInner->aabbTest(aabbMin, aabbMax, filter);
@@ -161,20 +169,34 @@ namespace MWPhysics
         object->setUserIndex3(space);
     }
 
+    bool isPlayerBody(const btCollisionObject* object)
+    {
+        return object->getUserIndex2() == 1;
+    }
+
+    void setPlayerBody(btCollisionObject* object, bool playerBody)
+    {
+        object->setUserIndex2(playerBody ? 1 : -1);
+    }
+
     SpaceScope::SpaceScope(int space)
-        : mPrevious(sCurrentSpace)
+        : mPreviousSpace(sCurrentSpace)
+        , mPreviousPlayer(sCurrentIsPlayer)
     {
         sCurrentSpace = space;
+        sCurrentIsPlayer = false;
     }
 
     SpaceScope::SpaceScope(const btCollisionObject* object)
         : SpaceScope(object != nullptr ? getSpace(object) : sAllSpaces)
     {
+        sCurrentIsPlayer = object != nullptr && isPlayerBody(object);
     }
 
     SpaceScope::~SpaceScope()
     {
-        sCurrentSpace = mPrevious;
+        sCurrentSpace = mPreviousSpace;
+        sCurrentIsPlayer = mPreviousPlayer;
     }
 
     std::unique_ptr<btBroadphaseInterface> makeSpaceFilteringBroadphase(std::unique_ptr<btBroadphaseInterface> inner)

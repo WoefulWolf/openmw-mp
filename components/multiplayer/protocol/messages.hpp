@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 3;
+    constexpr std::uint16_t protocolVersion = 4;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -58,6 +58,8 @@ namespace Multiplayer::Protocol
         std::uint8_t mFlags = 0;
         // Wrapping count, so a one-frame jump survives its input being lost or replaced
         std::uint8_t mJumps = 0;
+        // Snapshot::mTeleports seen; input is not applied until it matches
+        std::uint8_t mTeleports = 0;
 
         static constexpr std::uint8_t sRun = 1 << 0;
         static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot

@@ -32,7 +32,11 @@ namespace MWPhysics
     int getSpace(const btCollisionObject* object);
     void setSpace(btCollisionObject* object, int space);
 
-    /// Limits this thread's queries to one space (sAllSpaces: no limit)
+    /// Player bodies pass through each other
+    bool isPlayerBody(const btCollisionObject* object);
+    void setPlayerBody(btCollisionObject* object, bool playerBody);
+
+    /// Limits this thread's queries to one space, and a player body's to non-player objects
     class SpaceScope
     {
     public:
@@ -44,7 +48,8 @@ namespace MWPhysics
         SpaceScope& operator=(const SpaceScope&) = delete;
 
     private:
-        int mPrevious;
+        int mPreviousSpace;
+        bool mPreviousPlayer;
     };
 
     /// Skips objects outside the current thread's space; unfiltered with no space set

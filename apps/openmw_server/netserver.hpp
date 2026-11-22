@@ -40,6 +40,9 @@ namespace OMWServer
         /// Call after RemotePlayers::update
         void welcomeArrivals();
 
+        /// Bodies moved by doors, scripts or spells. Call after the Lua sync, before applyInputs
+        void noticeTeleports();
+
         /// Call before mechanics
         void applyInputs();
 

@@ -267,6 +267,24 @@ namespace OMWServer
         Log(Debug::Info) << "Network: " << player.mName << " left (" << reason << ")";
     }
 
+    void NetServer::noticeTeleports()
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+            if (player.mLastCell != nullptr
+                && (player.mLastCell != body.getCell() || (position - player.mLastPosition).length() > 1024.f))
+                ++player.mTeleports;
+            player.mLastCell = body.getCell();
+            player.mLastPosition = position;
+        }
+    }
+
     void NetServer::applyInputs()
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -278,8 +296,14 @@ namespace OMWServer
             if (body.isEmpty())
                 continue;
             const Protocol::Input& input = player.mInput;
-            world.rotateObject(body, osg::Vec3f(0.f, 0.f, input.mYaw), MWBase::RotationFlag_none);
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
+            if (input.mTeleports != player.mTeleports)
+            {
+                // Input from before the last teleport: stand still until the client follows
+                movement.mPosition[0] = movement.mPosition[1] = movement.mPosition[2] = 0;
+                continue;
+            }
+            world.rotateObject(body, osg::Vec3f(0.f, 0.f, input.mYaw), MWBase::RotationFlag_none);
             movement.mPosition[0] = input.mRight;
             movement.mPosition[1] = input.mForward;
             player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
@@ -308,13 +332,6 @@ namespace OMWServer
                 continue;
             const std::optional<ESM::ExteriorCellLocation> center = mBodies.gridCenter(player.mBody);
             const osg::Vec3f position = body.getRefData().getPosition().asVec3();
-
-            // Moved by a door, script or spell: the client follows
-            if (player.mLastCell != nullptr
-                && (player.mLastCell != body.getCell() || (position - player.mLastPosition).length() > 1024.f))
-                ++player.mTeleports;
-            player.mLastCell = body.getCell();
-            player.mLastPosition = position;
 
             Protocol::Snapshot snapshot;
             snapshot.mTick = tick;

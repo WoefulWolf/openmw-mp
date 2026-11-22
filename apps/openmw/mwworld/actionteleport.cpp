@@ -67,7 +67,13 @@ namespace MWWorld
                 return;
             }
             else
+            {
                 teleported = world->moveObject(actor, &worldModel->getCell(mCellId), mPosition.asVec3(), true, true);
+                // Remote players arrive facing the destination's way too
+                if (MWMechanics::isPlayerControlled(teleported))
+                    world->rotateObject(
+                        teleported, osg::Vec3f(0.f, 0.f, mPosition.rot[2]), MWBase::RotationFlag_none);
+            }
         }
 
         if (!world->isWaterWalkingCastableOnTarget(teleported) && MWMechanics::hasWaterWalking(teleported))

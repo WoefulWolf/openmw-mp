@@ -284,10 +284,12 @@ namespace MWWorld
             throw std::logic_error("A remote player must be registered in the world model");
         if (std::find(mRemotePlayers.begin(), mRemotePlayers.end(), refNum) == mRemotePlayers.end())
             mRemotePlayers.push_back(refNum);
+        mPhysics->setPlayerBody(ptr, true);
     }
 
     void World::removeRemotePlayer(const MWWorld::Ptr& ptr)
     {
+        mPhysics->setPlayerBody(ptr, false);
         std::erase(mRemotePlayers, ptr.getCellRef().getRefNum());
     }
 

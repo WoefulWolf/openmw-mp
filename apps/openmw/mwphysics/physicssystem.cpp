@@ -596,8 +596,16 @@ namespace MWPhysics
             ptr, *shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
         if (ptr.isInCell())
             setSpace(actor->getCollisionObject(), getSpace(*ptr.getCell()));
+        if (MWMechanics::isPlayerControlled(ptr))
+            MWPhysics::setPlayerBody(actor->getCollisionObject(), true);
 
         mActors.emplace(ptr.mRef, std::move(actor));
+    }
+
+    void PhysicsSystem::setPlayerBody(const MWWorld::Ptr& ptr, bool playerBody)
+    {
+        if (Actor* actor = getActor(ptr))
+            MWPhysics::setPlayerBody(actor->getCollisionObject(), playerBody);
     }
 
     int PhysicsSystem::addProjectile(

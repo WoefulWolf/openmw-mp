@@ -358,7 +358,10 @@ namespace OMWServer
                 if (running)
                 {
                     if (mNetServer)
+                    {
+                        mNetServer->noticeTeleports();
                         mNetServer->applyInputs();
+                    }
                     if (mWalker)
                         mWalker->update(dt);
                     for (TestWalker& walker : mRemoteWalkers)

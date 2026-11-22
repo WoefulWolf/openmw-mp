@@ -321,9 +321,11 @@ namespace OMWMp
         }
         else
             cell = ESM::RefId::deserializeText(snapshot.mCell);
-        MWBase::Environment::get().getWorld()->changeToCell(cell, position, false, true);
+        // Onto the ground facing the destination's way, as vanilla teleports do
+        MWBase::Environment::get().getWorld()->changeToCell(cell, position, true, true);
         mPredicted.clear();
         mPendingCorrection = osg::Vec3f();
+        mFirstSequenceAfterTeleport = mSequence + 1;
         Log(Debug::Info) << "Multiplayer: the server moved the player to " << cell;
         return true;
     }
@@ -357,6 +359,10 @@ namespace OMWMp
         const MWWorld::Ptr player = world.getPlayerPtr();
         const osg::Vec3f server = fromWire(snapshot.mPosition);
         const osg::Vec3f current = player.getRefData().getPosition().asVec3();
+
+        // Still answering inputs from before the last teleport
+        if (snapshot.mAckedInput < mFirstSequenceAfterTeleport)
+            return;
 
         osg::Vec3f error;
         const auto predicted = mPredicted.find(snapshot.mAckedInput);
@@ -396,10 +402,13 @@ namespace OMWMp
             body = MWBase::Environment::get().getWorldModel()->getPtr(*puppet.mRefNum);
 
         // Out of view: take the body away until they are back
-        if (renderTime - puppet.mTrack.latestTime() > 1.0)
+        if (renderTime - puppet.mTrack.latestTime() > 0.25)
         {
             if (!body.isEmpty() && body.isInCell())
+            {
+                world.removeRemotePlayer(body);
                 world.deleteObject(body);
+            }
             puppet.mRefNum.reset();
             return;
         }
@@ -426,6 +435,7 @@ namespace OMWMp
             position.rot[2] = sample->mYaw;
             body = world.placeObject(ref.getPtr(), cell, position);
             puppet.mRefNum = body.getCellRef().getRefNum();
+            world.addRemotePlayer(body); // players pass through players
         }
 
         // Movement settings only pick the walk or run animation
@@ -496,6 +506,7 @@ namespace OMWMp
                 input.mFlags |= Protocol::Input::sSneak;
         }
         input.mJumps = mJumps;
+        input.mTeleports = mTeleports.value_or(0);
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
     }
 }
