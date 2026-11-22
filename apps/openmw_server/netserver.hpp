@@ -1,0 +1,77 @@
+#ifndef OPENMW_SERVER_NETSERVER_H
+#define OPENMW_SERVER_NETSERVER_H
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <components/multiplayer/net/transport.hpp>
+#include <components/multiplayer/protocol/messages.hpp>
+
+#include "remoteplayers.hpp"
+
+namespace OMWServer
+{
+    /// Network players: clients send input, the server moves their bodies and sends snapshots
+    class NetServer
+    {
+    public:
+        struct Settings
+        {
+            std::uint16_t mPort = 25565;
+            std::string mSpawnLocation = "Seyda Neen";
+            std::vector<std::string> mContentFiles; // load order
+            float mTickRate = 30;
+        };
+
+        NetServer(Settings settings, RemotePlayers& players);
+        ~NetServer();
+
+        /// False if the port is unavailable (logged)
+        bool start();
+
+        /// Call at the start of a tick, before simulation
+        void receive();
+
+        /// Call after RemotePlayers::update
+        void welcomeArrivals();
+
+        /// Call before mechanics
+        void applyInputs();
+
+        /// Call at the end of a tick
+        void sendSnapshots(std::uint32_t tick);
+
+        std::size_t playerCount() const { return mPlayers.size(); }
+
+    private:
+        struct Player
+        {
+            std::uint32_t mId = 0;
+            std::string mName;
+            RemotePlayers::Id mBody = 0;
+            Multiplayer::Protocol::Input mInput;
+            bool mJoined = false; // accepted; the body is on its way
+            bool mWelcomed = false; // the body is placed and the client knows it
+        };
+
+        void handleMessage(Multiplayer::Net::ConnectionId connection, const std::vector<std::byte>& data);
+        void handleHello(Multiplayer::Net::ConnectionId connection, Player& player,
+            const Multiplayer::Protocol::Hello& hello);
+        void reject(Multiplayer::Net::ConnectionId connection, const std::string& reason);
+        void disconnect(Multiplayer::Net::ConnectionId connection, const std::string& reason);
+        void send(Multiplayer::Net::ConnectionId connection, const Multiplayer::Protocol::ServerMessage& message,
+            Multiplayer::Net::Delivery delivery);
+
+        Settings mSettings;
+        RemotePlayers& mBodies;
+        std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
+        std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;
+        std::uint32_t mNextPlayerId = 1;
+        std::vector<Multiplayer::Net::Event> mEvents;
+    };
+}
+
+#endif

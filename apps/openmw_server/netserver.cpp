@@ -1,0 +1,305 @@
+#include "netserver.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include <components/debug/debuglog.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/misc/strings/lower.hpp>
+#include <components/multiplayer/protocol/codec.hpp>
+
+#include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/scene.hpp"
+
+#include "remoteplayers.hpp"
+
+namespace OMWServer
+{
+    namespace Net = Multiplayer::Net;
+    namespace Protocol = Multiplayer::Protocol;
+
+    namespace
+    {
+        Protocol::Vec3 toWire(const osg::Vec3f& v)
+        {
+            return { v.x(), v.y(), v.z() };
+        }
+
+        bool inGrid(const MWWorld::CellStore& cell, const ESM::ExteriorCellLocation& center)
+        {
+            const MWWorld::Cell& c = *cell.getCell();
+            return c.isExterior() && c.getWorldSpace() == center.mWorldspace && std::abs(c.getGridX() - center.mX) <= 1
+                && std::abs(c.getGridY() - center.mY) <= 1;
+        }
+    }
+
+    NetServer::NetServer(Settings settings, RemotePlayers& players)
+        : mSettings(std::move(settings))
+        , mBodies(players)
+    {
+        for (std::string& file : mSettings.mContentFiles)
+            file = Misc::StringUtils::lowerCase(file);
+    }
+
+    NetServer::~NetServer() = default;
+
+    bool NetServer::start()
+    {
+        std::string error;
+        mEndpoint = Net::Endpoint::listen(mSettings.mPort, error);
+        if (!mEndpoint)
+        {
+            Log(Debug::Error) << "Network: " << error;
+            return false;
+        }
+        Log(Debug::Info) << "Network: listening on port " << mSettings.mPort << ", players join at "
+                         << mSettings.mSpawnLocation;
+        return true;
+    }
+
+    void NetServer::send(Net::ConnectionId connection, const Protocol::ServerMessage& message, Net::Delivery delivery)
+    {
+        mEndpoint->send(connection, Protocol::encode(message), delivery);
+    }
+
+    void NetServer::receive()
+    {
+        if (!mEndpoint)
+            return;
+        mEvents.clear();
+        mEndpoint->poll(mEvents);
+        for (Net::Event& event : mEvents)
+        {
+            switch (event.mType)
+            {
+                case Net::Event::Type::Connected:
+                    mPlayers[event.mConnection] = Player{};
+                    Log(Debug::Info) << "Network: connection " << event.mConnection << " opened";
+                    break;
+                case Net::Event::Type::Disconnected:
+                    disconnect(event.mConnection, event.mReason);
+                    break;
+                case Net::Event::Type::Message:
+                    handleMessage(event.mConnection, event.mData);
+                    break;
+            }
+        }
+    }
+
+    void NetServer::handleMessage(Net::ConnectionId connection, const std::vector<std::byte>& data)
+    {
+        const auto found = mPlayers.find(connection);
+        if (found == mPlayers.end())
+            return;
+        Player& player = found->second;
+
+        Protocol::ClientMessage message;
+        try
+        {
+            message = Protocol::decodeClient(data);
+        }
+        catch (const Protocol::DecodeError& e)
+        {
+            reject(connection, std::string("malformed message: ") + e.what());
+            return;
+        }
+
+        if (const auto* hello = std::get_if<Protocol::Hello>(&message))
+        {
+            if (player.mJoined)
+                return;
+            handleHello(connection, player, *hello);
+        }
+        else if (const auto* input = std::get_if<Protocol::Input>(&message))
+        {
+            // Unreliable and unordered: only a newer input replaces the current one
+            if (player.mWelcomed && input->mSequence > player.mInput.mSequence)
+                player.mInput = *input;
+        }
+    }
+
+    void NetServer::handleHello(Net::ConnectionId connection, Player& player, const Protocol::Hello& hello)
+    {
+        if (hello.mVersion != Protocol::protocolVersion)
+        {
+            reject(connection,
+                "protocol version " + std::to_string(hello.mVersion) + ", server needs "
+                    + std::to_string(Protocol::protocolVersion));
+            return;
+        }
+        std::vector<std::string> content;
+        for (const std::string& file : hello.mContentFiles)
+            content.push_back(Misc::StringUtils::lowerCase(file));
+        if (content != mSettings.mContentFiles)
+        {
+            std::string expected;
+            for (const std::string& file : mSettings.mContentFiles)
+                expected += (expected.empty() ? "" : ", ") + file;
+            reject(connection, "content files differ; the server runs " + expected);
+            return;
+        }
+        std::string name = hello.mName.empty() ? "Player" : hello.mName;
+
+        try
+        {
+            player.mBody = mBodies.requestSpawn(name, mSettings.mSpawnLocation);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Network: could not place " << name << ": " << e.what();
+            reject(connection, "the server could not place your character");
+            return;
+        }
+        player.mId = mNextPlayerId++;
+        player.mName = std::move(name);
+        player.mJoined = true;
+        Log(Debug::Info) << "Network: " << player.mName << " accepted as player " << player.mId << " (connection "
+                         << connection << "), placing the body";
+    }
+
+    void NetServer::welcomeArrivals()
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mJoined || player.mWelcomed || !mBodies.isPlaced(player.mBody))
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+            const float yaw = body.getRefData().getPosition().rot[2];
+            send(connection, Protocol::Welcome{ player.mId, mSettings.mTickRate, toWire(position), yaw },
+                Net::Delivery::Reliable);
+            player.mWelcomed = true;
+
+            // Introduce the newcomer and the players already here to each other.
+            for (const auto& [otherConnection, other] : mPlayers)
+            {
+                if (!other.mWelcomed || otherConnection == connection)
+                    continue;
+                send(otherConnection, Protocol::PlayerJoined{ player.mId, player.mName, toWire(position), yaw },
+                    Net::Delivery::Reliable);
+                const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
+                if (!otherBody.isEmpty())
+                    send(connection,
+                        Protocol::PlayerJoined{ other.mId, other.mName,
+                            toWire(otherBody.getRefData().getPosition().asVec3()),
+                            otherBody.getRefData().getPosition().rot[2] },
+                        Net::Delivery::Reliable);
+            }
+            Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
+        }
+    }
+
+    void NetServer::reject(Net::ConnectionId connection, const std::string& reason)
+    {
+        Log(Debug::Warning) << "Network: rejected connection " << connection << ": " << reason;
+        send(connection, Protocol::Reject{ reason }, Net::Delivery::Reliable);
+        mEndpoint->close(connection, reason);
+        disconnect(connection, reason);
+    }
+
+    void NetServer::disconnect(Net::ConnectionId connection, const std::string& reason)
+    {
+        const auto found = mPlayers.find(connection);
+        if (found == mPlayers.end())
+            return;
+        const Player player = found->second;
+        mPlayers.erase(found);
+        if (!player.mJoined)
+            return;
+        mBodies.remove(player.mBody);
+        if (!player.mWelcomed)
+            return;
+        for (const auto& [otherConnection, other] : mPlayers)
+        {
+            if (other.mWelcomed)
+                send(otherConnection, Protocol::PlayerLeft{ player.mId }, Net::Delivery::Reliable);
+        }
+        Log(Debug::Info) << "Network: " << player.mName << " left (" << reason << ")";
+    }
+
+    void NetServer::applyInputs()
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const Protocol::Input& input = player.mInput;
+            world.rotateObject(body, osg::Vec3f(0.f, 0.f, input.mYaw), MWBase::RotationFlag_none);
+            MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
+            movement.mPosition[0] = input.mRight;
+            movement.mPosition[1] = input.mForward;
+            movement.mPosition[2] = (input.mFlags & Protocol::Input::sJump) ? 1.f : 0.f;
+            MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
+            stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (input.mFlags & Protocol::Input::sRun) != 0);
+            stats.setMovementFlag(
+                MWMechanics::CreatureStats::Flag_Sneak, (input.mFlags & Protocol::Input::sSneak) != 0);
+        }
+    }
+
+    void NetServer::sendSnapshots(std::uint32_t tick)
+    {
+        if (!mEndpoint || mPlayers.empty())
+            return;
+        const MWWorld::Scene::CellStoreCollection& activeCells
+            = MWBase::Environment::get().getWorldScene()->getActiveCells();
+
+        for (const auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            const std::optional<ESM::ExteriorCellLocation> center = mBodies.gridCenter(player.mBody);
+            if (body.isEmpty() || !center)
+                continue;
+
+            Protocol::Snapshot snapshot;
+            snapshot.mTick = tick;
+            snapshot.mAckedInput = player.mInput.mSequence;
+            snapshot.mPosition = toWire(body.getRefData().getPosition().asVec3());
+            snapshot.mYaw = body.getRefData().getPosition().rot[2];
+
+            for (const auto& [otherConnection, other] : mPlayers)
+            {
+                if (!other.mWelcomed || otherConnection == connection)
+                    continue;
+                const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
+                if (otherBody.isEmpty() || !inGrid(*otherBody.getCell(), *center))
+                    continue;
+                snapshot.mPlayers.push_back(Protocol::PlayerState{ other.mId,
+                    toWire(otherBody.getRefData().getPosition().asVec3()), otherBody.getRefData().getPosition().rot[2],
+                    other.mInput.mForward, other.mInput.mRight, other.mInput.mFlags });
+            }
+
+            // Content actors only; actors made at runtime don't exist on the client yet
+            const auto addActor = [&](const MWWorld::Ptr& actor) {
+                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+                if (refNum.hasContentFile() && actor.getRefData().isEnabled()
+                    && snapshot.mActors.size() < Protocol::maxSnapshotActors)
+                    snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
+                        toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2] });
+                return true;
+            };
+            for (MWWorld::CellStore* cell : activeCells)
+            {
+                if (!inGrid(*cell, *center))
+                    continue;
+                cell->forEachType<ESM::NPC>(addActor);
+                cell->forEachType<ESM::Creature>(addActor);
+            }
+
+            send(connection, snapshot, Net::Delivery::Unreliable);
+        }
+    }
+}

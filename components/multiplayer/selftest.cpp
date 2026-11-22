@@ -1,0 +1,169 @@
+// Protocol round trips, malformed input and a loopback connection. Exits 0 if all pass.
+
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+#include "net/transport.hpp"
+#include "protocol/codec.hpp"
+#include "protocol/messages.hpp"
+
+using namespace Multiplayer;
+
+namespace
+{
+    int failures = 0;
+
+    void check(bool condition, const char* what)
+    {
+        if (!condition)
+        {
+            std::printf("FAIL: %s\n", what);
+            ++failures;
+        }
+    }
+
+    void testRoundTrips()
+    {
+        Protocol::Hello hello;
+        hello.mName = "Alice";
+        hello.mContentFiles = { "morrowind.esm", "tribunal.esm" };
+        const auto decodedHello = std::get<Protocol::Hello>(Protocol::decodeClient(Protocol::encode(hello)));
+        check(decodedHello.mName == "Alice" && decodedHello.mContentFiles.size() == 2, "hello round trip");
+
+        Protocol::Input input;
+        input.mSequence = 42;
+        input.mYaw = 1.5f;
+        input.mForward = 1;
+        input.mFlags = Protocol::Input::sRun;
+        const auto decodedInput = std::get<Protocol::Input>(Protocol::decodeClient(Protocol::encode(input)));
+        check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1, "input round trip");
+
+        Protocol::Snapshot snapshot;
+        snapshot.mTick = 7;
+        snapshot.mAckedInput = 42;
+        snapshot.mPosition = { 1, 2, 3 };
+        snapshot.mPlayers.push_back({ 2, { 4, 5, 6 }, 0.5f, 1, 0, 1 });
+        snapshot.mActors.push_back({ { 100, 0 }, { 7, 8, 9 }, 0.25f });
+        const auto decodedSnapshot
+            = std::get<Protocol::Snapshot>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(snapshot))));
+        check(decodedSnapshot.mTick == 7 && decodedSnapshot.mPlayers.size() == 1 && decodedSnapshot.mActors.size() == 1
+                && decodedSnapshot.mActors[0].mRefNum.mIndex == 100 && decodedSnapshot.mPosition.mZ == 3,
+            "snapshot round trip");
+    }
+
+    void testRejects()
+    {
+        auto bytes = Protocol::encode(Protocol::ClientMessage(Protocol::Input{}));
+        bytes.pop_back();
+        bool threw = false;
+        try
+        {
+            Protocol::decodeClient(bytes);
+        }
+        catch (const Protocol::DecodeError&)
+        {
+            threw = true;
+        }
+        check(threw, "truncated input is rejected");
+
+        bytes = Protocol::encode(Protocol::ClientMessage(Protocol::Input{}));
+        bytes.push_back(std::byte{ 0 });
+        threw = false;
+        try
+        {
+            Protocol::decodeClient(bytes);
+        }
+        catch (const Protocol::DecodeError&)
+        {
+            threw = true;
+        }
+        check(threw, "trailing bytes are rejected");
+
+        Protocol::Writer w;
+        w.write(static_cast<std::uint8_t>(1)); // Hello
+        w.write(Protocol::protocolVersion);
+        w.writeString(std::string(Protocol::maxNameLength + 1, 'x'));
+        w.write(static_cast<std::uint16_t>(0));
+        threw = false;
+        try
+        {
+            Protocol::decodeClient(w.bytes());
+        }
+        catch (const Protocol::DecodeError&)
+        {
+            threw = true;
+        }
+        check(threw, "overlong name is rejected");
+    }
+
+    void testLoopback()
+    {
+        std::string error;
+        auto server = Net::Endpoint::listen(27666, error);
+        check(server != nullptr, "server listens");
+        if (!server)
+        {
+            std::printf("  %s\n", error.c_str());
+            return;
+        }
+        auto client = Net::Endpoint::connect("127.0.0.1:27666", error);
+        check(client != nullptr, "client connects");
+        if (!client)
+            return;
+
+        Net::ConnectionId serverSide = 0;
+        Net::ConnectionId clientSide = 0;
+        bool serverGotHello = false;
+        bool clientGotReply = false;
+        std::vector<Net::Event> events;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline && !(serverGotHello && clientGotReply))
+        {
+            events.clear();
+            client->poll(events);
+            for (Net::Event& e : events)
+            {
+                if (e.mType == Net::Event::Type::Connected)
+                {
+                    clientSide = e.mConnection;
+                    Protocol::Hello hello;
+                    hello.mName = "Loopback";
+                    client->send(clientSide, Protocol::encode(Protocol::ClientMessage(hello)), Net::Delivery::Reliable);
+                }
+                else if (e.mType == Net::Event::Type::Message)
+                    clientGotReply = std::holds_alternative<Protocol::Welcome>(Protocol::decodeServer(e.mData));
+            }
+            events.clear();
+            server->poll(events);
+            for (Net::Event& e : events)
+            {
+                if (e.mType == Net::Event::Type::Connected)
+                    serverSide = e.mConnection;
+                else if (e.mType == Net::Event::Type::Message)
+                {
+                    const auto message = Protocol::decodeClient(e.mData);
+                    serverGotHello = std::get<Protocol::Hello>(message).mName == "Loopback";
+                    Protocol::Welcome welcome;
+                    welcome.mPlayerId = 1;
+                    server->send(e.mConnection, Protocol::encode(Protocol::ServerMessage(welcome)),
+                        Net::Delivery::Reliable);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        check(serverSide != 0 && clientSide != 0, "both sides see the connection");
+        check(serverGotHello, "server receives hello");
+        check(clientGotReply, "client receives welcome");
+    }
+}
+
+int main()
+{
+    testRoundTrips();
+    testRejects();
+    testLoopback();
+    std::printf(failures == 0 ? "multiplayer selftest: all checks passed\n" : "multiplayer selftest: %d failures\n",
+        failures);
+    return failures == 0 ? 0 : 1;
+}

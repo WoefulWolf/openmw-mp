@@ -25,49 +25,101 @@ namespace OMWServer
         constexpr float cellLoadingThreshold = 1024.f;
     }
 
-    ESM::RefNum RemotePlayers::spawn(const std::string& name, const std::string& location)
+    RemotePlayers::Id RemotePlayers::requestSpawn(const std::string& name, const std::string& location)
     {
-        MWBase::World& world = *MWBase::Environment::get().getWorld();
         ESM::Position position;
-        if (world.findExteriorPosition(location, position).empty())
+        if (MWBase::Environment::get().getWorld()->findExteriorPosition(location, position).empty())
             throw std::runtime_error("Unknown exterior location for a remote player: " + location);
 
-        const ESM::ExteriorCellLocation cellLocation = ESM::positionToExteriorCellLocation(
+        Body body;
+        body.mId = mNextId++;
+        body.mName = name;
+        body.mSpawnPosition = position;
+        body.mGridCenter = ESM::positionToExteriorCellLocation(
             position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId);
-
-        // Its cell must be active first, or the body lands outside the scene
-        mBodies.push_back(Body{ name, {}, cellLocation });
+        mBodies.push_back(std::move(body));
         publishGrids();
-
-        MWWorld::ESMStore& store = world.getStore();
-        ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
-        record.mName = name;
-        const ESM::NPC* created = store.insert(record);
-
-        MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(cellLocation);
-        MWWorld::ManualRef ref(store, created->mId);
-        const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), &cell, position);
-        world.addRemotePlayer(placed);
-        mBodies.back().mRefNum = placed.getCellRef().getRefNum();
-        Log(Debug::Info) << "Remote player " << name << " joined at " << location << " (" << cellLocation.mX << ", "
-                         << cellLocation.mY << ")";
-        return mBodies.back().mRefNum;
+        Log(Debug::Info) << "Remote player " << name << " is joining at " << location;
+        return mBodies.back().mId;
     }
 
-    MWWorld::Ptr RemotePlayers::find(ESM::RefNum refNum) const
+    void RemotePlayers::place(Body& body)
     {
-        MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::ESMStore& store = world.getStore();
+        ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
+        record.mName = body.mName;
+        const ESM::NPC* created = store.insert(record);
+
+        MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);
+        MWWorld::ManualRef ref(store, created->mId);
+        const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), &cell, body.mSpawnPosition);
+        world.addRemotePlayer(placed);
+        body.mRefNum = placed.getCellRef().getRefNum();
+        Log(Debug::Info) << "Remote player " << body.mName << " placed in (" << body.mGridCenter->mX << ", "
+                         << body.mGridCenter->mY << ")";
+    }
+
+    const RemotePlayers::Body* RemotePlayers::get(Id id) const
+    {
+        const auto it = std::find_if(mBodies.begin(), mBodies.end(), [&](const Body& body) { return body.mId == id; });
+        return it == mBodies.end() ? nullptr : &*it;
+    }
+
+    bool RemotePlayers::isPlaced(Id id) const
+    {
+        const Body* body = get(id);
+        return body != nullptr && body->mRefNum.has_value();
+    }
+
+    void RemotePlayers::remove(Id id)
+    {
+        const auto it = std::find_if(mBodies.begin(), mBodies.end(), [&](const Body& body) { return body.mId == id; });
+        if (it == mBodies.end())
+            return;
+        const MWWorld::Ptr ptr = find(id);
+        if (!ptr.isEmpty())
+        {
+            MWBase::World& world = *MWBase::Environment::get().getWorld();
+            world.removeRemotePlayer(ptr);
+            world.deleteObject(ptr);
+        }
+        Log(Debug::Info) << "Remote player " << it->mName << " removed";
+        mBodies.erase(it);
+        publishGrids();
+    }
+
+    MWWorld::Ptr RemotePlayers::find(Id id) const
+    {
+        const Body* body = get(id);
+        if (body == nullptr || !body->mRefNum)
+            return {};
+        MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(*body->mRefNum);
         if (ptr.isEmpty() || !ptr.isInCell())
             return {};
         return ptr;
     }
 
-    void RemotePlayers::updateGrids()
+    std::optional<ESM::ExteriorCellLocation> RemotePlayers::gridCenter(Id id) const
     {
+        const Body* body = get(id);
+        return body == nullptr ? std::nullopt : body->mGridCenter;
+    }
+
+    void RemotePlayers::update()
+    {
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
         bool changed = false;
         for (Body& body : mBodies)
         {
-            const MWWorld::Ptr ptr = find(body.mRefNum);
+            if (!body.mRefNum)
+            {
+                MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);
+                if (scene.isCellActive(cell))
+                    place(body);
+                continue;
+            }
+            const MWWorld::Ptr ptr = find(body.mId);
             if (ptr.isEmpty() || !ptr.getCell()->isExterior())
             {
                 changed |= body.mGridCenter.has_value();

@@ -17,6 +17,7 @@
 #include "../openmw/mwbase/environment.hpp"
 
 #include "cellownership.hpp"
+#include "netserver.hpp"
 #include "remoteplayers.hpp"
 #include "testwalker.hpp"
 #include "tickstats.hpp"
@@ -112,6 +113,8 @@ namespace OMWServer
         double mDurationSeconds = 0; // 0: until stopped or the walk finishes
         std::string mWalkRoute;
         int mTestPlayers = 1; // headless load test, the engine's player included
+        int mPort = 25565; // 0: no networking
+        std::string mSpawnLocation = "Seyda Neen";
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };
@@ -190,6 +193,7 @@ namespace OMWServer
         std::optional<TestWalker> mWalker;
         RemotePlayers mRemotePlayers;
         std::vector<TestWalker> mRemoteWalkers;
+        std::unique_ptr<NetServer> mNetServer;
         std::optional<TickStats> mTickStats;
     };
 }

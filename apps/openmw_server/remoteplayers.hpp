@@ -1,43 +1,57 @@
 #ifndef OPENMW_SERVER_REMOTEPLAYERS_H
 #define OPENMW_SERVER_REMOTEPLAYERS_H
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <components/esm/exteriorcelllocation.hpp>
+#include <components/esm/position.hpp>
 #include <components/esm3/cellref.hpp>
 
 #include "../openmw/mwworld/ptr.hpp"
 
 namespace OMWServer
 {
-    /// Bodies of players other than the engine's own, each with its own 3x3 grid of active cells
+    /// Bodies of the other players. Each is an actor registered with World::addRemotePlayer,
+    /// with its own 3x3 grid. Its cells load like any grid change, so joining doesn't stall the tick.
     class RemotePlayers
     {
     public:
+        using Id = std::uint32_t;
+
+        /// At a named exterior location, as for --start. Throws if unknown.
+        Id requestSpawn(const std::string& name, const std::string& location);
+
+        bool isPlaced(Id id) const;
+
+        void remove(Id id);
+
+        /// Empty if not placed or not in a cell
+        MWWorld::Ptr find(Id id) const;
+
+        std::optional<ESM::ExteriorCellLocation> gridCenter(Id id) const;
+
+        /// Places loaded bodies and recentres grids like the engine does for the player. Once per tick.
+        void update();
+
+    private:
         struct Body
         {
+            Id mId;
             std::string mName;
-            ESM::RefNum mRefNum;
+            std::optional<ESM::RefNum> mRefNum; // set once placed
+            ESM::Position mSpawnPosition;
             std::optional<ESM::ExteriorCellLocation> mGridCenter;
         };
 
-        /// At a town name, as for --start. Throws if unknown
-        ESM::RefNum spawn(const std::string& name, const std::string& location);
-
-        /// Empty if not in a cell
-        MWWorld::Ptr find(ESM::RefNum refNum) const;
-
-        /// Recentres each body's grid as the engine does for the player
-        void updateGrids();
-
-        const std::vector<Body>& bodies() const { return mBodies; }
-
-    private:
+        void place(Body& body);
         void publishGrids();
+        const Body* get(Id id) const;
 
         std::vector<Body> mBodies;
+        Id mNextId = 1;
     };
 }
 

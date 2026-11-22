@@ -268,12 +268,13 @@ namespace OMWServer
         for (int i = 0; i < remote; ++i)
         {
             const std::string name = "Test Player " + std::to_string(i + 2);
-            const ESM::RefNum refNum = mRemotePlayers.spawn(name, towns[i]);
-            const MWWorld::Ptr body = mRemotePlayers.find(refNum);
-            const osg::Vec3f start = body.getRefData().getPosition().asVec3();
+            ESM::Position start;
+            mWorld->findExteriorPosition(towns[i], start);
+            const RemotePlayers::Id id = mRemotePlayers.requestSpawn(name, towns[i]);
+            // The walker waits until the body is placed
             mRemoteWalkers.emplace_back("player " + std::to_string(i + 2),
-                TestWalker::makeLoop("loop-" + towns[i], osg::Vec2f(start.x(), start.y()), loopSide),
-                [this, refNum] { return mRemotePlayers.find(refNum); });
+                TestWalker::makeLoop("loop-" + towns[i], osg::Vec2f(start.pos[0], start.pos[1]), loopSide),
+                [this, id] { return mRemotePlayers.find(id); });
         }
         if (remote > 0)
             Log(Debug::Info) << "Spawned " << remote << " remote test players";
@@ -344,13 +345,19 @@ namespace OMWServer
 
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::Server);
+                if (mNetServer)
+                    mNetServer->receive();
                 if (running)
                 {
+                    if (mNetServer)
+                        mNetServer->applyInputs();
                     if (mWalker)
                         mWalker->update(dt);
                     for (TestWalker& walker : mRemoteWalkers)
                         walker.update(dt);
-                    mRemotePlayers.updateGrids();
+                    mRemotePlayers.update();
+                    if (mNetServer)
+                        mNetServer->welcomeArrivals();
                 }
             }
 
@@ -438,6 +445,18 @@ namespace OMWServer
         }
         spawnTestPlayers();
 
+        if (mOptions.mPort > 0)
+        {
+            NetServer::Settings settings;
+            settings.mPort = static_cast<std::uint16_t>(mOptions.mPort);
+            settings.mSpawnLocation = mOptions.mSpawnLocation;
+            settings.mContentFiles = mContentFiles;
+            settings.mTickRate = static_cast<float>(mOptions.mTickRate);
+            mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers);
+            if (!mNetServer->start())
+                throw std::runtime_error("Could not start networking");
+        }
+
         // The first tick sets up weather, time and scripts (50 to 90 ms); run it before
         // reporting ready and before ticks are measured.
         {
@@ -493,6 +512,11 @@ namespace OMWServer
                                      << mCellOwnership.processId();
                 if (!mCellOwnership.verify(active))
                     Log(Debug::Error) << "Cell ownership does not match the active cells";
+            }
+            if (mNetServer)
+            {
+                TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
+                mNetServer->sendSnapshots(tickNumber);
             }
             mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));
             ++tickNumber;

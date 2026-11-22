@@ -747,6 +747,10 @@ endif()
 # Components
 add_subdirectory (components)
 
+if (BUILD_OPENMW_SERVER)
+    add_subdirectory (components/multiplayer)
+endif()
+
 # Apps and tools
 if (BUILD_OPENMW OR BUILD_OPENMW_TESTS OR BUILD_OPENMW_SERVER)
     add_subdirectory( apps/openmw )

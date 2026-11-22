@@ -34,6 +34,9 @@ namespace
             bpo::value<std::string>()->default_value(""), "drive the player along a test route (seyda-neen-balmora)")(
             "tick-log", bpo::value<std::string>()->default_value(""), "write one CSV row per tick to this file")(
             "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines")(
+            "port", bpo::value<int>()->default_value(25565), "UDP port players connect to, 0 for no networking")(
+            "spawn", bpo::value<std::string>()->default_value("Seyda Neen"),
+            "exterior location where joining players appear")(
             "test-players", bpo::value<int>()->default_value(1),
             "players in the headless load test; each one after the first is a body walking a loop in another town");
         desc.add(server);
@@ -111,6 +114,13 @@ namespace
         options.mDurationSeconds = variables["duration"].as<double>();
         options.mWalkRoute = variables["walk"].as<std::string>();
         options.mTestPlayers = variables["test-players"].as<int>();
+        options.mPort = variables["port"].as<int>();
+        options.mSpawnLocation = variables["spawn"].as<std::string>();
+        if (options.mPort < 0 || options.mPort > 65535)
+        {
+            Log(Debug::Error) << "port must be between 0 and 65535";
+            return false;
+        }
         options.mTickLog = variables["tick-log"].as<std::string>();
         options.mReportIntervalSeconds = variables["report-interval"].as<double>();
         if (options.mTickRate <= 0)

@@ -1,0 +1,130 @@
+#ifndef OPENMW_COMPONENTS_MULTIPLAYER_PROTOCOL_MESSAGES_H
+#define OPENMW_COMPONENTS_MULTIPLAYER_PROTOCOL_MESSAGES_H
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace Multiplayer::Protocol
+{
+    /// Client and server must match exactly
+    constexpr std::uint16_t protocolVersion = 1;
+
+    constexpr std::size_t maxNameLength = 32;
+    constexpr std::size_t maxContentFiles = 512;
+    constexpr std::size_t maxContentFileName = 260;
+    constexpr std::size_t maxReasonLength = 256;
+    constexpr std::size_t maxSnapshotPlayers = 256;
+    constexpr std::size_t maxSnapshotActors = 1024;
+
+    struct Vec3
+    {
+        float mX = 0;
+        float mY = 0;
+        float mZ = 0;
+    };
+
+    /// Stable across machines with the same load order, which Hello checks
+    struct RefNum
+    {
+        std::uint32_t mIndex = 0;
+        std::int32_t mContentFile = -1;
+    };
+
+    // Client -> server --------------------------------------------------------------------------
+
+    /// First message on a new connection.
+    struct Hello
+    {
+        std::uint16_t mVersion = protocolVersion;
+        std::string mName;
+        std::vector<std::string> mContentFiles; // Load order, lower-cased
+    };
+
+    /// The server moves the body; the client only predicts
+    struct Input
+    {
+        std::uint32_t mSequence = 0;
+        float mYaw = 0; // Radians
+        float mPitch = 0;
+        float mForward = 0; // -1..1
+        float mRight = 0; // -1..1
+        std::uint8_t mFlags = 0;
+
+        static constexpr std::uint8_t sRun = 1 << 0;
+        static constexpr std::uint8_t sJump = 1 << 1;
+        static constexpr std::uint8_t sSneak = 1 << 2;
+    };
+
+    // Server -> client --------------------------------------------------------------------------
+
+    struct Welcome
+    {
+        std::uint32_t mPlayerId = 0;
+        float mTickRate = 30;
+        Vec3 mPosition;
+        float mYaw = 0;
+    };
+
+    struct Reject
+    {
+        std::string mReason;
+    };
+
+    struct PlayerJoined
+    {
+        std::uint32_t mPlayerId = 0;
+        std::string mName;
+        Vec3 mPosition;
+        float mYaw = 0;
+    };
+
+    struct PlayerLeft
+    {
+        std::uint32_t mPlayerId = 0;
+    };
+
+    struct PlayerState
+    {
+        std::uint32_t mPlayerId = 0;
+        Vec3 mPosition;
+        float mYaw = 0;
+        float mForward = 0;
+        float mRight = 0;
+        std::uint8_t mFlags = 0;
+    };
+
+    struct ActorState
+    {
+        RefNum mRefNum;
+        Vec3 mPosition;
+        float mYaw = 0;
+    };
+
+    /// The world as one player sees it, sent every tick
+    struct Snapshot
+    {
+        std::uint32_t mTick = 0;
+        std::uint32_t mAckedInput = 0; // Last Input sequence applied
+        Vec3 mPosition; // Authoritative
+        float mYaw = 0;
+        std::vector<PlayerState> mPlayers; // Others in this player's cells
+        std::vector<ActorState> mActors;
+    };
+
+    using ClientMessage = std::variant<Hello, Input>;
+    using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot>;
+
+    std::vector<std::byte> encode(const ClientMessage& message);
+    std::vector<std::byte> encode(const ServerMessage& message);
+
+    /// Throws DecodeError for anything malformed.
+    ClientMessage decodeClient(std::span<const std::byte> bytes);
+    ServerMessage decodeServer(std::span<const std::byte> bytes);
+}
+
+#endif

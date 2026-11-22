@@ -1,0 +1,256 @@
+#include "messages.hpp"
+
+#include <algorithm>
+
+#include "codec.hpp"
+
+namespace Multiplayer::Protocol
+{
+    namespace
+    {
+        enum class Type : std::uint8_t
+        {
+            Hello = 1,
+            Input = 2,
+            Welcome = 101,
+            Reject = 102,
+            PlayerJoined = 103,
+            PlayerLeft = 104,
+            Snapshot = 105,
+        };
+
+        void writeVec3(Writer& w, const Vec3& v)
+        {
+            w.write(v.mX);
+            w.write(v.mY);
+            w.write(v.mZ);
+        }
+
+        Vec3 readVec3(Reader& r)
+        {
+            Vec3 v;
+            v.mX = r.read<float>();
+            v.mY = r.read<float>();
+            v.mZ = r.read<float>();
+            return v;
+        }
+
+        float readUnit(Reader& r)
+        {
+            return std::clamp(r.read<float>(), -1.f, 1.f);
+        }
+
+        struct ClientEncoder
+        {
+            Writer& w;
+
+            void operator()(const Hello& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Hello));
+                w.write(m.mVersion);
+                w.writeString(m.mName);
+                w.write(static_cast<std::uint16_t>(m.mContentFiles.size()));
+                for (const std::string& file : m.mContentFiles)
+                    w.writeString(file);
+            }
+
+            void operator()(const Input& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Input));
+                w.write(m.mSequence);
+                w.write(m.mYaw);
+                w.write(m.mPitch);
+                w.write(m.mForward);
+                w.write(m.mRight);
+                w.write(m.mFlags);
+            }
+        };
+
+        struct ServerEncoder
+        {
+            Writer& w;
+
+            void operator()(const Welcome& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Welcome));
+                w.write(m.mPlayerId);
+                w.write(m.mTickRate);
+                writeVec3(w, m.mPosition);
+                w.write(m.mYaw);
+            }
+
+            void operator()(const Reject& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Reject));
+                w.writeString(m.mReason);
+            }
+
+            void operator()(const PlayerJoined& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PlayerJoined));
+                w.write(m.mPlayerId);
+                w.writeString(m.mName);
+                writeVec3(w, m.mPosition);
+                w.write(m.mYaw);
+            }
+
+            void operator()(const PlayerLeft& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PlayerLeft));
+                w.write(m.mPlayerId);
+            }
+
+            void operator()(const Snapshot& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Snapshot));
+                w.write(m.mTick);
+                w.write(m.mAckedInput);
+                writeVec3(w, m.mPosition);
+                w.write(m.mYaw);
+                w.write(static_cast<std::uint16_t>(m.mPlayers.size()));
+                for (const PlayerState& p : m.mPlayers)
+                {
+                    w.write(p.mPlayerId);
+                    writeVec3(w, p.mPosition);
+                    w.write(p.mYaw);
+                    w.write(p.mForward);
+                    w.write(p.mRight);
+                    w.write(p.mFlags);
+                }
+                w.write(static_cast<std::uint16_t>(m.mActors.size()));
+                for (const ActorState& a : m.mActors)
+                {
+                    w.write(a.mRefNum.mIndex);
+                    w.write(a.mRefNum.mContentFile);
+                    writeVec3(w, a.mPosition);
+                    w.write(a.mYaw);
+                }
+            }
+        };
+    }
+
+    std::vector<std::byte> encode(const ClientMessage& message)
+    {
+        Writer w;
+        std::visit(ClientEncoder{ w }, message);
+        return w.take();
+    }
+
+    std::vector<std::byte> encode(const ServerMessage& message)
+    {
+        if (const auto* snapshot = std::get_if<Snapshot>(&message))
+        {
+            if (snapshot->mPlayers.size() > maxSnapshotPlayers || snapshot->mActors.size() > maxSnapshotActors)
+                throw std::length_error("snapshot too large for the wire format");
+        }
+        Writer w;
+        std::visit(ServerEncoder{ w }, message);
+        return w.take();
+    }
+
+    ClientMessage decodeClient(std::span<const std::byte> bytes)
+    {
+        Reader r(bytes);
+        ClientMessage result;
+        switch (static_cast<Type>(r.read<std::uint8_t>()))
+        {
+            case Type::Hello:
+            {
+                Hello m;
+                m.mVersion = r.read<std::uint16_t>();
+                m.mName = r.readString(maxNameLength);
+                const std::size_t count = r.readCount(maxContentFiles);
+                m.mContentFiles.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                    m.mContentFiles.push_back(r.readString(maxContentFileName));
+                result = std::move(m);
+                break;
+            }
+            case Type::Input:
+            {
+                Input m;
+                m.mSequence = r.read<std::uint32_t>();
+                m.mYaw = r.read<float>();
+                m.mPitch = r.read<float>();
+                m.mForward = readUnit(r);
+                m.mRight = readUnit(r);
+                m.mFlags = r.read<std::uint8_t>();
+                result = m;
+                break;
+            }
+            default:
+                throw DecodeError("unknown client message");
+        }
+        r.expectEnd();
+        return result;
+    }
+
+    ServerMessage decodeServer(std::span<const std::byte> bytes)
+    {
+        Reader r(bytes);
+        ServerMessage result;
+        switch (static_cast<Type>(r.read<std::uint8_t>()))
+        {
+            case Type::Welcome:
+            {
+                Welcome m;
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mTickRate = r.read<float>();
+                m.mPosition = readVec3(r);
+                m.mYaw = r.read<float>();
+                result = m;
+                break;
+            }
+            case Type::Reject:
+                result = Reject{ r.readString(maxReasonLength) };
+                break;
+            case Type::PlayerJoined:
+            {
+                PlayerJoined m;
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mName = r.readString(maxNameLength);
+                m.mPosition = readVec3(r);
+                m.mYaw = r.read<float>();
+                result = std::move(m);
+                break;
+            }
+            case Type::PlayerLeft:
+                result = PlayerLeft{ r.read<std::uint32_t>() };
+                break;
+            case Type::Snapshot:
+            {
+                Snapshot m;
+                m.mTick = r.read<std::uint32_t>();
+                m.mAckedInput = r.read<std::uint32_t>();
+                m.mPosition = readVec3(r);
+                m.mYaw = r.read<float>();
+                const std::size_t players = r.readCount(maxSnapshotPlayers);
+                m.mPlayers.resize(players);
+                for (PlayerState& p : m.mPlayers)
+                {
+                    p.mPlayerId = r.read<std::uint32_t>();
+                    p.mPosition = readVec3(r);
+                    p.mYaw = r.read<float>();
+                    p.mForward = readUnit(r);
+                    p.mRight = readUnit(r);
+                    p.mFlags = r.read<std::uint8_t>();
+                }
+                const std::size_t actors = r.readCount(maxSnapshotActors);
+                m.mActors.resize(actors);
+                for (ActorState& a : m.mActors)
+                {
+                    a.mRefNum.mIndex = r.read<std::uint32_t>();
+                    a.mRefNum.mContentFile = r.read<std::int32_t>();
+                    a.mPosition = readVec3(r);
+                    a.mYaw = r.read<float>();
+                }
+                result = std::move(m);
+                break;
+            }
+            default:
+                throw DecodeError("unknown server message");
+        }
+        r.expectEnd();
+        return result;
+    }
+}

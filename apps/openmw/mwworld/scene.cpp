@@ -644,7 +644,8 @@ namespace MWWorld
                         [&](const DeferredCellLoad& load) { return load.mLocation == location; }))
                     continue;
                 CellStore& cell = mWorld.getWorldModel().getExterior(location);
-                if (mIncrementalLoading && (x != center.mX || y != center.mY))
+                // Remote players' cells are queued too, so joining costs no more than any cell
+                if (mIncrementalLoading)
                 {
                     preloadCell(cell);
                     mDeferredLoads.push_back(DeferredCellLoad{ location, true, now });

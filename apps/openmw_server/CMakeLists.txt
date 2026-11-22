@@ -5,6 +5,7 @@ set(OPENMW_SERVER_SOURCES
     serverengine.cpp
     cellownership.cpp
     remoteplayers.cpp
+    netserver.cpp
     tickstats.cpp
     testwalker.cpp
     headless/headlesscontext.cpp
@@ -17,6 +18,7 @@ set(OPENMW_SERVER_HEADERS
     asynclog.hpp
     cellownership.hpp
     remoteplayers.hpp
+    netserver.hpp
     tickstats.hpp
     testwalker.hpp
     headless/headlesscontext.hpp
@@ -29,7 +31,7 @@ source_group(apps/openmw_server FILES ${OPENMW_SERVER_SOURCES} ${OPENMW_SERVER_H
 # Console app: no window, logs to stdout
 add_executable(openmw-server ${OPENMW_SERVER_SOURCES} ${OPENMW_SERVER_HEADERS})
 
-target_link_libraries(openmw-server openmw-lib)
+target_link_libraries(openmw-server openmw-lib openmw_multiplayer)
 
 if (MSVC)
     target_compile_options(openmw-server PRIVATE /bigobj)
@@ -41,3 +43,7 @@ if (BUILD_WITH_CODE_COVERAGE)
     target_compile_options(openmw-server PRIVATE --coverage)
     target_link_libraries(openmw-server gcov)
 endif()
+
+# Test client; links only the multiplayer library
+add_executable(openmw-testclient testclient.cpp)
+target_link_libraries(openmw-testclient PRIVATE openmw_multiplayer)
