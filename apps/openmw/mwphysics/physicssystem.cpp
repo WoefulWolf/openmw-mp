@@ -1,5 +1,9 @@
 #include "physicssystem.hpp"
 
+#include "physicsspace.hpp"
+
+#include <components/esm3/loadcell.hpp>
+
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -104,7 +108,7 @@ namespace MWPhysics
 
         mCollisionConfiguration = std::make_unique<btDefaultCollisionConfiguration>();
         mDispatcher = std::make_unique<btCollisionDispatcher>(mCollisionConfiguration.get());
-        mBroadphase = std::make_unique<btDbvtBroadphase>();
+        mBroadphase = makeSpaceFilteringBroadphase(std::make_unique<btDbvtBroadphase>());
 
         mCollisionWorld
             = std::make_unique<btCollisionWorld>(mDispatcher.get(), mBroadphase.get(), mCollisionConfiguration.get());
@@ -231,6 +235,8 @@ namespace MWPhysics
         resultCallback.m_collisionFilterGroup = group;
         resultCallback.m_collisionFilterMask = mask;
 
+        // The first ignored object is the caster; the ray sees only its space
+        SpaceScope space(ignoreList.empty() ? nullptr : ignoreList.front());
         mTaskScheduler->rayTest(btFrom, btTo, resultCallback);
 
         RayCastingResult result;
@@ -355,6 +361,7 @@ namespace MWPhysics
         ContactTestResultCallback resultCallback(me);
         resultCallback.m_collisionFilterGroup = collisionGroup;
         resultCallback.m_collisionFilterMask = collisionMask;
+        SpaceScope space(me);
         mTaskScheduler->contactTest(me, resultCallback);
         return resultCallback.mResult;
     }
@@ -379,8 +386,10 @@ namespace MWPhysics
     void PhysicsSystem::addHeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
         std::shared_ptr<const ESMTerrain::LandObject> holdObject)
     {
-        mHeightFields[std::make_pair(x, y)] = std::make_unique<HeightField>(
+        auto& heightField = mHeightFields[std::make_pair(x, y)];
+        heightField = std::make_unique<HeightField>(
             heights, x, y, size, verts, minH, maxH, std::move(holdObject), mTaskScheduler.get());
+        setSpace(heightField->getCollisionObject(), getSpace(ESM::Cell::sDefaultWorldspaceId));
     }
 
     void PhysicsSystem::removeHeightField(int x, int y)
@@ -427,6 +436,8 @@ namespace MWPhysics
         }
 
         auto obj = std::make_shared<Object>(ptr, shapeInstance, rotation, collisionType, mTaskScheduler.get());
+        if (ptr.isInCell())
+            setSpace(obj->getCollisionObject(), getSpace(*ptr.getCell()));
         mObjects.emplace(ptr.mRef, obj);
 
         if (obj->isAnimated())
@@ -456,10 +467,17 @@ namespace MWPhysics
 
     void PhysicsSystem::updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& updated)
     {
+        const int space = updated.isInCell() ? getSpace(*updated.getCell()) : sAllSpaces;
         if (auto foundObject = mObjects.find(old.mRef); foundObject != mObjects.end())
+        {
             foundObject->second->updatePtr(updated);
+            setSpace(foundObject->second->getCollisionObject(), space);
+        }
         else if (auto foundActor = mActors.find(old.mRef); foundActor != mActors.end())
+        {
             foundActor->second->updatePtr(updated);
+            setSpace(foundActor->second->getCollisionObject(), space);
+        }
 
         for (auto& [_, actor] : mActors)
         {
@@ -576,6 +594,8 @@ namespace MWPhysics
 
         auto actor = std::make_shared<Actor>(
             ptr, *shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
+        if (ptr.isInCell())
+            setSpace(actor->getCollisionObject(), getSpace(*ptr.getCell()));
 
         mActors.emplace(ptr.mRef, std::move(actor));
     }
@@ -590,6 +610,8 @@ namespace MWPhysics
         mProjectileId++;
 
         auto projectile = std::make_shared<Projectile>(caster, position, radius, mTaskScheduler.get(), this);
+        if (!caster.isEmpty() && caster.isInCell())
+            setSpace(projectile->getCollisionObject(), getSpace(*caster.getCell()));
         mProjectiles.emplace(mProjectileId, std::move(projectile));
 
         return mProjectileId;

@@ -115,7 +115,8 @@ namespace MWClass
 
         // FIXME: If NPC activate teleporting door, it can lead to crash due to iterator invalidation in the Actors
         // update. Make such activation a no-op for now, like how it is in the vanilla game.
-        if (actor != MWMechanics::getPlayer() && ptr.getCellRef().getTeleport())
+        // Multiplayer: remote players use load doors too (activated from the Lua action queue)
+        if (!MWMechanics::isPlayerControlled(actor) && ptr.getCellRef().getTeleport())
         {
             std::unique_ptr<MWWorld::Action> action = std::make_unique<MWWorld::FailedAction>(std::string_view{}, ptr);
             action->setSound(lockedSound);

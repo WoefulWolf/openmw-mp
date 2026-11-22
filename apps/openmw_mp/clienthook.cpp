@@ -10,6 +10,7 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
@@ -22,6 +23,8 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/doorstate.hpp"
+#include "../openmw/mwworld/player.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/scene.hpp"
@@ -121,6 +124,10 @@ namespace OMWMp
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
         if (mechanics.isAIActive())
             mechanics.toggleAI();
+
+        // The server checks and performs activations
+        MWBase::Environment::get().getWorld()->getPlayer().setActivationInterceptor(
+            [this](const MWWorld::Ptr& object) { return interceptActivation(object); });
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
@@ -257,7 +264,8 @@ namespace OMWMp
         else
             *mClockOffset += (offset - *mClockOffset) * 0.05;
 
-        correctSelf(snapshot);
+        if (!followTeleport(snapshot))
+            correctSelf(snapshot);
         for (const Protocol::PlayerState& state : snapshot.mPlayers)
         {
             Puppet& puppet = mPuppets[state.mPlayerId];
@@ -266,6 +274,81 @@ namespace OMWMp
         }
         for (const Protocol::ActorState& state : snapshot.mActors)
             mActorTracks[key(state.mRefNum)].push({ serverTime, fromWire(state.mPosition), state.mYaw });
+        applyDoors(snapshot);
+    }
+
+    bool ClientHook::interceptActivation(const MWWorld::Ptr& object)
+    {
+        if (object.getType() != ESM::Door::sRecordId)
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox(
+                "Only doors can be used in multiplayer so far.");
+            return true;
+        }
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        if (refNum.hasContentFile() && mEndpoint && !mDisconnected)
+            mEndpoint->send(mConnection,
+                Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ { refNum.mIndex, refNum.mContentFile } })),
+                Net::Delivery::Reliable);
+        return true;
+    }
+
+    bool ClientHook::followTeleport(const Protocol::Snapshot& snapshot)
+    {
+        if (!mTeleports)
+        {
+            mTeleports = snapshot.mTeleports;
+            return false;
+        }
+        if (*mTeleports == snapshot.mTeleports)
+            return false;
+        mTeleports = snapshot.mTeleports;
+
+        // The server moved the body (door, script)
+        ESM::Position position;
+        position.pos[0] = snapshot.mPosition.mX;
+        position.pos[1] = snapshot.mPosition.mY;
+        position.pos[2] = snapshot.mPosition.mZ;
+        position.rot[0] = 0;
+        position.rot[1] = 0;
+        position.rot[2] = snapshot.mYaw;
+        ESM::RefId cell;
+        if (snapshot.mCell.empty())
+        {
+            const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
+                position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId);
+            cell = ESM::RefId::esm3ExteriorCell(location.mX, location.mY);
+        }
+        else
+            cell = ESM::RefId::deserializeText(snapshot.mCell);
+        MWBase::Environment::get().getWorld()->changeToCell(cell, position, false, true);
+        mPredicted.clear();
+        mPendingCorrection = osg::Vec3f();
+        Log(Debug::Info) << "Multiplayer: the server moved the player to " << cell;
+        return true;
+    }
+
+    void ClientHook::applyDoors(const Protocol::Snapshot& snapshot)
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        for (const Protocol::DoorState& state : snapshot.mDoors)
+        {
+            const MWWorld::Ptr door = worldModel.getPtr(ESM::RefNum{ state.mRefNum.mIndex, state.mRefNum.mContentFile });
+            if (door.isEmpty() || !door.isInCell() || !scene.isCellActive(*door.getCell()))
+                continue;
+            const auto serverState = static_cast<MWWorld::DoorState>(state.mState);
+            if (door.getClass().getDoorState(door) != serverState)
+                world.activateDoor(door, serverState); // plays the swing locally
+            else if (serverState == MWWorld::DoorState::Idle
+                && std::abs(door.getRefData().getPosition().rot[2] - state.mYaw) > 0.01f)
+            {
+                const ESM::Position& rotation = door.getRefData().getPosition();
+                world.rotateObject(door, osg::Vec3f(rotation.rot[0], rotation.rot[1], state.mYaw),
+                    MWBase::RotationFlag_none);
+            }
+        }
     }
 
     void ClientHook::correctSelf(const Protocol::Snapshot& snapshot)
@@ -311,9 +394,22 @@ namespace OMWMp
         MWWorld::Ptr body;
         if (puppet.mRefNum)
             body = MWBase::Environment::get().getWorldModel()->getPtr(*puppet.mRefNum);
+
+        // Out of view: take the body away until they are back
+        if (renderTime - puppet.mTrack.latestTime() > 1.0)
+        {
+            if (!body.isEmpty() && body.isInCell())
+                world.deleteObject(body);
+            puppet.mRefNum.reset();
+            return;
+        }
+
         if (body.isEmpty() || !body.isInCell())
         {
-            MWWorld::CellStore* cell = activeExteriorCellAt(sample->mPosition);
+            // Came into view: give them a body here
+            const MWWorld::Ptr player = world.getPlayerPtr();
+            MWWorld::CellStore* cell = player.getCell()->isExterior() ? activeExteriorCellAt(sample->mPosition)
+                                                                       : player.getCell();
             if (cell == nullptr)
                 return;
             MWWorld::ESMStore& store = world.getStore();

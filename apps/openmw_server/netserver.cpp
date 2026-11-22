@@ -5,17 +5,20 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/luamanager.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/scene.hpp"
+#include "../openmw/mwworld/worldmodel.hpp"
 
 #include "remoteplayers.hpp"
 
@@ -31,12 +34,19 @@ namespace OMWServer
             return { v.x(), v.y(), v.z() };
         }
 
-        bool inGrid(const MWWorld::CellStore& cell, const ESM::ExteriorCellLocation& center)
+        // The body's own cell, the 3x3 grid around it outside, or its interior
+        bool inView(const MWWorld::CellStore& cell, const MWWorld::Ptr& body,
+            const std::optional<ESM::ExteriorCellLocation>& center)
         {
+            if (!body.getCell()->isExterior())
+                return &cell == body.getCell();
             const MWWorld::Cell& c = *cell.getCell();
-            return c.isExterior() && c.getWorldSpace() == center.mWorldspace && std::abs(c.getGridX() - center.mX) <= 1
-                && std::abs(c.getGridY() - center.mY) <= 1;
+            return center && c.isExterior() && c.getWorldSpace() == center->mWorldspace
+                && std::abs(c.getGridX() - center->mX) <= 1 && std::abs(c.getGridY() - center->mY) <= 1;
         }
+
+        // Slack over the activation distance for client-server latency
+        constexpr float activationSlack = 128.f;
     }
 
     NetServer::NetServer(Settings settings, RemotePlayers& players)
@@ -115,6 +125,11 @@ namespace OMWServer
             if (player.mJoined)
                 return;
             handleHello(connection, player, *hello);
+        }
+        else if (const auto* activate = std::get_if<Protocol::Activate>(&message))
+        {
+            if (player.mWelcomed)
+                handleActivate(player, *activate);
         }
         else if (const auto* input = std::get_if<Protocol::Input>(&message))
         {
@@ -197,6 +212,33 @@ namespace OMWServer
         }
     }
 
+    void NetServer::handleActivate(Player& player, const Protocol::Activate& activate)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr target = MWBase::Environment::get().getWorldModel()->getPtr(
+            ESM::RefNum{ activate.mTarget.mIndex, activate.mTarget.mContentFile });
+        if (body.isEmpty() || target.isEmpty() || !target.isInCell() || !target.getRefData().isEnabled())
+            return;
+
+        // Same worldspace and in reach
+        if (target.getCell()->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
+            return;
+        const float reach = MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack;
+        const float distance
+            = (target.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length();
+        if (distance > reach)
+        {
+            Log(Debug::Verbose) << "Network: " << player.mName << " out of reach of " << target.getCellRef().getRefId();
+            return;
+        }
+
+        // Doors only for now
+        if (target.getType() != ESM::Door::sRecordId)
+            return;
+        Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
+        MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
+    }
+
     void NetServer::reject(Net::ConnectionId connection, const std::string& reason)
     {
         Log(Debug::Warning) << "Network: rejected connection " << connection << ": " << reason;
@@ -257,27 +299,38 @@ namespace OMWServer
         const MWWorld::Scene::CellStoreCollection& activeCells
             = MWBase::Environment::get().getWorldScene()->getActiveCells();
 
-        for (const auto& [connection, player] : mPlayers)
+        for (auto& [connection, player] : mPlayers)
         {
             if (!player.mWelcomed)
                 continue;
             const MWWorld::Ptr body = mBodies.find(player.mBody);
-            const std::optional<ESM::ExteriorCellLocation> center = mBodies.gridCenter(player.mBody);
-            if (body.isEmpty() || !center)
+            if (body.isEmpty())
                 continue;
+            const std::optional<ESM::ExteriorCellLocation> center = mBodies.gridCenter(player.mBody);
+            const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+
+            // Moved by a door, script or spell: the client follows
+            if (player.mLastCell != nullptr
+                && (player.mLastCell != body.getCell() || (position - player.mLastPosition).length() > 1024.f))
+                ++player.mTeleports;
+            player.mLastCell = body.getCell();
+            player.mLastPosition = position;
 
             Protocol::Snapshot snapshot;
             snapshot.mTick = tick;
             snapshot.mAckedInput = player.mInput.mSequence;
-            snapshot.mPosition = toWire(body.getRefData().getPosition().asVec3());
+            snapshot.mPosition = toWire(position);
             snapshot.mYaw = body.getRefData().getPosition().rot[2];
+            if (!body.getCell()->isExterior())
+                snapshot.mCell = body.getCell()->getCell()->getId().serializeText();
+            snapshot.mTeleports = player.mTeleports;
 
             for (const auto& [otherConnection, other] : mPlayers)
             {
                 if (!other.mWelcomed || otherConnection == connection)
                     continue;
                 const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
-                if (otherBody.isEmpty() || !inGrid(*otherBody.getCell(), *center))
+                if (otherBody.isEmpty() || !inView(*otherBody.getCell(), body, center))
                     continue;
                 snapshot.mPlayers.push_back(Protocol::PlayerState{ other.mId,
                     toWire(otherBody.getRefData().getPosition().asVec3()), otherBody.getRefData().getPosition().rot[2],
@@ -295,12 +348,21 @@ namespace OMWServer
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2] });
                 return true;
             };
+            const auto addDoor = [&](const MWWorld::Ptr& door) {
+                const ESM::RefNum refNum = door.getCellRef().getRefNum();
+                if (refNum.hasContentFile() && snapshot.mDoors.size() < Protocol::maxSnapshotDoors)
+                    snapshot.mDoors.push_back(Protocol::DoorState{ { refNum.mIndex, refNum.mContentFile },
+                        static_cast<std::uint8_t>(door.getClass().getDoorState(door)),
+                        door.getRefData().getPosition().rot[2] });
+                return true;
+            };
             for (MWWorld::CellStore* cell : activeCells)
             {
-                if (!inGrid(*cell, *center))
+                if (!inView(*cell, body, center))
                     continue;
                 cell->forEachType<ESM::NPC>(addActor);
                 cell->forEachType<ESM::Creature>(addActor);
+                cell->forEachType<ESM::Door>(addDoor);
             }
 
             send(connection, snapshot, Net::Delivery::Unreliable);

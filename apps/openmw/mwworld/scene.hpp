@@ -121,7 +121,7 @@ namespace MWWorld
         // Multiplayer: incremental grid loading, one queued cell per update, nearest first
         struct DeferredCellLoad
         {
-            ESM::ExteriorCellLocation mLocation;
+            CellStore* mCell;
             bool mRespawn;
             std::chrono::steady_clock::time_point mQueued;
         };
@@ -131,12 +131,14 @@ namespace MWWorld
 
         void loadDeferredCell();
 
-        // Multiplayer: remote players' 3x3 grids, kept active too
+        // Multiplayer: remote players' 3x3 grids and interiors, kept active too
         std::vector<ESM::ExteriorCellLocation> mRemoteGridCenters;
+        std::vector<ESM::RefId> mRemoteInteriors;
 
         bool isInLocalGrid(const CellStore& cell) const;
         bool isInRemoteGrid(const CellStore& cell) const;
         void loadRemoteGrids();
+        void queueOrLoad(CellStore& cell, bool loadNow);
 
         void insertCell(CellStore& cell, Loading::Listener* loadingListener,
             const DetourNavigator::UpdateGuard* navigatorUpdateGuard);
@@ -207,8 +209,9 @@ namespace MWWorld
         /// Spreads a new grid over several updates; the player's own cell still loads at once
         void setIncrementalCellLoading(bool enabled, double maxPreloadWaitSeconds);
 
-        /// Multiplayer: remote players' grid centres; their cells stay active too
-        void setRemoteGridCenters(std::vector<ESM::ExteriorCellLocation> centers);
+        /// Multiplayer: remote players' cells stay active and load like the local grid
+        void setRemoteCells(
+            std::vector<ESM::ExteriorCellLocation> gridCenters, std::vector<ESM::RefId> interiors);
 
         std::size_t getDeferredCellLoadCount() const { return mDeferredLoads.size(); }
 

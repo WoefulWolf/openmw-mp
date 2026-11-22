@@ -366,6 +366,8 @@ namespace OMWServer
                     mRemotePlayers.update();
                     if (mNetServer)
                         mNetServer->welcomeArrivals();
+                    if (mDoorTest)
+                        mDoorTest->update(dt);
                 }
             }
 
@@ -452,6 +454,8 @@ namespace OMWServer
             mWorld->toggleGodMode();
         }
         spawnTestPlayers();
+        if (!mOptions.mDoorTest.empty())
+            mDoorTest.emplace(mRemotePlayers, mOptions.mDoorTest);
 
         if (mOptions.mPort > 0)
         {
@@ -544,6 +548,8 @@ namespace OMWServer
             }
 
             if (mWalker && mWalker->finished() && mRemoteWalkers.empty())
+                break;
+            if (mDoorTest && mDoorTest->finished())
                 break;
             if (sStopRequested)
             {

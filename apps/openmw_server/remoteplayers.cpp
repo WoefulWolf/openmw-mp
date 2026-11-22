@@ -100,6 +100,12 @@ namespace OMWServer
         return ptr;
     }
 
+    std::optional<ESM::RefId> RemotePlayers::interior(Id id) const
+    {
+        const Body* body = get(id);
+        return body == nullptr ? std::nullopt : body->mInterior;
+    }
+
     std::optional<ESM::ExteriorCellLocation> RemotePlayers::gridCenter(Id id) const
     {
         const Body* body = get(id);
@@ -120,11 +126,30 @@ namespace OMWServer
                 continue;
             }
             const MWWorld::Ptr ptr = find(body.mId);
-            if (ptr.isEmpty() || !ptr.getCell()->isExterior())
+            if (ptr.isEmpty())
             {
-                changed |= body.mGridCenter.has_value();
+                changed |= body.mGridCenter.has_value() || body.mInterior.has_value();
                 body.mGridCenter.reset();
+                body.mInterior.reset();
                 continue;
+            }
+            if (!ptr.getCell()->isExterior())
+            {
+                // The interior stays loaded; a teleported body enters the scene with it
+                const ESM::RefId cell = ptr.getCell()->getCell()->getId();
+                if (body.mInterior != cell)
+                {
+                    body.mInterior = cell;
+                    body.mGridCenter.reset();
+                    changed = true;
+                }
+                continue;
+            }
+            if (body.mInterior)
+            {
+                body.mInterior.reset();
+                body.mGridCenter.reset();
+                changed = true;
             }
             const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
             const ESM::RefId worldspace = ptr.getCell()->getCell()->getWorldSpace();
@@ -146,11 +171,14 @@ namespace OMWServer
     void RemotePlayers::publishGrids()
     {
         std::vector<ESM::ExteriorCellLocation> centers;
+        std::vector<ESM::RefId> interiors;
         for (const Body& body : mBodies)
         {
             if (body.mGridCenter)
                 centers.push_back(*body.mGridCenter);
+            if (body.mInterior)
+                interiors.push_back(*body.mInterior);
         }
-        MWBase::Environment::get().getWorldScene()->setRemoteGridCenters(std::move(centers));
+        MWBase::Environment::get().getWorldScene()->setRemoteCells(std::move(centers), std::move(interiors));
     }
 }

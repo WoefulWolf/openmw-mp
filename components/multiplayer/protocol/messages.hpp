@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 2;
+    constexpr std::uint16_t protocolVersion = 3;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -20,6 +20,8 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxReasonLength = 256;
     constexpr std::size_t maxSnapshotPlayers = 256;
     constexpr std::size_t maxSnapshotActors = 1024;
+    constexpr std::size_t maxSnapshotDoors = 512;
+    constexpr std::size_t maxCellIdLength = 256;
 
     struct Vec3
     {
@@ -60,6 +62,12 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sRun = 1 << 0;
         static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot
         static constexpr std::uint8_t sSneak = 1 << 2;
+    };
+
+    /// The server checks and does it; the client does nothing itself
+    struct Activate
+    {
+        RefNum mTarget;
     };
 
     // Server -> client --------------------------------------------------------------------------
@@ -107,6 +115,13 @@ namespace Multiplayer::Protocol
         float mYaw = 0;
     };
 
+    struct DoorState
+    {
+        RefNum mRefNum;
+        std::uint8_t mState = 0; // MWWorld::DoorState: 0 idle, 1 opening, 2 closing
+        float mYaw = 0;
+    };
+
     /// The world as one player sees it, sent every tick
     struct Snapshot
     {
@@ -114,11 +129,14 @@ namespace Multiplayer::Protocol
         std::uint32_t mAckedInput = 0; // Last Input sequence applied
         Vec3 mPosition; // Authoritative
         float mYaw = 0;
+        std::string mCell; // Serialized interior cell id, empty outside
+        std::uint8_t mTeleports = 0; // A change moves the client
         std::vector<PlayerState> mPlayers; // Others in this player's cells
         std::vector<ActorState> mActors;
+        std::vector<DoorState> mDoors;
     };
 
-    using ClientMessage = std::variant<Hello, Input>;
+    using ClientMessage = std::variant<Hello, Input, Activate>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot>;
 
     std::vector<std::byte> encode(const ClientMessage& message);

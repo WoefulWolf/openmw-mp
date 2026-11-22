@@ -42,6 +42,8 @@ namespace
             "port", bpo::value<int>()->default_value(25565), "UDP port players connect to, 0 for no networking")(
             "spawn", bpo::value<std::string>()->default_value("Seyda Neen"),
             "exterior location where joining players appear")(
+            "door-test", bpo::value<std::string>()->default_value(""),
+            "headless check: a test body at this town goes through the nearest load door and back")(
             "test-players", bpo::value<int>()->default_value(1),
             "players in the headless load test; each one after the first is a body walking a loop in another town");
         desc.add(server);
@@ -121,6 +123,7 @@ namespace
         options.mTestPlayers = variables["test-players"].as<int>();
         options.mPort = variables["port"].as<int>();
         options.mSpawnLocation = variables["spawn"].as<std::string>();
+        options.mDoorTest = variables["door-test"].as<std::string>();
         if (options.mPort < 0 || options.mPort > 65535)
         {
             Log(Debug::Error) << "port must be between 0 and 65535";

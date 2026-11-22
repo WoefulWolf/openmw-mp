@@ -1,6 +1,7 @@
 #ifndef GAME_MWWORLD_PLAYER_H
 #define GAME_MWWORLD_PLAYER_H
 
+#include <functional>
 #include <map>
 
 #include "../mwworld/livecellref.hpp"
@@ -55,6 +56,8 @@ namespace MWWorld
 
         bool mJumping;
 
+        std::function<bool(const MWWorld::Ptr&)> mActivationInterceptor;
+
     public:
         Player(const ESM::NPC* player);
 
@@ -87,6 +90,10 @@ namespace MWWorld
 
         /// Activate the object under the crosshair, if any
         void activate();
+
+        /// Multiplayer: returning true means the server handles the activation
+        using ActivationInterceptor = std::function<bool(const MWWorld::Ptr& object)>;
+        void setActivationInterceptor(ActivationInterceptor interceptor) { mActivationInterceptor = std::move(interceptor); }
 
         void yaw(float yaw);
         void pitch(float pitch);

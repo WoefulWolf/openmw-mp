@@ -10,6 +10,8 @@
 #include <components/multiplayer/net/transport.hpp>
 #include <components/multiplayer/protocol/messages.hpp>
 
+#include <osg/Vec3f>
+
 #include "remoteplayers.hpp"
 
 namespace OMWServer
@@ -55,6 +57,9 @@ namespace OMWServer
             Multiplayer::Protocol::Input mInput;
             std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
             bool mJumpedThisTick = false;
+            const void* mLastCell = nullptr; // for noticing teleports
+            osg::Vec3f mLastPosition;
+            std::uint8_t mTeleports = 0;
             bool mJoined = false; // accepted; the body is on its way
             bool mWelcomed = false; // the body is placed and the client knows it
         };
@@ -62,6 +67,7 @@ namespace OMWServer
         void handleMessage(Multiplayer::Net::ConnectionId connection, const std::vector<std::byte>& data);
         void handleHello(Multiplayer::Net::ConnectionId connection, Player& player,
             const Multiplayer::Protocol::Hello& hello);
+        void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
         void reject(Multiplayer::Net::ConnectionId connection, const std::string& reason);
         void disconnect(Multiplayer::Net::ConnectionId connection, const std::string& reason);
         void send(Multiplayer::Net::ConnectionId connection, const Multiplayer::Protocol::ServerMessage& message,

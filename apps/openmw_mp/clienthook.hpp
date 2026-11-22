@@ -15,6 +15,7 @@
 #include <components/multiplayer/protocol/messages.hpp>
 
 #include "../openmw/engine.hpp"
+#include "../openmw/mwworld/ptr.hpp"
 
 #include "interpolation.hpp"
 
@@ -45,6 +46,9 @@ namespace OMWMp
         void handle(Multiplayer::Protocol::ServerMessage&& message);
         void ingestSnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
         void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
+        bool followTeleport(const Multiplayer::Protocol::Snapshot& snapshot);
+        void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
+        bool interceptActivation(const MWWorld::Ptr& object);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
         void removePuppet(std::uint32_t playerId);
@@ -60,6 +64,7 @@ namespace OMWMp
         Multiplayer::Protocol::Welcome mWelcome;
         std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started
         std::uint32_t mLatestTick = 0;
+        std::optional<std::uint8_t> mTeleports; // server's teleport count
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
         std::uint32_t mSequence = 0;

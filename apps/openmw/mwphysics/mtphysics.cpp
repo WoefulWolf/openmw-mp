@@ -1,5 +1,7 @@
 #include "mtphysics.hpp"
 
+#include "physicsspace.hpp"
+
 #include <cassert>
 #include <functional>
 #include <mutex>
@@ -197,6 +199,7 @@ namespace
             btCollisionWorld* mCollisionWorld;
             void operator()(const LockedActorSimulation& sim) const
             {
+                MWPhysics::SpaceScope space(sim.second.get().mCollisionObject);
                 MWPhysics::MovementSolver::unstuck(sim.second, mCollisionWorld);
             }
             void operator()(const LockedProjectileSimulation& /*sim*/) const {}
@@ -233,12 +236,15 @@ namespace
             const MWPhysics::WorldFrameData& mWorldFrameData;
             void operator()(const LockedActorSimulation& sim) const
             {
+                MWPhysics::SpaceScope space(sim.second.get().mCollisionObject);
                 MWPhysics::MovementSolver::move(sim.second, mPhysicsDt, mCollisionWorld, mWorldFrameData);
             }
             void operator()(const LockedProjectileSimulation& sim) const
             {
-                if (sim.first->isActive())
-                    MWPhysics::MovementSolver::move(sim.second, mPhysicsDt, mCollisionWorld);
+                if (!sim.first->isActive())
+                    return;
+                MWPhysics::SpaceScope space(sim.second.get().mCollisionObject);
+                MWPhysics::MovementSolver::move(sim.second, mPhysicsDt, mCollisionWorld);
             }
         };
 
@@ -765,6 +771,9 @@ namespace MWPhysics
         resultCallback.m_collisionFilterGroup = CollisionType_AnyPhysical;
         resultCallback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
 
+        if (getSpace(actor1->getCollisionObject()) != getSpace(actor2->getCollisionObject()))
+            return false; // in different interiors, or one inside and one out
+        SpaceScope space(actor1->getCollisionObject());
         MaybeLock lockColWorld(mCollisionWorldMutex, mLockingPolicy);
         mCollisionWorld->rayTest(pos1, pos2, resultCallback);
 

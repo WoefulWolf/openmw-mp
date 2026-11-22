@@ -31,6 +31,8 @@ namespace OMWServer
         /// Empty if not placed or not in a cell
         MWWorld::Ptr find(Id id) const;
 
+        std::optional<ESM::RefId> interior(Id id) const;
+
         std::optional<ESM::ExteriorCellLocation> gridCenter(Id id) const;
 
         /// Places loaded bodies and recentres grids like the engine does for the player. Once per tick.
@@ -43,7 +45,8 @@ namespace OMWServer
             std::string mName;
             std::optional<ESM::RefNum> mRefNum; // set once placed
             ESM::Position mSpawnPosition;
-            std::optional<ESM::ExteriorCellLocation> mGridCenter;
+            std::optional<ESM::ExteriorCellLocation> mGridCenter; // outside
+            std::optional<ESM::RefId> mInterior; // inside
         };
 
         void place(Body& body);

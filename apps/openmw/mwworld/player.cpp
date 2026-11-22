@@ -203,6 +203,9 @@ namespace MWWorld
         if (!toActivate.getClass().hasToolTip(toActivate))
             return;
 
+        if (mActivationInterceptor && mActivationInterceptor(toActivate))
+            return;
+
         MWBase::Environment::get().getLuaManager()->objectActivated(toActivate, player);
     }
 

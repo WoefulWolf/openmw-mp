@@ -12,6 +12,7 @@ namespace Multiplayer::Protocol
         {
             Hello = 1,
             Input = 2,
+            Activate = 3,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -65,6 +66,13 @@ namespace Multiplayer::Protocol
                 w.write(m.mFlags);
                 w.write(m.mJumps);
             }
+
+            void operator()(const Activate& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Activate));
+                w.write(m.mTarget.mIndex);
+                w.write(m.mTarget.mContentFile);
+            }
         };
 
         struct ServerEncoder
@@ -108,6 +116,8 @@ namespace Multiplayer::Protocol
                 w.write(m.mAckedInput);
                 writeVec3(w, m.mPosition);
                 w.write(m.mYaw);
+                w.writeString(m.mCell);
+                w.write(m.mTeleports);
                 w.write(static_cast<std::uint16_t>(m.mPlayers.size()));
                 for (const PlayerState& p : m.mPlayers)
                 {
@@ -126,6 +136,14 @@ namespace Multiplayer::Protocol
                     writeVec3(w, a.mPosition);
                     w.write(a.mYaw);
                 }
+                w.write(static_cast<std::uint16_t>(m.mDoors.size()));
+                for (const DoorState& d : m.mDoors)
+                {
+                    w.write(d.mRefNum.mIndex);
+                    w.write(d.mRefNum.mContentFile);
+                    w.write(d.mState);
+                    w.write(d.mYaw);
+                }
             }
         };
     }
@@ -141,7 +159,8 @@ namespace Multiplayer::Protocol
     {
         if (const auto* snapshot = std::get_if<Snapshot>(&message))
         {
-            if (snapshot->mPlayers.size() > maxSnapshotPlayers || snapshot->mActors.size() > maxSnapshotActors)
+            if (snapshot->mPlayers.size() > maxSnapshotPlayers || snapshot->mActors.size() > maxSnapshotActors
+                || snapshot->mDoors.size() > maxSnapshotDoors)
                 throw std::length_error("snapshot too large for the wire format");
         }
         Writer w;
@@ -177,6 +196,14 @@ namespace Multiplayer::Protocol
                 m.mRight = readUnit(r);
                 m.mFlags = r.read<std::uint8_t>();
                 m.mJumps = r.read<std::uint8_t>();
+                result = m;
+                break;
+            }
+            case Type::Activate:
+            {
+                Activate m;
+                m.mTarget.mIndex = r.read<std::uint32_t>();
+                m.mTarget.mContentFile = r.read<std::int32_t>();
                 result = m;
                 break;
             }
@@ -226,6 +253,8 @@ namespace Multiplayer::Protocol
                 m.mAckedInput = r.read<std::uint32_t>();
                 m.mPosition = readVec3(r);
                 m.mYaw = r.read<float>();
+                m.mCell = r.readString(maxCellIdLength);
+                m.mTeleports = r.read<std::uint8_t>();
                 const std::size_t players = r.readCount(maxSnapshotPlayers);
                 m.mPlayers.resize(players);
                 for (PlayerState& p : m.mPlayers)
@@ -245,6 +274,17 @@ namespace Multiplayer::Protocol
                     a.mRefNum.mContentFile = r.read<std::int32_t>();
                     a.mPosition = readVec3(r);
                     a.mYaw = r.read<float>();
+                }
+                const std::size_t doors = r.readCount(maxSnapshotDoors);
+                m.mDoors.resize(doors);
+                for (DoorState& d : m.mDoors)
+                {
+                    d.mRefNum.mIndex = r.read<std::uint32_t>();
+                    d.mRefNum.mContentFile = r.read<std::int32_t>();
+                    d.mState = r.read<std::uint8_t>();
+                    if (d.mState > 2)
+                        throw DecodeError("door state out of range");
+                    d.mYaw = r.read<float>();
                 }
                 result = std::move(m);
                 break;

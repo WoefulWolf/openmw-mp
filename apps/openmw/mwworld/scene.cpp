@@ -548,12 +548,12 @@ namespace MWWorld
         const auto now = std::chrono::steady_clock::now();
         for (auto it = mDeferredLoads.begin(); it != mDeferredLoads.end(); ++it)
         {
-            if (isCellInCollection(it->mLocation, mActiveCells))
+            CellStore& cell = *it->mCell;
+            if (mActiveCells.contains(&cell))
             {
                 mDeferredLoads.erase(it);
                 return;
             }
-            CellStore& cell = mWorld.getWorldModel().getExterior(it->mLocation);
             if (!mPreloader->isPreloaded(cell) && now - it->mQueued < mMaxPreloadWait)
             {
                 // Keep its preload alive; insert a farther cell that is ready instead.
@@ -591,7 +591,7 @@ namespace MWWorld
     {
         const MWWorld::Cell& c = *cell.getCell();
         if (!c.isExterior())
-            return false;
+            return std::find(mRemoteInteriors.begin(), mRemoteInteriors.end(), c.getId()) != mRemoteInteriors.end();
         for (const ESM::ExteriorCellLocation& center : mRemoteGridCenters)
         {
             const int radius = isEsm4Ext(center.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
@@ -602,11 +602,12 @@ namespace MWWorld
         return false;
     }
 
-    void Scene::setRemoteGridCenters(std::vector<ESM::ExteriorCellLocation> centers)
+    void Scene::setRemoteCells(std::vector<ESM::ExteriorCellLocation> gridCenters, std::vector<ESM::RefId> interiors)
     {
-        if (centers == mRemoteGridCenters)
+        if (gridCenters == mRemoteGridCenters && interiors == mRemoteInteriors)
             return;
-        mRemoteGridCenters = std::move(centers);
+        mRemoteGridCenters = std::move(gridCenters);
+        mRemoteInteriors = std::move(interiors);
 
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
@@ -616,19 +617,34 @@ namespace MWWorld
                 unloadCell(cell, navigatorUpdateGuard.get());
         }
         navigatorUpdateGuard.reset();
-        std::erase_if(mDeferredLoads, [&](const DeferredCellLoad& load) {
-            CellStore& cell = mWorld.getWorldModel().getExterior(load.mLocation);
-            return !isInLocalGrid(cell) && !isInRemoteGrid(cell);
-        });
+        std::erase_if(mDeferredLoads,
+            [&](const DeferredCellLoad& load) { return !isInLocalGrid(*load.mCell) && !isInRemoteGrid(*load.mCell); });
 
         loadRemoteGrids();
     }
 
+    void Scene::queueOrLoad(CellStore& cell, bool loadNow)
+    {
+        if (mActiveCells.contains(&cell)
+            || std::any_of(mDeferredLoads.begin(), mDeferredLoads.end(),
+                [&](const DeferredCellLoad& load) { return load.mCell == &cell; }))
+            return;
+        // Remote players' cells are queued too, so joining costs no more than any cell
+        if (!loadNow)
+        {
+            preloadCell(cell);
+            mDeferredLoads.push_back(DeferredCellLoad{ &cell, true, std::chrono::steady_clock::now() });
+            return;
+        }
+        const osg::Vec3f playerPos = mWorld.getPlayerPtr().getRefData().getPosition().asVec3();
+        auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+        loadCell(cell, MWBase::Environment::get().getWindowManager()->getLoadingScreen(), true, playerPos,
+            navigatorUpdateGuard.get());
+        mNavigator.update(playerPos, navigatorUpdateGuard.get());
+    }
+
     void Scene::loadRemoteGrids()
     {
-        const auto now = std::chrono::steady_clock::now();
-        const MWWorld::Ptr player = mWorld.getPlayerPtr();
-        const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
         for (const ESM::ExteriorCellLocation& center : mRemoteGridCenters)
         {
             const int radius = isEsm4Ext(center.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
@@ -636,27 +652,11 @@ namespace MWWorld
             iterateOverCellsAround(center.mX, center.mY, radius, [&](int x, int y) { positions.emplace_back(x, y); });
             sortCellsToLoad(center.mX, center.mY, positions);
             for (const auto& [x, y] : positions)
-            {
-                const ESM::ExteriorCellLocation location(x, y, center.mWorldspace);
-                if (isCellInCollection(location, mActiveCells))
-                    continue;
-                if (std::any_of(mDeferredLoads.begin(), mDeferredLoads.end(),
-                        [&](const DeferredCellLoad& load) { return load.mLocation == location; }))
-                    continue;
-                CellStore& cell = mWorld.getWorldModel().getExterior(location);
-                // Remote players' cells are queued too, so joining costs no more than any cell
-                if (mIncrementalLoading)
-                {
-                    preloadCell(cell);
-                    mDeferredLoads.push_back(DeferredCellLoad{ location, true, now });
-                    continue;
-                }
-                auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
-                loadCell(cell, MWBase::Environment::get().getWindowManager()->getLoadingScreen(), true, playerPos,
-                    navigatorUpdateGuard.get());
-                mNavigator.update(playerPos, navigatorUpdateGuard.get());
-            }
+                queueOrLoad(mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(x, y, center.mWorldspace)),
+                    !mIncrementalLoading);
         }
+        for (const ESM::RefId& interior : mRemoteInteriors)
+            queueOrLoad(mWorld.getWorldModel().getCell(interior), !mIncrementalLoading);
     }
 
     void Scene::clear()
@@ -818,7 +818,7 @@ namespace MWWorld
                 if (mIncrementalLoading && (x != playerCellX || y != playerCellY))
                 {
                     preloadCell(cell);
-                    mDeferredLoads.push_back(DeferredCellLoad{ indexToLoad, changeEvent, now });
+                    mDeferredLoads.push_back(DeferredCellLoad{ &cell, changeEvent, now });
                     continue;
                 }
                 loadCell(cell, loadingListener, changeEvent, pos, navigatorUpdateGuard.get());
