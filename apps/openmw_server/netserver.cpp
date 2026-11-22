@@ -240,7 +240,9 @@ namespace OMWServer
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
             movement.mPosition[0] = input.mRight;
             movement.mPosition[1] = input.mForward;
-            movement.mPosition[2] = (input.mFlags & Protocol::Input::sJump) ? 1.f : 0.f;
+            player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
+            movement.mPosition[2] = player.mJumpedThisTick ? 1.f : 0.f;
+            player.mJumpsDone = input.mJumps;
             MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
             stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (input.mFlags & Protocol::Input::sRun) != 0);
             stats.setMovementFlag(
@@ -279,7 +281,9 @@ namespace OMWServer
                     continue;
                 snapshot.mPlayers.push_back(Protocol::PlayerState{ other.mId,
                     toWire(otherBody.getRefData().getPosition().asVec3()), otherBody.getRefData().getPosition().rot[2],
-                    other.mInput.mForward, other.mInput.mRight, other.mInput.mFlags });
+                    other.mInput.mForward, other.mInput.mRight,
+                    static_cast<std::uint8_t>((other.mInput.mFlags & ~Protocol::Input::sJump)
+                        | (other.mJumpedThisTick ? Protocol::Input::sJump : 0)) });
             }
 
             // Content actors only; actors made at runtime don't exist on the client yet

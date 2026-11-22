@@ -163,6 +163,7 @@ namespace MWBase
         virtual void removeRemotePlayer(const MWWorld::Ptr& ptr) = 0;
         /// Only those currently in a cell
         virtual std::vector<MWWorld::Ptr> getRemotePlayers() const = 0;
+        virtual bool isRemotePlayer(const MWWorld::ConstPtr& ptr) const = 0;
 
         virtual MWWorld::ESMStore& getStore() = 0;
         virtual const MWWorld::ESMStore& getStore() const = 0;

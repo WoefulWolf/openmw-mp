@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 1;
+    constexpr std::uint16_t protocolVersion = 2;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -54,9 +54,11 @@ namespace Multiplayer::Protocol
         float mForward = 0; // -1..1
         float mRight = 0; // -1..1
         std::uint8_t mFlags = 0;
+        // Wrapping count, so a one-frame jump survives its input being lost or replaced
+        std::uint8_t mJumps = 0;
 
         static constexpr std::uint8_t sRun = 1 << 0;
-        static constexpr std::uint8_t sJump = 1 << 1;
+        static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot
         static constexpr std::uint8_t sSneak = 1 << 2;
     };
 

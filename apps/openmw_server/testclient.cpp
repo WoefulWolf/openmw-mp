@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -23,6 +25,7 @@ int main(int argc, char** argv)
     std::string content = "builtin.omwscripts,Morrowind.esm,Tribunal.esm,Bloodmoon.esm";
     double seconds = 20;
     float yaw = 0.5f;
+    double jumpEvery = 0; // seconds between jumps, 0 for none
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -37,6 +40,8 @@ int main(int argc, char** argv)
             seconds = std::atof(value.c_str());
         else if (key == "--yaw")
             yaw = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--jump-every")
+            jumpEvery = std::atof(value.c_str());
     }
 
     std::string error;
@@ -58,6 +63,13 @@ int main(int argc, char** argv)
     std::uint32_t sequence = 0;
     std::size_t snapshots = 0;
     std::size_t staleAcks = 0;
+    std::uint8_t jumps = 0;
+    auto nextJump = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(jumpEvery + 2));
+    // Height gained within a second of each jump, proving the server performed it
+    std::optional<Clock::time_point> jumpStarted;
+    float jumpBaseZ = 0;
+    float jumpPeak = 0;
+    std::size_t jumpsSeen = 0;
     std::vector<Net::Event> events;
 
     while (Clock::now() - start < std::chrono::duration<double>(seconds))
@@ -106,6 +118,17 @@ int main(int argc, char** argv)
                         ++staleAcks;
                     last = *s;
                     ++snapshots;
+                    if (jumpStarted)
+                    {
+                        jumpPeak = std::max(jumpPeak, s->mPosition.mZ - jumpBaseZ);
+                        if (Clock::now() - *jumpStarted > std::chrono::seconds(1))
+                        {
+                            if (jumpPeak > 20)
+                                ++jumpsSeen;
+                            std::printf("%s: jump peaked %.0f units above the take-off\n", name.c_str(), jumpPeak);
+                            jumpStarted.reset();
+                        }
+                    }
                 }
             }
         }
@@ -118,6 +141,15 @@ int main(int argc, char** argv)
             input.mYaw = yaw;
             input.mForward = 1;
             input.mFlags = Protocol::Input::sRun;
+            if (jumpEvery > 0 && now >= nextJump && !jumpStarted)
+            {
+                ++jumps;
+                jumpStarted = now;
+                jumpBaseZ = last.mPosition.mZ;
+                jumpPeak = 0;
+                nextJump = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(jumpEvery));
+            }
+            input.mJumps = jumps;
             endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
             nextInput += std::chrono::milliseconds(33);
         }
@@ -135,7 +167,8 @@ int main(int argc, char** argv)
 
     const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);
     const double rate = static_cast<double>(snapshots) / seconds;
-    std::printf("%s: SUMMARY joined %s, moved %.0f units, %zu snapshots (%.1f a second), %zu late acks\n", name.c_str(),
-        joined ? "yes" : "no", moved, snapshots, rate, staleAcks);
+    std::printf("%s: SUMMARY joined %s, moved %.0f units, %zu snapshots (%.1f a second), %zu late acks, "
+                "%zu of %u jumps lifted the body\n",
+        name.c_str(), joined ? "yes" : "no", moved, snapshots, rate, staleAcks, jumpsSeen, static_cast<unsigned>(jumps));
     return joined && moved > 100 ? 0 : 1;
 }

@@ -1979,9 +1979,11 @@ namespace MWMechanics
 
         updateMagicEffects();
 
-        bool isPlayer = mPtr == MWMechanics::getPlayer();
-        bool isFirstPersonPlayer = isPlayer && MWBase::Environment::get().getWorld()->isFirstPerson();
-        bool godmode = isPlayer && MWBase::Environment::get().getWorld()->getGodModeState();
+        // Remote players move like the player; camera and god mode stay local
+        const bool isLocalPlayer = mPtr == MWMechanics::getPlayer();
+        bool isPlayer = isLocalPlayer || MWBase::Environment::get().getWorld()->isRemotePlayer(mPtr);
+        bool isFirstPersonPlayer = isLocalPlayer && MWBase::Environment::get().getWorld()->isFirstPerson();
+        bool godmode = isLocalPlayer && MWBase::Environment::get().getWorld()->getGodModeState();
 
         float scale = mPtr.getCellRef().getScale();
 
@@ -2755,7 +2757,7 @@ namespace MWMechanics
         if (mHitState != CharState_None || mDeathState != CharState_None)
             return true;
 
-        if (Settings::game().mPlayerMovementIgnoresAnimation && mPtr == getPlayer())
+        if (Settings::game().mPlayerMovementIgnoresAnimation && isPlayerControlled(mPtr))
             return false;
 
         if (mInJump)

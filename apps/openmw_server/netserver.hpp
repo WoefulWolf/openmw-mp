@@ -53,6 +53,8 @@ namespace OMWServer
             std::string mName;
             RemotePlayers::Id mBody = 0;
             Multiplayer::Protocol::Input mInput;
+            std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
+            bool mJumpedThisTick = false;
             bool mJoined = false; // accepted; the body is on its way
             bool mWelcomed = false; // the body is placed and the client knows it
         };

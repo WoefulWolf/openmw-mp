@@ -35,8 +35,11 @@ namespace OMWMp
     namespace
     {
         constexpr auto joinTimeout = std::chrono::seconds(20);
-        // Prediction error tolerated before snapping, in game units (a character is ~128 tall)
-        constexpr float selfCorrectionThreshold = 96.f;
+        // Game units (a character is ~128 tall). Errors below the dead zone are left alone, larger
+        // ones are blended out over ~100 ms, and past the snap threshold applied at once.
+        constexpr float selfCorrectionDeadZone = 16.f;
+        constexpr float selfCorrectionSnap = 512.f;
+        constexpr float correctionRate = 10.f; // per second
         constexpr double interpolationDelay = 0.1; // seconds, three ticks at 30 Hz
         constexpr double trackTimeout = 2.0; // seconds without a sample before dropping the track
 
@@ -202,7 +205,7 @@ namespace OMWMp
         }
     }
 
-    void ClientHook::beforeSimulation(float /*dt*/)
+    void ClientHook::beforeSimulation(float dt)
     {
         if (!mWelcomed || mDisconnected)
             return;
@@ -210,6 +213,23 @@ namespace OMWMp
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         if (mSequence > 0)
             mPredicted[mSequence] = player.getRefData().getPosition().asVec3();
+
+        // Read here: mechanics clear the jump control once it starts, before afterMechanics
+        if (const auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(player))
+        {
+            if (controls->mJump && !mJumpHeld)
+                ++mJumps;
+            mJumpHeld = controls->mJump;
+        }
+
+        if (mPendingCorrection.length2() > 0.25f)
+        {
+            const osg::Vec3f step = mPendingCorrection * std::min(1.f, dt * correctionRate);
+            MWBase::Environment::get().getWorld()->moveObjectBy(player, step, false);
+            for (auto& [sequence, position] : mPredicted)
+                position += step;
+            mPendingCorrection -= step;
+        }
 
         poll();
         if (!mClockOffset)
@@ -259,16 +279,26 @@ namespace OMWMp
         const auto predicted = mPredicted.find(snapshot.mAckedInput);
         if (predicted != mPredicted.end())
             error = server - predicted->second;
-        else if ((server - current).length() > selfCorrectionThreshold * 4)
+        else if ((server - current).length() > selfCorrectionSnap)
             error = server - current; // no matching prediction (just joined, or a long stall)
         mPredicted.erase(mPredicted.begin(), mPredicted.upper_bound(snapshot.mAckedInput));
 
-        if (error.length() <= selfCorrectionThreshold)
+        // Pending predictions already include the blend so far, so this is what remains
+        if (error.length() <= selfCorrectionDeadZone)
+        {
+            mPendingCorrection = osg::Vec3f();
             return;
+        }
+        if (error.length() < selfCorrectionSnap)
+        {
+            mPendingCorrection = error;
+            return;
+        }
+        mPendingCorrection = osg::Vec3f();
         world.moveObjectBy(player, error, false);
         for (auto& [sequence, position] : mPredicted)
             position += error;
-        Log(Debug::Verbose) << "Multiplayer: corrected the player by " << error.length() << " units";
+        Log(Debug::Info) << "Multiplayer: snapped the player " << error.length() << " units to the server";
     }
 
     void ClientHook::drawPuppet(Puppet& puppet, double renderTime)
@@ -366,11 +396,10 @@ namespace OMWMp
             input.mRight = controls->mSideMovement;
             if (controls->mRun)
                 input.mFlags |= Protocol::Input::sRun;
-            if (controls->mJump)
-                input.mFlags |= Protocol::Input::sJump;
             if (controls->mSneak)
                 input.mFlags |= Protocol::Input::sSneak;
         }
+        input.mJumps = mJumps;
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
     }
 }

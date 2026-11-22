@@ -248,6 +248,7 @@ namespace MWWorld
         void addRemotePlayer(const MWWorld::Ptr& ptr) override;
         void removeRemotePlayer(const MWWorld::Ptr& ptr) override;
         std::vector<MWWorld::Ptr> getRemotePlayers() const override;
+        bool isRemotePlayer(const MWWorld::ConstPtr& ptr) const override;
 
         MWWorld::ESMStore& getStore() override { return mStore; }
 

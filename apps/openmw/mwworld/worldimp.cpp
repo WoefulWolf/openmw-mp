@@ -304,6 +304,14 @@ namespace MWWorld
         return players;
     }
 
+    bool World::isRemotePlayer(const MWWorld::ConstPtr& ptr) const
+    {
+        if (mRemotePlayers.empty() || ptr.isEmpty())
+            return false;
+        const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+        return refNum.isSet() && std::find(mRemotePlayers.begin(), mRemotePlayers.end(), refNum) != mRemotePlayers.end();
+    }
+
     void World::startNewGame(bool bypass)
     {
         mGoToJail = false;

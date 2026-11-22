@@ -63,6 +63,9 @@ namespace OMWMp
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
         std::uint32_t mSequence = 0;
+        std::uint8_t mJumps = 0;
+        bool mJumpHeld = false;
+        osg::Vec3f mPendingCorrection; // server error left to blend in
         std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position
         std::map<std::uint32_t, Puppet> mPuppets; // other players
         std::vector<Multiplayer::Net::Event> mEvents;

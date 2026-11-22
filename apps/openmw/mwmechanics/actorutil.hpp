@@ -15,6 +15,9 @@ namespace MWWorld
 namespace MWMechanics
 {
     MWWorld::Ptr getPlayer();
+
+    /// The local player or a remote player
+    bool isPlayerControlled(const MWWorld::Ptr& actor);
     bool isPlayerInCombat();
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor);
     bool hasWaterWalking(const MWWorld::Ptr& actor);

@@ -47,6 +47,11 @@ namespace MWMechanics
             || (magicEffects.getOrDefault(ESM::MagicEffect::Chameleon).getMagnitude() >= 75);
     }
 
+    bool isPlayerControlled(const MWWorld::Ptr& actor)
+    {
+        return actor == getPlayer() || MWBase::Environment::get().getWorld()->isRemotePlayer(actor);
+    }
+
     PlayerAnchors::PlayerAnchors()
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();

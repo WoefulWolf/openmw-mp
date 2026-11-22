@@ -63,6 +63,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mForward);
                 w.write(m.mRight);
                 w.write(m.mFlags);
+                w.write(m.mJumps);
             }
         };
 
@@ -175,6 +176,7 @@ namespace Multiplayer::Protocol
                 m.mForward = readUnit(r);
                 m.mRight = readUnit(r);
                 m.mFlags = r.read<std::uint8_t>();
+                m.mJumps = r.read<std::uint8_t>();
                 result = m;
                 break;
             }
