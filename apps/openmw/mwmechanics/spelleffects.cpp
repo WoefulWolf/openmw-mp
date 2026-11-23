@@ -989,6 +989,16 @@ namespace MWMechanics
             return false;
         }
 
+    // With the server deciding hits, only effects the HUD or character sheet shows apply here
+    bool appliesLocally(const ESM::RefId& effectId)
+    {
+        return MWMechanics::areLocalHitsEnabled() || effectId == ESM::MagicEffect::FortifyAttribute
+            || effectId == ESM::MagicEffect::DrainAttribute || effectId == ESM::MagicEffect::DamageAttribute
+            || effectId == ESM::MagicEffect::RestoreAttribute || effectId == ESM::MagicEffect::FortifySkill
+            || effectId == ESM::MagicEffect::DrainSkill || effectId == ESM::MagicEffect::DamageSkill
+            || effectId == ESM::MagicEffect::RestoreSkill;
+    }
+
         void removeMagicEffect(
             const MWWorld::Ptr& target, ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
         {
@@ -1378,9 +1388,11 @@ namespace MWMechanics
                 spellParams.worsen();
                 applied |= ESM::ActiveEffect::Flag_Applied;
             }
-            else
+            else if (appliesLocally(effect.mEffectId))
                 applied |= applyActorMagicEffect(
                     target, caster, spellParams, effect, receivedMagicDamage, affectedHealth, recalculateMagicka);
+            else
+                applied |= ESM::ActiveEffect::Flag_Applied;
             effect.mMagnitude = magnitude;
             magnitudes.add(EffectKey(effect.mEffectId, effect.getSkillOrAttribute()),
                 EffectParam(effect.mMagnitude - oldMagnitude));
@@ -1407,7 +1419,8 @@ namespace MWMechanics
             return;
         auto& magnitudes = target.getClass().getCreatureStats(target).getMagicEffects();
         magnitudes.add(EffectKey(effect.mEffectId, effect.getSkillOrAttribute()), EffectParam(-effect.mMagnitude));
-        removeMagicEffect(target, spellParams, effect);
+        if (appliesLocally(effect.mEffectId))
+            removeMagicEffect(target, spellParams, effect);
         if (magnitudes.getOrDefault(effect.mEffectId).getMagnitude() <= 0.f)
         {
             auto anim = MWBase::Environment::get().getWorld()->getAnimation(target);

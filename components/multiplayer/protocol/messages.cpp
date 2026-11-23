@@ -33,6 +33,7 @@ namespace Multiplayer::Protocol
             WorldSound = 112,
             WorldEffect = 113,
             ActorEffect = 114,
+            PlayerActiveSpells = 115,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -283,6 +284,29 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mFile);
                 w.write(m.mVolume);
                 w.write(m.mPitch);
+            }
+
+            void operator()(const PlayerActiveSpells& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PlayerActiveSpells));
+                w.write(static_cast<std::uint16_t>(m.mSpells.size()));
+                for (const ActiveSpellState& spell : m.mSpells)
+                {
+                    w.writeString(spell.mId);
+                    w.writeString(spell.mSource);
+                    w.writeString(spell.mName);
+                    w.write(spell.mFlags);
+                    w.write(static_cast<std::uint16_t>(spell.mEffects.size()));
+                    for (const ActiveEffectState& effect : spell.mEffects)
+                    {
+                        w.writeString(effect.mEffectId);
+                        w.writeString(effect.mArg);
+                        w.write(effect.mMagnitude);
+                        w.write(effect.mDuration);
+                        w.write(effect.mTimeLeft);
+                        w.write(effect.mIndex);
+                    }
+                }
             }
 
             void operator()(const ActorEffect& m) const
@@ -643,6 +667,30 @@ namespace Multiplayer::Protocol
                 m.mFile = r.readString(maxPathLength);
                 m.mVolume = r.read<float>();
                 m.mPitch = r.read<float>();
+                result = std::move(m);
+                break;
+            }
+            case Type::PlayerActiveSpells:
+            {
+                PlayerActiveSpells m;
+                m.mSpells.resize(r.readCount(maxActiveSpells));
+                for (ActiveSpellState& spell : m.mSpells)
+                {
+                    spell.mId = r.readString(maxRecordIdLength);
+                    spell.mSource = r.readString(maxRecordIdLength);
+                    spell.mName = r.readString(maxRecordIdLength);
+                    spell.mFlags = r.read<std::uint32_t>();
+                    spell.mEffects.resize(r.readCount(maxSpellEffects));
+                    for (ActiveEffectState& effect : spell.mEffects)
+                    {
+                        effect.mEffectId = r.readString(maxRecordIdLength);
+                        effect.mArg = r.readString(maxRecordIdLength);
+                        effect.mMagnitude = r.read<float>();
+                        effect.mDuration = r.read<float>();
+                        effect.mTimeLeft = r.read<float>();
+                        effect.mIndex = r.read<std::int32_t>();
+                    }
+                }
                 result = std::move(m);
                 break;
             }

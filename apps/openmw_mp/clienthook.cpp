@@ -24,6 +24,7 @@
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/spells.hpp"
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/drawstate.hpp"
@@ -284,6 +285,8 @@ namespace OMWMp
             playSound(*sound);
         else if (const auto* actorEffect = std::get_if<Protocol::ActorEffect>(&message))
             applyActorEffect(*actorEffect);
+        else if (const auto* active = std::get_if<Protocol::PlayerActiveSpells>(&message))
+            applyActiveSpells(*active);
         else if (const auto* effect = std::get_if<Protocol::WorldEffect>(&message))
         {
             if (!effect->mModel.empty())
@@ -439,6 +442,58 @@ namespace OMWMp
             if (std::abs(stat.getCurrent() - current) > 0.01f || std::abs(stat.getModified() - values[i][1]) > 0.01f)
                 stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], 0.f, current)); // base, modifier
         }
+    }
+
+    void ClientHook::applyActiveSpells(const Protocol::PlayerActiveSpells& active)
+    {
+        // The server's spells on the player: the HUD shows them and their effects apply here,
+        // while what they do to the world stays on the server.
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWWorld::Ptr player = world.getPlayerPtr();
+        MWMechanics::ActiveSpells& spells = player.getClass().getCreatureStats(player).getActiveSpells();
+        std::set<std::string> wanted;
+        for (const Protocol::ActiveSpellState& spell : active.mSpells)
+            wanted.insert(spell.mId);
+        for (auto it = mMirroredSpells.begin(); it != mMirroredSpells.end();)
+        {
+            if (wanted.count(it->first) != 0)
+            {
+                ++it;
+                continue;
+            }
+            spells.removeEffectsByActiveSpellId(player, it->second);
+            it = mMirroredSpells.erase(it);
+        }
+        ESM::ActiveSpells added;
+        for (const Protocol::ActiveSpellState& spell : active.mSpells)
+        {
+            if (mMirroredSpells.count(spell.mId) != 0)
+                continue;
+            ESM::ActiveSpells::ActiveSpellParams params;
+            params.mActiveSpellId = world.getStore().generateId(); // its own, apart from this client's spells
+            params.mSourceSpellId = ESM::RefId::deserializeText(spell.mSource);
+            params.mDisplayName = spell.mName;
+            params.mFlags = static_cast<ESM::ActiveSpells::Flags>(spell.mFlags);
+            params.mWorsenings = -1;
+            for (const Protocol::ActiveEffectState& state : spell.mEffects)
+            {
+                ESM::ActiveEffect effect;
+                effect.mEffectId = ESM::RefId::deserializeText(state.mEffectId);
+                effect.mArg = ESM::RefId::deserializeText(state.mArg);
+                // The server already rolled magnitude and applied resistances and reflection
+                effect.mMagnitude = effect.mMinMagnitude = effect.mMaxMagnitude = state.mMagnitude;
+                effect.mDuration = state.mDuration;
+                effect.mTimeLeft = state.mTimeLeft;
+                effect.mEffectIndex = state.mIndex;
+                effect.mFlags = ESM::ActiveEffect::Flag_Ignore_Resistances | ESM::ActiveEffect::Flag_Ignore_Reflect
+                    | ESM::ActiveEffect::Flag_Ignore_SpellAbsorption;
+                params.mEffects.push_back(effect);
+            }
+            mMirroredSpells[spell.mId] = params.mActiveSpellId;
+            added.mSpells.push_back(std::move(params));
+        }
+        if (!added.mSpells.empty())
+            spells.readState(added);
     }
 
     void ClientHook::reportSelectedMagic()

@@ -271,6 +271,19 @@ int main(int argc, char** argv)
                     if (++effectsSeen <= 6)
                         std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
+                else if (const auto* as = std::get_if<Protocol::PlayerActiveSpells>(&message))
+                {
+                    std::string list;
+                    for (const Protocol::ActiveSpellState& spell : as->mSpells)
+                    {
+                        list += " " + spell.mName + " [";
+                        for (const Protocol::ActiveEffectState& effect : spell.mEffects)
+                            list += " " + effect.mEffectId + " " + std::to_string(static_cast<int>(effect.mMagnitude)) + " for "
+                                + std::to_string(static_cast<int>(effect.mTimeLeft)) + "s";
+                        list += " ]";
+                    }
+                    std::printf("%s: in effect:%s\n", name.c_str(), list.empty() ? " nothing" : list.c_str());
+                }
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))

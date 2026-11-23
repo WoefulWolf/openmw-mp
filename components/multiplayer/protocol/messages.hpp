@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 15;
+    constexpr std::uint16_t protocolVersion = 16;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -27,6 +27,8 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxEquipmentSlots = 32;
     constexpr std::size_t maxPathLength = 260;
     constexpr std::size_t maxSpells = 1024;
+    constexpr std::size_t maxActiveSpells = 256;
+    constexpr std::size_t maxSpellEffects = 64;
     constexpr std::size_t maxRecordIdLength = 256;
     constexpr std::size_t maxRemovedObjects = 4096;
 
@@ -312,6 +314,32 @@ namespace Multiplayer::Protocol
         std::uint8_t mAmbientLight = 1;
     };
 
+    /// As the savegame stores it
+    struct ActiveEffectState
+    {
+        std::string mEffectId; // Serialized magic effect id
+        std::string mArg; // Serialized skill or attribute id, or empty
+        float mMagnitude = 0;
+        float mDuration = 0;
+        float mTimeLeft = 0;
+        std::int32_t mIndex = 0;
+    };
+
+    struct ActiveSpellState
+    {
+        std::string mId; // Server's id for this instance
+        std::string mSource; // Serialized spell, potion or item id
+        std::string mName;
+        std::uint32_t mFlags = 0; // ESM::ActiveSpells::Flags
+        std::vector<ActiveEffectState> mEffects;
+    };
+
+    /// Temporary spells only; the client gets the rest from spells and equipment
+    struct PlayerActiveSpells
+    {
+        std::vector<ActiveSpellState> mSpells;
+    };
+
     struct WorldEffect
     {
         std::string mModel;
@@ -326,7 +354,7 @@ namespace Multiplayer::Protocol
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
-        WorldSound, WorldEffect, ActorEffect>;
+        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

@@ -128,6 +128,14 @@ namespace
                 && decodedActorEffect.mLoop == 1,
             "actor effect round trip");
 
+        Protocol::PlayerActiveSpells active;
+        active.mSpells.push_back({ "generated:0x1", "shield", "Shield", 1, { { "shield", "", 10, 30, 25, 0 } } });
+        const auto decodedActive = std::get<Protocol::PlayerActiveSpells>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(active))));
+        check(decodedActive.mSpells.size() == 1 && decodedActive.mSpells[0].mEffects.size() == 1
+                && decodedActive.mSpells[0].mEffects[0].mTimeLeft == 25,
+            "active spells round trip");
+
         Protocol::WorldEffect effect;
         effect.mModel = "meshes/e/blood.nif";
         effect.mPosition = { 1, 2, 3 };

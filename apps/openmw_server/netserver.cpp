@@ -36,6 +36,7 @@
 #include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
@@ -845,6 +846,43 @@ namespace OMWServer
             {
                 send(connection, character, Net::Delivery::Reliable);
                 player.mSentCharacter = std::move(character);
+            }
+
+            // Clients count the time left themselves
+            Protocol::PlayerActiveSpells active;
+            std::string activeSummary;
+            for (const MWMechanics::ActiveSpells::ActiveSpellParams& spell :
+                body.getClass().getCreatureStats(body).getActiveSpells())
+            {
+                if (!spell.hasFlag(ESM::ActiveSpells::Flag_Temporary) || active.mSpells.size() >= Protocol::maxActiveSpells)
+                    continue;
+                Protocol::ActiveSpellState state;
+                state.mId = spell.getActiveSpellId().serializeText();
+                state.mSource = spell.getSourceSpellId().serializeText();
+                state.mName = spell.getDisplayName();
+                for (const ESM::ActiveSpells::Flags flag : { ESM::ActiveSpells::Flag_Temporary,
+                         ESM::ActiveSpells::Flag_Stackable, ESM::ActiveSpells::Flag_AffectsBaseValues,
+                         ESM::ActiveSpells::Flag_Lua })
+                {
+                    if (spell.hasFlag(flag))
+                        state.mFlags |= flag;
+                }
+                activeSummary += state.mId + ";";
+                for (const ESM::ActiveEffect& effect : spell.getEffects())
+                {
+                    if (state.mEffects.size() >= Protocol::maxSpellEffects)
+                        break;
+                    const ESM::RefId* arg = std::get_if<ESM::RefId>(&effect.mArg);
+                    state.mEffects.push_back({ effect.mEffectId.serializeText(), arg ? arg->serializeText() : std::string(),
+                        effect.mMagnitude, effect.mDuration, effect.mTimeLeft, effect.mEffectIndex });
+                    activeSummary += state.mEffects.back().mEffectId + ",";
+                }
+                active.mSpells.push_back(std::move(state));
+            }
+            if (player.mSentActiveSpells != activeSummary)
+            {
+                send(connection, active, Net::Delivery::Reliable);
+                player.mSentActiveSpells = std::move(activeSummary);
             }
 
             // To everyone else, when it changes

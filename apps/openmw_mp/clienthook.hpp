@@ -65,6 +65,7 @@ namespace OMWMp
         void playSound(const Multiplayer::Protocol::WorldSound& sound);
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
         void reportSelectedMagic();
+        void applyActiveSpells(const Multiplayer::Protocol::PlayerActiveSpells& active);
         void reportContainerMoves();
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);
@@ -113,6 +114,7 @@ namespace OMWMp
         std::optional<std::uint64_t> mRequestedContainer; // activated, waiting for its contents
         std::array<std::string, 32> mServerEquipment; // record per slot, as the server last sent it
         Multiplayer::Protocol::SelectMagic mSentMagic; // the spell or item last reported as ready
+        std::map<std::string, ESM::RefId> mMirroredSpells; // server active spell id -> local record
         unsigned mFramesSinceEquipmentCheck = 0;
         unsigned mFramesSinceRemovals = 0;
         std::uint32_t mSequence = 0;
