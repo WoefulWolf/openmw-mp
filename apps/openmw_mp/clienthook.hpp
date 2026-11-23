@@ -118,6 +118,8 @@ namespace OMWMp
         std::uint32_t mSequence = 0;
         std::uint8_t mJumps = 0;
         bool mJumpHeld = false;
+        std::uint8_t mAttacks = 0; // press count
+        bool mAttackHeld = false;
         osg::Vec3f mPendingCorrection; // server error left to blend in
         std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position
         std::map<std::uint32_t, Puppet> mPuppets; // other players

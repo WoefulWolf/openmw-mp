@@ -44,6 +44,9 @@ int main(int argc, char** argv)
     float fightRange = 110.f; // --fight: how close to stand before attacking
     std::string castSpell; // --fight with this spell ready instead of a weapon
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
+    bool tap = false; // --fight with clicks too short for any input to carry
+    std::uint8_t attacks = 0;
+    long long lastTapCycle = -1;
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -68,6 +71,8 @@ int main(int argc, char** argv)
             fighter = value == "1";
         else if (key == "--equip")
             equip = value;
+        else if (key == "--tap")
+            tap = value == "1";
         else if (key == "--fight-players")
             fightPlayers = value == "1";
         else if (key == "--cast")
@@ -385,6 +390,7 @@ int main(int argc, char** argv)
             }
             input.mJumps = jumps;
             input.mTeleports = last.mTeleports; // follows wherever the server moves the body
+            input.mAttacks = attacks;
             if (fighter)
             {
                 input.mForward = 0;
@@ -407,7 +413,16 @@ int main(int argc, char** argv)
                         if (!inReachSince)
                             inReachSince = now;
                         const auto phase = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() % 1200;
-                        if (phase < 700 && now - *inReachSince < std::chrono::seconds(15))
+                        const long long cycle = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() / 1200;
+                        if (tap)
+                        {
+                            if (cycle != lastTapCycle && now - *inReachSince < std::chrono::seconds(15))
+                            {
+                                lastTapCycle = cycle;
+                                ++attacks; // a press no input shows as held
+                            }
+                        }
+                        else if (phase < 700 && now - *inReachSince < std::chrono::seconds(15))
                             input.mFlags |= Protocol::Input::sAttack;
                     }
                 }

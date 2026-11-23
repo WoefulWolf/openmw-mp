@@ -77,6 +77,7 @@ namespace OMWServer
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
             std::optional<ESM::RefNum> mOpenContainer; // open on the client
+            std::uint8_t mAttacksDone = 0; // attack presses applied
             std::optional<Multiplayer::Protocol::CharacterStats> mSentCharacter;
             std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead

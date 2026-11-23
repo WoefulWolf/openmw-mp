@@ -96,6 +96,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mJumps);
                 w.write(m.mTeleports);
                 w.write(m.mStance);
+                w.write(m.mAttacks);
             }
 
             void operator()(const Activate& m) const
@@ -427,6 +428,7 @@ namespace Multiplayer::Protocol
                 m.mStance = r.read<std::uint8_t>();
                 if (m.mStance > 2)
                     throw DecodeError("stance out of range");
+                m.mAttacks = r.read<std::uint8_t>();
                 result = m;
                 break;
             }

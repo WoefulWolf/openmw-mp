@@ -899,7 +899,10 @@ namespace OMWServer
             const auto stance = static_cast<MWMechanics::DrawState>(input.mStance);
             if (stats.getDrawState() != stance)
                 stats.setDrawState(stance);
-            stats.setAttackingOrSpell((input.mFlags & Protocol::Input::sAttack) != 0);
+            // A new press holds the attack at least one tick, so quick clicks between inputs aren't lost
+            const bool pressed = input.mAttacks != player.mAttacksDone;
+            player.mAttacksDone = input.mAttacks;
+            stats.setAttackingOrSpell((input.mFlags & Protocol::Input::sAttack) != 0 || pressed);
         }
     }
 

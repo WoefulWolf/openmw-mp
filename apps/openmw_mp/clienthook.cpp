@@ -326,6 +326,11 @@ namespace OMWMp
             if (controls->mJump && !mJumpHeld)
                 ++mJumps;
             mJumpHeld = controls->mJump;
+            // A click can start and end between two server ticks
+            const bool attacking = controls->mUse != MWMechanics::AttackType::NoAttack;
+            if (attacking && !mAttackHeld)
+                ++mAttacks;
+            mAttackHeld = attacking;
         }
 
         if (mPendingCorrection.length2() > 0.25f)
@@ -1128,6 +1133,7 @@ namespace OMWMp
         }
         input.mStance = static_cast<std::uint8_t>(player.getClass().getCreatureStats(player).getDrawState());
         input.mJumps = mJumps;
+        input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
     }

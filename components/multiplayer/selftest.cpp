@@ -37,8 +37,11 @@ namespace
         input.mForward = 1;
         input.mFlags = Protocol::Input::sRun;
         input.mStance = 1;
+        input.mAttacks = 7;
         const auto decodedInput = std::get<Protocol::Input>(Protocol::decodeClient(Protocol::encode(input)));
-        check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1 && decodedInput.mStance == 1, "input round trip");
+        check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1 && decodedInput.mStance == 1
+                && decodedInput.mAttacks == 7,
+            "input round trip");
 
         Protocol::Snapshot snapshot;
         snapshot.mTick = 7;

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 13;
+    constexpr std::uint16_t protocolVersion = 14;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -68,6 +68,8 @@ namespace Multiplayer::Protocol
         // Snapshot::mTeleports seen; input is not applied until it matches
         std::uint8_t mTeleports = 0;
         std::uint8_t mStance = 0; // MWMechanics::DrawState: 0 nothing, 1 weapon, 2 spell
+        // Wrapping count like mJumps, so a click shorter than a tick still attacks
+        std::uint8_t mAttacks = 0;
 
         static constexpr std::uint8_t sRun = 1 << 0;
         static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot
