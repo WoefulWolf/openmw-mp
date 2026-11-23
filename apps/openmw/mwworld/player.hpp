@@ -96,6 +96,10 @@ namespace MWWorld
         /// Multiplayer: returning true means the server handles the activation
         using ActivationInterceptor = std::function<bool(const MWWorld::Ptr& object)>;
         void setActivationInterceptor(ActivationInterceptor interceptor) { mActivationInterceptor = std::move(interceptor); }
+        bool interceptActivation(const MWWorld::Ptr& object) const
+        {
+            return mActivationInterceptor && mActivationInterceptor(object);
+        }
 
         /// Multiplayer: true takes over an item use; drops into the world are reported
         void setUseInterceptor(std::function<bool(const MWWorld::Ptr& item)> interceptor)

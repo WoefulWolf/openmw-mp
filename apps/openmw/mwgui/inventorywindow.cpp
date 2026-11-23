@@ -27,6 +27,7 @@
 #include "../mwworld/action.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/inventorystore.hpp"
+#include "../mwworld/player.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -828,6 +829,10 @@ namespace MWGui
 
         // An object that can be picked up must have a tooltip.
         if (!object.getClass().hasToolTip(object))
+            return;
+
+        // Multiplayer: picking up is an activation the server performs
+        if (MWBase::Environment::get().getWorld()->getPlayer().interceptActivation(object))
             return;
 
         int count = object.getCellRef().getCount();
