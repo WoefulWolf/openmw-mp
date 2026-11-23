@@ -24,6 +24,8 @@
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwmechanics/spells.hpp"
+#include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
@@ -280,6 +282,8 @@ namespace OMWMp
             applyCharacter(*character);
         else if (const auto* sound = std::get_if<Protocol::WorldSound>(&message))
             playSound(*sound);
+        else if (const auto* actorEffect = std::get_if<Protocol::ActorEffect>(&message))
+            applyActorEffect(*actorEffect);
         else if (const auto* effect = std::get_if<Protocol::WorldEffect>(&message))
         {
             if (!effect->mModel.empty())
@@ -342,6 +346,7 @@ namespace OMWMp
         applyRemovals();
         reportUnequips();
         reportContainerMoves();
+        reportSelectedMagic();
         if (!mClockOffset)
             return;
         const double renderTime = now() + *mClockOffset - interpolationDelay;
@@ -387,6 +392,7 @@ namespace OMWMp
             status.mFlags = state.mFlags;
             status.mStance = state.mStance;
             status.mPitch = state.mPitch;
+            status.mSpell = state.mSpell;
         }
         applyDoors(snapshot);
     }
@@ -420,6 +426,51 @@ namespace OMWMp
             if (std::abs(stat.getCurrent() - current) > 0.01f || std::abs(stat.getModified() - values[i][1]) > 0.01f)
                 stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], 0.f, current)); // base, modifier
         }
+    }
+
+    void ClientHook::reportSelectedMagic()
+    {
+        // The server does the casting
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        Protocol::SelectMagic selected;
+        const MWWorld::Ptr& item = windows.getSelectedEnchantItem();
+        if (!item.isEmpty())
+            selected.mItem = item.getCellRef().getRefId().serializeText();
+        else
+            selected.mSpell = windows.getSelectedSpell().serializeText();
+        if (selected.mSpell == mSentMagic.mSpell && selected.mItem == mSentMagic.mItem)
+            return;
+        mSentMagic = selected;
+        if (mEndpoint && !mDisconnected && (!selected.mSpell.empty() || !selected.mItem.empty()))
+            mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(selected)), Net::Delivery::Reliable);
+    }
+
+    void ClientHook::applyActorEffect(const Protocol::ActorEffect& effect)
+    {
+        MWWorld::Ptr target;
+        if (effect.mAttach == 2)
+        {
+            if (effect.mPlayerId == mWelcome.mPlayerId)
+                target = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            else if (const auto puppet = mPuppets.find(effect.mPlayerId);
+                puppet != mPuppets.end() && puppet->second.mRefNum)
+                target = MWBase::Environment::get().getWorldModel()->getPtr(*puppet->second.mRefNum);
+        }
+        else
+            target = localObject(effect.mObject);
+        if (target.isEmpty() || !target.isInCell())
+            return;
+        MWRender::Animation* animation = MWBase::Environment::get().getWorld()->getAnimation(target);
+        if (animation == nullptr)
+            return;
+        if (effect.mRemove)
+        {
+            animation->removeEffect(effect.mEffectId);
+            return;
+        }
+        if (!effect.mModel.empty())
+            animation->addEffect(effect.mModel, effect.mEffectId, effect.mLoop != 0, effect.mBone, effect.mTexture,
+                effect.mAmbientLight != 0);
     }
 
     void ClientHook::playSound(const Protocol::WorldSound& sound)
@@ -463,6 +514,20 @@ namespace OMWMp
             stats.setAttribute(ESM::RefId::deserializeText(attribute.mId), attribute.mBase);
         for (const Protocol::StatValue& skill : character.mSkills)
             stats.getSkill(ESM::RefId::deserializeText(skill.mId)).setBase(skill.mBase);
+        MWMechanics::Spells& spells = stats.getSpells();
+        std::vector<std::string> known;
+        for (const ESM::Spell* spell : spells)
+            known.push_back(spell->mId.serializeText());
+        if (known != character.mSpells)
+        {
+            const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+            spells.clear(true);
+            for (const std::string& id : character.mSpells)
+            {
+                if (const ESM::Spell* spell = records.get<ESM::Spell>().search(ESM::RefId::deserializeText(id)))
+                    spells.add(spell);
+            }
+        }
         const ESM::RefId classId = ESM::RefId::deserializeText(character.mClass);
         MWWorld::ESMStore& store = world.getStore();
         const ESM::NPC* record = player.get<ESM::NPC>()->mBase;
@@ -933,6 +998,8 @@ namespace OMWMp
         const auto stance = static_cast<MWMechanics::DrawState>(state.mStance);
         if (stats.getDrawState() != stance)
             stats.setDrawState(stance);
+        if (!state.mSpell.empty())
+            stats.getSpells().setSelectedSpell(ESM::RefId::deserializeText(state.mSpell));
         stats.setAttackingOrSpell((state.mFlags & Protocol::Input::sAttack) != 0);
         mirrorHealth(body, state.mHealth, (state.mFlags & Protocol::Input::sDead) != 0);
         const std::uint8_t started = state.mFlags & ~puppet.mAppliedFlags;
@@ -981,6 +1048,8 @@ namespace OMWMp
         const auto stance = static_cast<MWMechanics::DrawState>(status.mStance);
         if (stats.getDrawState() != stance)
             stats.setDrawState(stance);
+        if (!status.mSpell.empty())
+            stats.getSpells().setSelectedSpell(ESM::RefId::deserializeText(status.mSpell));
         stats.setAttackingOrSpell((status.mFlags & A::sAttack) != 0);
 
         // Once per hit

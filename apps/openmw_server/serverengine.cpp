@@ -36,6 +36,7 @@
 #include "../openmw/mwmechanics/mechanicsmanagerimp.hpp"
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwscript/scriptmanagerimp.hpp"
+#include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwsound/soundmanagerimp.hpp"
 #include "../openmw/mwstate/statemanagerimp.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
@@ -214,6 +215,16 @@ namespace OMWServer
         Log(Debug::Info) << "startup: sound ready";
         mWorld = std::make_unique<MWWorld::World>(mResourceSystem.get(), -1, mCellName, mCfgMgr.getUserDataPath());
         mEnvironment.setWorld(*mWorld);
+        MWRender::Animation::setEffectListener([this](const MWWorld::Ptr& ptr, bool removed, std::string_view model,
+                                                   std::string_view effectId, bool loop, std::string_view bone,
+                                                   std::string_view texture, bool ambientLight) {
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getCellRef().getRefNum().isSet())
+                return;
+            mPresentation.add(Presentation::ObjectEffect{ ptr.getCellRef().getRefNum(),
+                ptr.getRefData().getPosition().asVec3(), ptr.getCell()->getCell()->getWorldSpace(), removed,
+                std::string(model), std::string(effectId), std::string(bone), std::string(texture), loop,
+                ambientLight });
+        });
         mWorld->setEffectListener([this](VFS::Path::NormalizedView model, const std::string& texture,
                                       const osg::Vec3f& position, float scale, bool magic, bool ambientLight) {
             mPresentation.add(Presentation::Effect{
@@ -570,8 +581,9 @@ namespace OMWServer
                 {
                     std::vector<Presentation::Sound> sounds;
                     std::vector<Presentation::Effect> effects;
-                    mPresentation.take(sounds, effects);
-                    mNetServer->sendPresentation(sounds, effects);
+                    std::vector<Presentation::ObjectEffect> objectEffects;
+                    mPresentation.take(sounds, effects, objectEffects);
+                    mNetServer->sendPresentation(sounds, effects, objectEffects);
                 }
                 mNetServer->syncInventories();
             }

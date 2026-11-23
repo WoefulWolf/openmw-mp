@@ -170,6 +170,8 @@ namespace OMWServer
                     { attribute.mId.serializeText(), stats.getAttribute(attribute.mId).getBase() });
             for (const ESM::Skill& skill : store.get<ESM::Skill>())
                 character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase() });
+            for (const ESM::Spell* spell : stats.getSpells())
+                character.mSpells.push_back(spell->mId.serializeText());
             return character;
         }
 
@@ -182,7 +184,7 @@ namespace OMWServer
                     });
             };
             return a.mLevel == b.mLevel && a.mClass == b.mClass && same(a.mAttributes, b.mAttributes)
-                && same(a.mSkills, b.mSkills);
+                && same(a.mSkills, b.mSkills) && a.mSpells == b.mSpells;
         }
 
         bool sameInventory(const std::vector<Protocol::InventoryItem>& a, const std::vector<Protocol::InventoryItem>& b)
@@ -312,6 +314,11 @@ namespace OMWServer
         }
         else if (std::get_if<Protocol::ContainerClose>(&message))
             player.mOpenContainer.reset();
+        else if (const auto* select = std::get_if<Protocol::SelectMagic>(&message))
+        {
+            if (player.mWelcomed)
+                handleSelectMagic(player, *select);
+        }
         else if (const auto* drop = std::get_if<Protocol::Drop>(&message))
         {
             if (player.mWelcomed)
@@ -527,6 +534,35 @@ namespace OMWServer
         sendContainerToViewers(container);
     }
 
+    void NetServer::handleSelectMagic(Player& player, const Protocol::SelectMagic& select)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty())
+            return;
+        MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
+        MWWorld::InventoryStore& inventory = body.getClass().getInventoryStore(body);
+        if (!select.mSpell.empty())
+        {
+            // Only a spell the character has.
+            const ESM::RefId spell = ESM::RefId::deserializeText(select.mSpell);
+            if (!stats.getSpells().hasSpell(spell))
+                return;
+            stats.getSpells().setSelectedSpell(spell);
+            inventory.setSelectedEnchantItem(inventory.end());
+            return;
+        }
+        const ESM::RefId record = ESM::RefId::deserializeText(select.mItem);
+        for (MWWorld::ContainerStoreIterator it = inventory.begin(); it != inventory.end(); ++it)
+        {
+            if (it->getCellRef().getRefId() == record && !it->getClass().getEnchantment(*it).empty())
+            {
+                inventory.setSelectedEnchantItem(it);
+                stats.getSpells().setSelectedSpell(ESM::RefId());
+                return;
+            }
+        }
+    }
+
     void NetServer::handleUse(Player& player, const Protocol::UseItem& use)
     {
         const MWWorld::Ptr body = mBodies.find(player.mBody);
@@ -698,10 +734,10 @@ namespace OMWServer
         syncCharacters();
     }
 
-    void NetServer::sendPresentation(
-        const std::vector<Presentation::Sound>& sounds, const std::vector<Presentation::Effect>& effects)
+    void NetServer::sendPresentation(const std::vector<Presentation::Sound>& sounds,
+        const std::vector<Presentation::Effect>& effects, const std::vector<Presentation::ObjectEffect>& objectEffects)
     {
-        if (!mEndpoint || (sounds.empty() && effects.empty()))
+        if (!mEndpoint || (sounds.empty() && effects.empty() && objectEffects.empty()))
             return;
         // So a sound on a body follows that player
         std::map<std::uint64_t, std::uint32_t> bodies;
@@ -752,6 +788,26 @@ namespace OMWServer
             }
             toEveryoneNear(sound.mPosition, sound.mWorldspace, message);
         }
+        for (const Presentation::ObjectEffect& effect : objectEffects)
+        {
+            Protocol::ActorEffect message;
+            if (const auto player = bodies.find(key(effect.mObject)); player != bodies.end())
+            {
+                message.mAttach = 2;
+                message.mPlayerId = player->second;
+            }
+            else
+                message.mObject = toWireRefNum(effect.mObject);
+            message.mRemove = effect.mRemove ? 1 : 0;
+            message.mModel = effect.mModel;
+            message.mEffectId = effect.mEffectId;
+            message.mBone = effect.mBone;
+            message.mTexture = effect.mTexture;
+            message.mLoop = effect.mLoop ? 1 : 0;
+            message.mAmbientLight = effect.mAmbientLight ? 1 : 0;
+            toEveryoneNear(effect.mPosition, effect.mWorldspace, message);
+        }
+
         // Some effects spawn twice a tick (two global scripts handle SpawnVfx); send once
         std::vector<const Presentation::Effect*> sent;
         for (const Presentation::Effect& effect : effects)
@@ -950,7 +1006,7 @@ namespace OMWServer
                         | (otherStats.getHitRecovery() ? Protocol::Input::sHit : 0)
                         | (otherStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0)),
                     static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody),
-                    otherBody.getRefData().getPosition().rot[0] });
+                    otherBody.getRefData().getPosition().rot[0], otherStats.getSpells().getSelectedSpell().serializeText() });
             }
 
             // Content actors only; actors made at runtime don't exist on the client yet
@@ -962,7 +1018,8 @@ namespace OMWServer
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
                         healthOf(actor), animationFlagsOf(actor),
                         static_cast<std::uint8_t>(actor.getClass().getCreatureStats(actor).getDrawState()),
-                        actor.getRefData().getPosition().rot[0] });
+                        actor.getRefData().getPosition().rot[0],
+                        actor.getClass().getCreatureStats(actor).getSpells().getSelectedSpell().serializeText() });
                 return true;
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {

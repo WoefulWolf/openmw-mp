@@ -89,10 +89,12 @@ namespace
         character.mClass = "warrior";
         character.mAttributes.push_back({ "strength", 50 });
         character.mSkills.push_back({ "longblade", 35 });
+        character.mSpells.push_back("fireball");
         const auto decodedCharacter = std::get<Protocol::CharacterStats>(
             Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(character))));
         check(decodedCharacter.mLevel == 3 && decodedCharacter.mSkills.size() == 1
-                && decodedCharacter.mSkills[0].mBase == 35 && decodedCharacter.mClass == "warrior",
+                && decodedCharacter.mSkills[0].mBase == 35 && decodedCharacter.mClass == "warrior"
+                && decodedCharacter.mSpells.size() == 1,
             "character round trip");
 
         Protocol::WorldSound sound;
@@ -103,6 +105,23 @@ namespace
             = std::get<Protocol::WorldSound>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(sound))));
         check(decodedSound.mAttach == 2 && decodedSound.mPlayerId == 3 && decodedSound.mSound == "health damage",
             "sound round trip");
+
+        Protocol::SelectMagic select;
+        select.mSpell = "fireball";
+        const auto decodedSelect
+            = std::get<Protocol::SelectMagic>(Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(select))));
+        check(decodedSelect.mSpell == "fireball" && decodedSelect.mItem.empty(), "select magic round trip");
+
+        Protocol::ActorEffect actorEffect;
+        actorEffect.mAttach = 2;
+        actorEffect.mPlayerId = 4;
+        actorEffect.mEffectId = "fireDamage";
+        actorEffect.mLoop = 1;
+        const auto decodedActorEffect = std::get<Protocol::ActorEffect>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(actorEffect))));
+        check(decodedActorEffect.mPlayerId == 4 && decodedActorEffect.mEffectId == "fireDamage"
+                && decodedActorEffect.mLoop == 1,
+            "actor effect round trip");
 
         Protocol::WorldEffect effect;
         effect.mModel = "meshes/e/blood.nif";

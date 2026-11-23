@@ -31,6 +31,21 @@ namespace OMWServer
             float mPitch = 1;
         };
 
+        /// Added to or removed from an object's animation
+        struct ObjectEffect
+        {
+            ESM::RefNum mObject;
+            osg::Vec3f mPosition;
+            ESM::RefId mWorldspace;
+            bool mRemove = false;
+            std::string mModel;
+            std::string mEffectId; // removing: empty for all
+            std::string mBone;
+            std::string mTexture;
+            bool mLoop = false;
+            bool mAmbientLight = true;
+        };
+
         struct Effect
         {
             std::string mModel;
@@ -47,14 +62,17 @@ namespace OMWServer
 
         void add(Sound sound);
         void add(Effect effect);
+        /// Kept outside script phases too, so players always see a loop end
+        void add(ObjectEffect effect);
 
-        void take(std::vector<Sound>& sounds, std::vector<Effect>& effects);
+        void take(std::vector<Sound>& sounds, std::vector<Effect>& effects, std::vector<ObjectEffect>& objectEffects);
 
     private:
         mutable std::mutex mMutex; // Lua may run on its worker thread
         bool mCapturing = false;
         std::vector<Sound> mSounds;
         std::vector<Effect> mEffects;
+        std::vector<ObjectEffect> mObjectEffects;
     };
 
     /// The engine's sound manager, silent here, reporting 3D sounds to the presentation

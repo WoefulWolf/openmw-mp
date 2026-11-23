@@ -386,22 +386,17 @@ namespace MWLua
             return result;
         };
         actor["isInActorsProcessingRange"] = [](const Object& o) {
-            const MWWorld::Ptr player = MWMechanics::getPlayer();
             const auto& target = o.ptr();
-            if (target == player)
+            if (MWMechanics::isPlayerControlled(target))
                 return true;
 
             if (!target.getClass().isActor())
                 throw std::runtime_error("Actor expected");
 
-            if (target.getCell()->getCell()->getWorldSpace() != player.getCell()->getCell()->getWorldSpace())
-                return false;
-
-            const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
-            const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
-
-            const float dist = (playerPos - target.getRefData().getPosition().asVec3()).length2();
-            return dist <= (actorsProcessingRange * actorsProcessingRange);
+            // Nearest player in the same worldspace, as for the actors processing range
+            const float actorsProcessingRange = static_cast<float>(Settings::game().mActorsProcessingRange);
+            return MWMechanics::PlayerAnchors().distanceSqToNearest(target)
+                <= actorsProcessingRange * actorsProcessingRange;
         };
 
         actor["isDead"] = [](const Object& o) {

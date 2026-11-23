@@ -1692,9 +1692,25 @@ namespace MWRender
         mExtraLightSource->setActorFade(mActorFade);
     }
 
+    namespace
+    {
+        Animation::EffectListener& effectListener()
+        {
+            static Animation::EffectListener listener;
+            return listener;
+        }
+    }
+
+    void Animation::setEffectListener(EffectListener listener)
+    {
+        effectListener() = std::move(listener);
+    }
+
     void Animation::addEffect(std::string_view model, std::string_view effectId, bool loop, std::string_view bonename,
         std::string_view texture, bool useAmbientLight, bool autoTransform, const std::optional<osg::Matrix>& transform)
     {
+        if (effectListener())
+            effectListener()(mPtr, false, model, effectId, loop, bonename, texture, useAmbientLight);
         if (!mObjectRoot.get())
             return;
 
@@ -1791,6 +1807,8 @@ namespace MWRender
 
     void Animation::removeEffect(std::string_view effectId)
     {
+        if (effectListener())
+            effectListener()(mPtr, true, {}, effectId, false, {}, {}, true);
         RemoveCallbackVisitor visitor(effectId);
         mInsert->accept(visitor);
         visitor.remove();

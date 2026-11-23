@@ -42,6 +42,7 @@ int main(int argc, char** argv)
     bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
+    std::string castSpell; // --fight with this spell ready instead of a weapon
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -66,6 +67,8 @@ int main(int argc, char** argv)
             fighter = value == "1";
         else if (key == "--equip")
             equip = value;
+        else if (key == "--cast")
+            castSpell = value;
         else if (key == "--fight-range")
             fightRange = static_cast<float>(std::atof(value.c_str()));
     }
@@ -210,6 +213,10 @@ int main(int argc, char** argv)
                             longBlade = v.mBase;
                     std::printf("%s: character level %d, class %s, %zu attributes, %zu skills, long blade %.0f\n",
                         name.c_str(), c->mLevel, c->mClass.c_str(), c->mAttributes.size(), c->mSkills.size(), longBlade);
+                    std::string spells;
+                    for (const std::string& spell : c->mSpells)
+                        spells += " " + spell;
+                    std::printf("%s: knows%s\n", name.c_str(), spells.c_str());
                 }
                 else if (const auto* e = std::get_if<Protocol::PlayerEquipment>(&message))
                 {
@@ -228,7 +235,7 @@ int main(int argc, char** argv)
                 else if (const auto* we = std::get_if<Protocol::WorldEffect>(&message))
                 {
                     if (++effectsSeen <= 6)
-                        std::printf("%s: sees effect %s texture %s\n", name.c_str(), we->mModel.c_str(), we->mTexture.c_str());
+                        std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
@@ -238,6 +245,13 @@ int main(int argc, char** argv)
                         ++staleAcks;
                     last = *s;
                     ++snapshots;
+                    if (!castSpell.empty() && snapshots == 1)
+                    {
+                        Protocol::SelectMagic select;
+                        select.mSpell = ESMRefText(castSpell);
+                        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(select)), Net::Delivery::Reliable);
+                        std::printf("%s: readies %s\n", name.c_str(), select.mSpell.c_str());
+                    }
                     if (!equip.empty())
                     {
                         std::stringstream items(equip);
@@ -343,7 +357,7 @@ int main(int argc, char** argv)
             if (fighter)
             {
                 input.mForward = 0;
-                input.mStance = 1; // weapon out
+                input.mStance = castSpell.empty() ? 1 : 2; // weapon (or fists) out, or magic ready
                 for (const Protocol::ActorState& a : last.mActors)
                 {
                     if (!target || actorKey(a.mRefNum) != *target || (a.mFlags & Protocol::ActorState::sDead))
@@ -351,6 +365,8 @@ int main(int argc, char** argv)
                     const float dx = a.mPosition.mX - last.mPosition.mX;
                     const float dy = a.mPosition.mY - last.mPosition.mY;
                     input.mYaw = std::atan2(dx, dy);
+                    // Aim up or down at it; positive pitch looks down
+                    input.mPitch = -std::atan2(a.mPosition.mZ - last.mPosition.mZ, std::hypot(dx, dy));
                     if (std::hypot(dx, dy) > fightRange)
                         input.mForward = 1;
                     else

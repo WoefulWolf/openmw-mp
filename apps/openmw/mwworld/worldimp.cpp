@@ -2869,6 +2869,10 @@ namespace MWWorld
 
     MWWorld::SpellCastState World::startSpellCast(const Ptr& actor)
     {
+        // Multiplayer: the server decides casts; it always animates here
+        if (!MWMechanics::areLocalHitsEnabled())
+            return MWWorld::SpellCastState::Success;
+
         MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
 
         std::string_view message;
@@ -2928,6 +2932,32 @@ namespace MWWorld
     void World::castSpell(const Ptr& actor, bool scriptedSpell)
     {
         MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+
+        if (!MWMechanics::areLocalHitsEnabled())
+        {
+            // Multiplayer: show the cast and a bolt that vanishes where it lands
+            MWMechanics::CastSpell cast(actor, Ptr(), false, scriptedSpell);
+            const ESM::RefId& spellId = stats.getSpells().getSelectedSpell();
+            if (const ESM::Spell* spell = spellId.empty() ? nullptr : mStore.get<ESM::Spell>().search(spellId))
+            {
+                cast.playSpellCastingEffects(spell);
+                launchMagicBolt(spell->mId, actor, osg::Vec3f(0, 1, 0), ESM::RefNum(), std::nullopt);
+                return;
+            }
+            MWWorld::ContainerStore& inv = actor.getClass().getContainerStore(actor);
+            if (inv.getSelectedEnchantItem() == inv.end())
+                return;
+            const MWWorld::Ptr item = *inv.getSelectedEnchantItem();
+            const ESM::Enchantment* enchantment
+                = mStore.get<ESM::Enchantment>().search(item.getClass().getEnchantment(item));
+            if (enchantment == nullptr)
+                return;
+            cast.playSpellCastingEffects(enchantment);
+            mWorldModel.registerPtr(item);
+            launchMagicBolt(item.getCellRef().getRefId(), actor, osg::Vec3f(0, 1, 0), item.getCellRef().getRefNum(),
+                std::nullopt);
+            return;
+        }
 
         const bool casterIsPlayer = actor == MWMechanics::getPlayer();
         MWWorld::Ptr target;

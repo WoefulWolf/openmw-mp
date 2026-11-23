@@ -18,6 +18,7 @@ namespace Multiplayer::Protocol
             Drop = 6,
             ContainerMove = 7,
             ContainerClose = 8,
+            SelectMagic = 9,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -31,6 +32,7 @@ namespace Multiplayer::Protocol
             PlayerEquipment = 111,
             WorldSound = 112,
             WorldEffect = 113,
+            ActorEffect = 114,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -124,6 +126,13 @@ namespace Multiplayer::Protocol
                 w.write(m.mTake);
             }
 
+            void operator()(const SelectMagic& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::SelectMagic));
+                w.writeString(m.mSpell);
+                w.writeString(m.mItem);
+            }
+
             void operator()(const ContainerClose& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::ContainerClose));
@@ -203,6 +212,8 @@ namespace Multiplayer::Protocol
                     w.write(p.mStance);
                     w.write(p.mHealth);
                     w.write(p.mPitch);
+                    if (p.mStance == 2)
+                        w.writeString(p.mSpell);
                 }
                 w.write(static_cast<std::uint16_t>(m.mActors.size()));
                 for (const ActorState& a : m.mActors)
@@ -215,6 +226,8 @@ namespace Multiplayer::Protocol
                     w.write(a.mFlags);
                     w.write(a.mStance);
                     w.write(a.mPitch);
+                    if (a.mStance == 2)
+                        w.writeString(a.mSpell);
                 }
                 w.write(static_cast<std::uint16_t>(m.mDoors.size()));
                 for (const DoorState& d : m.mDoors)
@@ -252,6 +265,9 @@ namespace Multiplayer::Protocol
                         w.write(v.mBase);
                     }
                 }
+                w.write(static_cast<std::uint16_t>(m.mSpells.size()));
+                for (const std::string& spell : m.mSpells)
+                    w.writeString(spell);
             }
 
             void operator()(const WorldSound& m) const
@@ -265,6 +281,21 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mFile);
                 w.write(m.mVolume);
                 w.write(m.mPitch);
+            }
+
+            void operator()(const ActorEffect& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ActorEffect));
+                w.write(m.mAttach);
+                writeRefNum(w, m.mObject);
+                w.write(m.mPlayerId);
+                w.write(m.mRemove);
+                w.writeString(m.mModel);
+                w.writeString(m.mEffectId);
+                w.writeString(m.mBone);
+                w.writeString(m.mTexture);
+                w.write(m.mLoop);
+                w.write(m.mAmbientLight);
             }
 
             void operator()(const WorldEffect& m) const
@@ -431,6 +462,14 @@ namespace Multiplayer::Protocol
                 result = std::move(m);
                 break;
             }
+            case Type::SelectMagic:
+            {
+                SelectMagic m;
+                m.mSpell = r.readString(maxRecordIdLength);
+                m.mItem = r.readString(maxRecordIdLength);
+                result = std::move(m);
+                break;
+            }
             case Type::ContainerClose:
                 result = ContainerClose{ readRefNum(r) };
                 break;
@@ -515,6 +554,8 @@ namespace Multiplayer::Protocol
                     p.mStance = r.read<std::uint8_t>();
                     p.mHealth = r.read<std::uint8_t>();
                     p.mPitch = r.read<float>();
+                    if (p.mStance == 2)
+                        p.mSpell = r.readString(maxRecordIdLength);
                     if (p.mStance > 2)
                         throw DecodeError("stance out of range");
                 }
@@ -532,6 +573,8 @@ namespace Multiplayer::Protocol
                     a.mPitch = r.read<float>();
                     if (a.mStance > 2)
                         throw DecodeError("stance out of range");
+                    if (a.mStance == 2)
+                        a.mSpell = r.readString(maxRecordIdLength);
                 }
                 const std::size_t doors = r.readCount(maxSnapshotDoors);
                 m.mDoors.resize(doors);
@@ -577,6 +620,9 @@ namespace Multiplayer::Protocol
                         v.mBase = r.read<float>();
                     }
                 }
+                m.mSpells.resize(r.readCount(maxSpells));
+                for (std::string& spell : m.mSpells)
+                    spell = r.readString(maxRecordIdLength);
                 result = std::move(m);
                 break;
             }
@@ -593,6 +639,24 @@ namespace Multiplayer::Protocol
                 m.mFile = r.readString(maxPathLength);
                 m.mVolume = r.read<float>();
                 m.mPitch = r.read<float>();
+                result = std::move(m);
+                break;
+            }
+            case Type::ActorEffect:
+            {
+                ActorEffect m;
+                m.mAttach = r.read<std::uint8_t>();
+                if (m.mAttach < 1 || m.mAttach > 2)
+                    throw DecodeError("effect attachment out of range");
+                m.mObject = readRefNum(r);
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mRemove = r.read<std::uint8_t>();
+                m.mModel = r.readString(maxPathLength);
+                m.mEffectId = r.readString(maxRecordIdLength);
+                m.mBone = r.readString(maxRecordIdLength);
+                m.mTexture = r.readString(maxPathLength);
+                m.mLoop = r.read<std::uint8_t>();
+                m.mAmbientLight = r.read<std::uint8_t>();
                 result = std::move(m);
                 break;
             }

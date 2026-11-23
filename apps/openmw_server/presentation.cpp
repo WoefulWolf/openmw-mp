@@ -37,13 +37,23 @@ namespace OMWServer
             mEffects.push_back(std::move(effect));
     }
 
-    void Presentation::take(std::vector<Sound>& sounds, std::vector<Effect>& effects)
+    void Presentation::add(ObjectEffect effect)
+    {
+        std::lock_guard lock(mMutex);
+        if (mCapturing || effect.mRemove)
+            mObjectEffects.push_back(std::move(effect));
+    }
+
+    void Presentation::take(
+        std::vector<Sound>& sounds, std::vector<Effect>& effects, std::vector<ObjectEffect>& objectEffects)
     {
         std::lock_guard lock(mMutex);
         sounds = std::move(mSounds);
         effects = std::move(mEffects);
+        objectEffects = std::move(mObjectEffects);
         mSounds.clear();
         mEffects.clear();
+        mObjectEffects.clear();
     }
 
     ServerSoundManager::ServerSoundManager(const VFS::Manager* vfs, Presentation& presentation)

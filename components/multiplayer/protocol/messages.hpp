@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 12;
+    constexpr std::uint16_t protocolVersion = 13;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -26,6 +26,7 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxCharacterStats = 128; // Each for attributes and skills
     constexpr std::size_t maxEquipmentSlots = 32;
     constexpr std::size_t maxPathLength = 260;
+    constexpr std::size_t maxSpells = 1024;
     constexpr std::size_t maxRecordIdLength = 256;
     constexpr std::size_t maxRemovedObjects = 4096;
 
@@ -111,6 +112,13 @@ namespace Multiplayer::Protocol
         std::uint8_t mTake = 1; // 1 take out, 0 put in
     };
 
+    /// One of the two is empty
+    struct SelectMagic
+    {
+        std::string mSpell; // Serialized spell id
+        std::string mItem; // Serialized id of an inventory item
+    };
+
     struct ContainerClose
     {
         RefNum mContainer;
@@ -155,6 +163,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mStance = 0;
         std::uint8_t mHealth = 255; // Fraction of base health, 0..255
         float mPitch = 0; // Radians
+        std::string mSpell; // With mStance 2: the spell to show
     };
 
     struct ActorState
@@ -166,6 +175,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mFlags = 0;
         std::uint8_t mStance = 0; // MWMechanics::DrawState
         float mPitch = 0; // Radians
+        std::string mSpell; // With mStance 2: the spell to show
 
         // Animation state that movement alone doesn't show
         static constexpr std::uint8_t sDead = 1 << 0;
@@ -262,6 +272,7 @@ namespace Multiplayer::Protocol
         std::string mClass; // Serialized class id
         std::vector<StatValue> mAttributes;
         std::vector<StatValue> mSkills;
+        std::vector<std::string> mSpells; // Serialized ids, including powers and abilities
     };
 
     /// Sent on change and to players who join later
@@ -284,6 +295,20 @@ namespace Multiplayer::Protocol
         float mPitch = 1;
     };
 
+    struct ActorEffect
+    {
+        std::uint8_t mAttach = 1; // 1 on mObject, 2 on player mPlayerId
+        RefNum mObject;
+        std::uint32_t mPlayerId = 0;
+        std::uint8_t mRemove = 0; // 1: remove mEffectId, or all if empty
+        std::string mModel;
+        std::string mEffectId;
+        std::string mBone;
+        std::string mTexture;
+        std::uint8_t mLoop = 0;
+        std::uint8_t mAmbientLight = 1;
+    };
+
     struct WorldEffect
     {
         std::string mModel;
@@ -294,10 +319,11 @@ namespace Multiplayer::Protocol
         std::uint8_t mAmbientLight = 1;
     };
 
-    using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose>;
+    using ClientMessage
+        = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
-        WorldSound, WorldEffect>;
+        WorldSound, WorldEffect, ActorEffect>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

@@ -17,6 +17,7 @@
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -357,6 +358,12 @@ namespace MWRender
          * @param transform apply a relative transform
          * @note Will not add an effect twice.
          */
+        /// Multiplayer: sees every effect added or removed; an empty effectId removes all
+        using EffectListener = std::function<void(const MWWorld::Ptr& ptr, bool removed, std::string_view model,
+            std::string_view effectId, bool loop, std::string_view bonename, std::string_view texture,
+            bool useAmbientLight)>;
+        static void setEffectListener(EffectListener listener);
+
         void addEffect(std::string_view model, std::string_view effectId, bool loop = false,
             std::string_view bonename = {}, std::string_view texture = {}, bool useAmbientLight = true,
             bool autoTransform = true, const std::optional<osg::Matrix>& transform = std::nullopt);
