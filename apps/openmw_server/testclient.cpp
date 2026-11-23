@@ -26,6 +26,8 @@ int main(int argc, char** argv)
     double seconds = 20;
     float yaw = 0.5f;
     double jumpEvery = 0; // seconds between jumps, 0 for none
+    bool dropper = false; // stand still, drop the first stack, then use the next
+    bool picker = false; // stand still and pick up what others drop
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -42,6 +44,10 @@ int main(int argc, char** argv)
             yaw = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--jump-every")
             jumpEvery = std::atof(value.c_str());
+        else if (key == "--drop")
+            dropper = value == "1";
+        else if (key == "--pick")
+            picker = value == "1";
     }
 
     std::string error;
@@ -70,6 +76,9 @@ int main(int argc, char** argv)
     float jumpBaseZ = 0;
     float jumpPeak = 0;
     std::size_t jumpsSeen = 0;
+    bool dropped = false;
+    bool used = false;
+    std::size_t inventoryStacks = 0;
     std::vector<Net::Event> events;
 
     while (Clock::now() - start < std::chrono::duration<double>(seconds))
@@ -111,9 +120,52 @@ int main(int argc, char** argv)
                 else if (const auto* j = std::get_if<Protocol::PlayerJoined>(&message))
                     std::printf("%s: sees %s (player %u) join\n", name.c_str(), j->mName.c_str(), j->mPlayerId);
                 else if (const auto* inv = std::get_if<Protocol::InventoryState>(&message))
-                    std::printf("%s: inventory has %zu stacks\n", name.c_str(), inv->mItems.size());
+                {
+                    std::size_t equipped = 0;
+                    for (const Protocol::InventoryItem& item : inv->mItems)
+                        equipped += item.mSlot >= 0 ? 1 : 0;
+                    std::printf("%s: inventory has %zu stacks, %zu equipped\n", name.c_str(), inv->mItems.size(), equipped);
+                    inventoryStacks = inv->mItems.size();
+                    if (dropper && !dropped && !inv->mItems.empty())
+                    {
+                        Protocol::Drop drop;
+                        drop.mRecord = inv->mItems.front().mRecord;
+                        drop.mCount = 1;
+                        drop.mPosition = last.mPosition;
+                        drop.mLocalObject = { 1, -1 };
+                        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
+                        std::printf("%s: drops %s\n", name.c_str(), drop.mRecord.c_str());
+                        dropped = true;
+                    }
+                    else if (dropper && dropped && !used && !inv->mItems.empty())
+                    {
+                        for (const Protocol::InventoryItem& item : inv->mItems)
+                        {
+                            if (item.mSlot >= 0)
+                                continue;
+                            endpoint->send(connection,
+                                Protocol::encode(Protocol::ClientMessage(Protocol::UseItem{ item.mRecord })),
+                                Net::Delivery::Reliable);
+                            std::printf("%s: uses %s\n", name.c_str(), item.mRecord.c_str());
+                            break;
+                        }
+                        used = true;
+                    }
+                }
                 else if (const auto* gone = std::get_if<Protocol::ObjectsRemoved>(&message))
                     std::printf("%s: told %zu objects are gone\n", name.c_str(), gone->mObjects.size());
+                else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
+                {
+                    std::printf("%s: sees %s placed (%s)\n", name.c_str(), placed->mRecord.c_str(),
+                        placed->mYours ? "its own" : "someone else's");
+                    if (picker && !placed->mYours)
+                    {
+                        endpoint->send(connection,
+                            Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ placed->mRefNum })),
+                            Net::Delivery::Reliable);
+                        std::printf("%s: picks it up\n", name.c_str());
+                    }
+                }
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))
@@ -143,7 +195,7 @@ int main(int argc, char** argv)
             Protocol::Input input;
             input.mSequence = ++sequence;
             input.mYaw = yaw;
-            input.mForward = 1;
+            input.mForward = (dropper || picker) ? 0.f : 1.f;
             input.mFlags = Protocol::Input::sRun;
             if (jumpEvery > 0 && now >= nextJump && !jumpStarted)
             {
@@ -174,5 +226,5 @@ int main(int argc, char** argv)
     std::printf("%s: SUMMARY joined %s, moved %.0f units, %zu snapshots (%.1f a second), %zu late acks, "
                 "%zu of %u jumps lifted the body\n",
         name.c_str(), joined ? "yes" : "no", moved, snapshots, rate, staleAcks, jumpsSeen, static_cast<unsigned>(jumps));
-    return joined && moved > 100 ? 0 : 1;
+    return joined && (moved > 100 || dropper || picker) ? 0 : 1;
 }

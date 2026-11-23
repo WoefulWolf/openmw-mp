@@ -127,8 +127,18 @@ namespace OMWMp
             mechanics.toggleAI();
 
         // The server checks and performs activations
-        MWBase::Environment::get().getWorld()->getPlayer().setActivationInterceptor(
-            [this](const MWWorld::Ptr& object) { return interceptActivation(object); });
+        MWWorld::Player& localPlayer = MWBase::Environment::get().getWorld()->getPlayer();
+        localPlayer.setActivationInterceptor([this](const MWWorld::Ptr& object) { return interceptActivation(object); });
+        // The server uses items; drops are reported to it
+        localPlayer.setUseInterceptor([this](const MWWorld::Ptr& item) {
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection,
+                    Protocol::encode(Protocol::ClientMessage(
+                        Protocol::UseItem{ item.getCellRef().getRefId().serializeText() })),
+                    Net::Delivery::Reliable);
+            return true;
+        });
+        localPlayer.setDropListener([this](const MWWorld::Ptr& dropped) { sendDrop(dropped); });
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
@@ -204,9 +214,24 @@ namespace OMWMp
         else if (const auto* removed = std::get_if<Protocol::ObjectsRemoved>(&message))
         {
             for (const Protocol::RefNum& refNum : removed->mObjects)
-                mRemoved.insert(key(refNum));
+            {
+                if (refNum.mContentFile >= 0)
+                {
+                    mRemoved.insert(key(refNum));
+                    continue;
+                }
+                // Server-placed: remove our copy
+                const auto local = mServerToLocal.find(key(refNum));
+                if (local == mServerToLocal.end())
+                    continue;
+                mRemoved.insert(local->second);
+                mLocalToServer.erase(local->second);
+                mServerToLocal.erase(local);
+            }
             mFramesSinceRemovals = 1000; // apply at the next frame
         }
+        else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
+            applyPlaced(*placed);
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
             mPuppets[joined->mPlayerId].mName = joined->mName;
@@ -249,6 +274,7 @@ namespace OMWMp
 
         poll();
         applyRemovals();
+        reportUnequips();
         if (!mClockOffset)
             return;
         const double renderTime = now() + *mClockOffset - interpolationDelay;
@@ -296,6 +322,12 @@ namespace OMWMp
         MWWorld::InventoryStore& store = player.getClass().getInventoryStore(player);
         const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
         store.clear();
+        mServerEquipment.fill(std::string());
+        for (const Protocol::InventoryItem& item : inventory.mItems)
+        {
+            if (item.mSlot >= 0 && item.mSlot < static_cast<int>(mServerEquipment.size()))
+                mServerEquipment[item.mSlot] = item.mRecord;
+        }
         for (const Protocol::InventoryItem& item : inventory.mItems)
         {
             const ESM::RefId id = ESM::RefId::deserializeText(item.mRecord);
@@ -319,6 +351,87 @@ namespace OMWMp
                 }
             }
         }
+    }
+
+    void ClientHook::reportUnequips()
+    {
+        // The inventory screen unequips directly; the server confirms
+        if (++mFramesSinceEquipmentCheck < 5)
+            return;
+        mFramesSinceEquipmentCheck = 0;
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::InventoryStore& store = player.getClass().getInventoryStore(player);
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            if (mServerEquipment[slot].empty() || store.getSlot(slot) != store.end())
+                continue;
+            mServerEquipment[slot].clear();
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::Unequip{ static_cast<std::int8_t>(slot) })),
+                    Net::Delivery::Reliable);
+        }
+    }
+
+    void ClientHook::sendDrop(const MWWorld::Ptr& dropped)
+    {
+        if (!mEndpoint || mDisconnected)
+            return;
+        MWBase::Environment::get().getWorldModel()->registerPtr(dropped); // gives it a reference number
+        const ESM::RefNum local = dropped.getCellRef().getRefNum();
+        Protocol::Drop drop;
+        drop.mRecord = dropped.getCellRef().getRefId().serializeText();
+        drop.mCount = dropped.getCellRef().getCount();
+        drop.mPosition = { dropped.getRefData().getPosition().pos[0], dropped.getRefData().getPosition().pos[1],
+            dropped.getRefData().getPosition().pos[2] };
+        drop.mYaw = dropped.getRefData().getPosition().rot[2];
+        drop.mLocalObject = { local.mIndex, local.mContentFile };
+        mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
+    }
+
+    void ClientHook::applyPlaced(const Protocol::ObjectPlaced& placed)
+    {
+        const std::uint64_t serverKey = key(placed.mRefNum);
+        if (placed.mYours)
+        {
+            // Our own drop: keep the copy the inventory screen made
+            const std::uint64_t localKey = key(placed.mLocalObject);
+            mServerToLocal[serverKey] = localKey;
+            mLocalToServer[localKey] = serverKey;
+            return;
+        }
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        if (const auto known = mServerToLocal.find(serverKey); known != mServerToLocal.end())
+        {
+            const MWWorld::Ptr existing = worldModel.getPtr(ESM::RefNum{
+                static_cast<std::uint32_t>(known->second & 0xffffffffu), static_cast<std::int32_t>(known->second >> 32) });
+            if (!existing.isEmpty() && !existing.mRef->isDeleted())
+                return; // already here
+        }
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const ESM::RefId record = ESM::RefId::deserializeText(placed.mRecord);
+        if (world.getStore().find(record) == 0)
+            return;
+        ESM::Position position;
+        position.pos[0] = placed.mPosition.mX;
+        position.pos[1] = placed.mPosition.mY;
+        position.pos[2] = placed.mPosition.mZ;
+        position.rot[0] = 0;
+        position.rot[1] = 0;
+        position.rot[2] = placed.mYaw;
+        MWWorld::CellStore* cell = nullptr;
+        if (placed.mCell.empty())
+            cell = &worldModel.getExterior(ESM::positionToExteriorCellLocation(
+                position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId));
+        else
+            cell = &worldModel.getCell(ESM::RefId::deserializeText(placed.mCell));
+        MWWorld::ManualRef ref(world.getStore(), record, placed.mCount);
+        const MWWorld::Ptr copy = world.placeObject(ref.getPtr(), cell, position);
+        worldModel.registerPtr(copy);
+        const ESM::RefNum local = copy.getCellRef().getRefNum();
+        const std::uint64_t localKey = key(Protocol::RefNum{ local.mIndex, local.mContentFile });
+        mServerToLocal[serverKey] = localKey;
+        mLocalToServer[localKey] = serverKey;
     }
 
     void ClientHook::applyRemovals()
@@ -347,10 +460,19 @@ namespace OMWMp
             return true;
         }
         const ESM::RefNum refNum = object.getCellRef().getRefNum();
-        if (refNum.hasContentFile() && mEndpoint && !mDisconnected)
-            mEndpoint->send(mConnection,
-                Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ { refNum.mIndex, refNum.mContentFile } })),
-                Net::Delivery::Reliable);
+        Protocol::RefNum target{ refNum.mIndex, refNum.mContentFile };
+        if (!refNum.hasContentFile())
+        {
+            // A dropped item has its own server RefNum
+            const auto server = mLocalToServer.find(key(target));
+            if (server == mLocalToServer.end())
+                return true;
+            target = { static_cast<std::uint32_t>(server->second & 0xffffffffu),
+                static_cast<std::int32_t>(server->second >> 32) };
+        }
+        if (mEndpoint && !mDisconnected)
+            mEndpoint->send(
+                mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ target })), Net::Delivery::Reliable);
         return true;
     }
 

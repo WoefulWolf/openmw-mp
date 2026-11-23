@@ -57,6 +57,8 @@ namespace MWWorld
         bool mJumping;
 
         std::function<bool(const MWWorld::Ptr&)> mActivationInterceptor;
+        std::function<bool(const MWWorld::Ptr&)> mUseInterceptor;
+        std::function<void(const MWWorld::Ptr&)> mDropListener;
 
     public:
         Player(const ESM::NPC* player);
@@ -94,6 +96,22 @@ namespace MWWorld
         /// Multiplayer: returning true means the server handles the activation
         using ActivationInterceptor = std::function<bool(const MWWorld::Ptr& object)>;
         void setActivationInterceptor(ActivationInterceptor interceptor) { mActivationInterceptor = std::move(interceptor); }
+
+        /// Multiplayer: true takes over an item use; drops into the world are reported
+        void setUseInterceptor(std::function<bool(const MWWorld::Ptr& item)> interceptor)
+        {
+            mUseInterceptor = std::move(interceptor);
+        }
+        bool interceptUse(const MWWorld::Ptr& item) const { return mUseInterceptor && mUseInterceptor(item); }
+        void setDropListener(std::function<void(const MWWorld::Ptr& dropped)> listener)
+        {
+            mDropListener = std::move(listener);
+        }
+        void notifyDropped(const MWWorld::Ptr& dropped) const
+        {
+            if (mDropListener)
+                mDropListener(dropped);
+        }
 
         void yaw(float yaw);
         void pitch(float pitch);

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 5;
+    constexpr std::uint16_t protocolVersion = 6;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -73,6 +73,26 @@ namespace Multiplayer::Protocol
     struct Activate
     {
         RefNum mTarget;
+    };
+
+    struct UseItem
+    {
+        std::string mRecord; // Serialized record id
+    };
+
+    struct Unequip
+    {
+        std::int8_t mSlot = -1;
+    };
+
+    /// The client already placed its own copy; the server places the real one and names it back
+    struct Drop
+    {
+        std::string mRecord;
+        std::int32_t mCount = 0;
+        Vec3 mPosition;
+        float mYaw = 0;
+        RefNum mLocalObject; // The client's copy
     };
 
     // Server -> client --------------------------------------------------------------------------
@@ -160,9 +180,22 @@ namespace Multiplayer::Protocol
         std::vector<RefNum> mObjects;
     };
 
-    using ClientMessage = std::variant<Hello, Input, Activate>;
-    using ServerMessage
-        = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState, ObjectsRemoved>;
+    /// Sent when placed and for each cell coming into view. mRefNum is the server's.
+    struct ObjectPlaced
+    {
+        RefNum mRefNum;
+        std::string mRecord;
+        std::int32_t mCount = 0;
+        Vec3 mPosition;
+        float mYaw = 0;
+        std::string mCell; // Serialized cell id
+        std::uint8_t mYours = 0; // 1: the client already has it as mLocalObject
+        RefNum mLocalObject;
+    };
+
+    using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop>;
+    using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
+        ObjectsRemoved, ObjectPlaced>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

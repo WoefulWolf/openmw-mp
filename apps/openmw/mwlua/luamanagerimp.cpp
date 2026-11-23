@@ -625,6 +625,10 @@ namespace MWLua
 
     void LuaManager::useItem(const MWWorld::Ptr& object, const MWWorld::Ptr& actor, bool force)
     {
+        // Multiplayer: the server uses the player's items
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        if (actor == world.getPlayerPtr() && world.getPlayer().interceptUse(object))
+            return;
         MWBase::Environment::get().getWorldModel()->registerPtr(object);
         mEngineEvents.addToQueue(EngineEvents::OnUseItem{ getId(actor), getId(object), force });
     }

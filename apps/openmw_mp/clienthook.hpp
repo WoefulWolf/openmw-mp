@@ -1,6 +1,7 @@
 #ifndef OPENMW_MP_CLIENTHOOK_H
 #define OPENMW_MP_CLIENTHOOK_H
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -52,6 +53,9 @@ namespace OMWMp
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
+        void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
+        void reportUnequips();
+        void sendDrop(const MWWorld::Ptr& dropped);
         bool interceptActivation(const MWWorld::Ptr& object);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
@@ -72,7 +76,12 @@ namespace OMWMp
         std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
-        std::set<std::uint64_t> mRemoved; // gone on the server, by RefNum
+        std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
+        // Server-placed objects (drops) are local copies with their own RefNums
+        std::map<std::uint64_t, std::uint64_t> mServerToLocal;
+        std::map<std::uint64_t, std::uint64_t> mLocalToServer;
+        std::array<std::string, 32> mServerEquipment; // record per slot, as the server last sent it
+        unsigned mFramesSinceEquipmentCheck = 0;
         unsigned mFramesSinceRemovals = 0;
         std::uint32_t mSequence = 0;
         std::uint8_t mJumps = 0;

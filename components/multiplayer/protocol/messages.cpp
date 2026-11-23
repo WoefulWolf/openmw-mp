@@ -13,6 +13,9 @@ namespace Multiplayer::Protocol
             Hello = 1,
             Input = 2,
             Activate = 3,
+            UseItem = 4,
+            Unequip = 5,
+            Drop = 6,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -20,6 +23,7 @@ namespace Multiplayer::Protocol
             Snapshot = 105,
             InventoryState = 106,
             ObjectsRemoved = 107,
+            ObjectPlaced = 108,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -36,6 +40,20 @@ namespace Multiplayer::Protocol
             v.mY = r.read<float>();
             v.mZ = r.read<float>();
             return v;
+        }
+
+        void writeRefNum(Writer& w, const RefNum& refNum)
+        {
+            w.write(refNum.mIndex);
+            w.write(refNum.mContentFile);
+        }
+
+        RefNum readRefNum(Reader& r)
+        {
+            RefNum refNum;
+            refNum.mIndex = r.read<std::uint32_t>();
+            refNum.mContentFile = r.read<std::int32_t>();
+            return refNum;
         }
 
         float readUnit(Reader& r)
@@ -75,6 +93,28 @@ namespace Multiplayer::Protocol
                 w.write(static_cast<std::uint8_t>(Type::Activate));
                 w.write(m.mTarget.mIndex);
                 w.write(m.mTarget.mContentFile);
+            }
+
+            void operator()(const UseItem& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::UseItem));
+                w.writeString(m.mRecord);
+            }
+
+            void operator()(const Unequip& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Unequip));
+                w.write(m.mSlot);
+            }
+
+            void operator()(const Drop& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Drop));
+                w.writeString(m.mRecord);
+                w.write(m.mCount);
+                writeVec3(w, m.mPosition);
+                w.write(m.mYaw);
+                writeRefNum(w, m.mLocalObject);
             }
         };
 
@@ -161,6 +201,19 @@ namespace Multiplayer::Protocol
                 }
             }
 
+            void operator()(const ObjectPlaced& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ObjectPlaced));
+                writeRefNum(w, m.mRefNum);
+                w.writeString(m.mRecord);
+                w.write(m.mCount);
+                writeVec3(w, m.mPosition);
+                w.write(m.mYaw);
+                w.writeString(m.mCell);
+                w.write(m.mYours);
+                writeRefNum(w, m.mLocalObject);
+            }
+
             void operator()(const ObjectsRemoved& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::ObjectsRemoved));
@@ -242,6 +295,31 @@ namespace Multiplayer::Protocol
                 m.mTarget.mIndex = r.read<std::uint32_t>();
                 m.mTarget.mContentFile = r.read<std::int32_t>();
                 result = m;
+                break;
+            }
+            case Type::UseItem:
+                result = UseItem{ r.readString(maxRecordIdLength) };
+                break;
+            case Type::Unequip:
+            {
+                Unequip m;
+                m.mSlot = r.read<std::int8_t>();
+                if (m.mSlot < 0 || m.mSlot > 31)
+                    throw DecodeError("slot out of range");
+                result = m;
+                break;
+            }
+            case Type::Drop:
+            {
+                Drop m;
+                m.mRecord = r.readString(maxRecordIdLength);
+                m.mCount = r.read<std::int32_t>();
+                if (m.mCount <= 0)
+                    throw DecodeError("drop count out of range");
+                m.mPosition = readVec3(r);
+                m.mYaw = r.read<float>();
+                m.mLocalObject = readRefNum(r);
+                result = std::move(m);
                 break;
             }
             default:
@@ -339,6 +417,22 @@ namespace Multiplayer::Protocol
                     if (item.mCount <= 0 || item.mSlot < -1 || item.mSlot > 31)
                         throw DecodeError("inventory item out of range");
                 }
+                result = std::move(m);
+                break;
+            }
+            case Type::ObjectPlaced:
+            {
+                ObjectPlaced m;
+                m.mRefNum = readRefNum(r);
+                m.mRecord = r.readString(maxRecordIdLength);
+                m.mCount = r.read<std::int32_t>();
+                if (m.mCount <= 0)
+                    throw DecodeError("placed count out of range");
+                m.mPosition = readVec3(r);
+                m.mYaw = r.read<float>();
+                m.mCell = r.readString(maxCellIdLength);
+                m.mYours = r.read<std::uint8_t>();
+                m.mLocalObject = readRefNum(r);
                 result = std::move(m);
                 break;
             }

@@ -62,6 +62,22 @@ namespace
         check(decoded.mItems.size() == 2 && decoded.mItems[0].mSlot == 16 && decoded.mItems[1].mCount == 125,
             "inventory round trip");
 
+        Protocol::Drop drop;
+        drop.mRecord = "\"iron dagger\"";
+        drop.mCount = 2;
+        drop.mLocalObject = { 7, -1 };
+        const auto decodedDrop = std::get<Protocol::Drop>(Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(drop))));
+        check(decodedDrop.mCount == 2 && decodedDrop.mLocalObject.mIndex == 7, "drop round trip");
+
+        Protocol::ObjectPlaced placed;
+        placed.mRefNum = { 99, -1 };
+        placed.mRecord = "\"iron dagger\"";
+        placed.mCount = 2;
+        placed.mYours = 1;
+        const auto decodedPlaced
+            = std::get<Protocol::ObjectPlaced>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(placed))));
+        check(decodedPlaced.mRefNum.mIndex == 99 && decodedPlaced.mYours == 1, "placed round trip");
+
         Protocol::ObjectsRemoved removed;
         removed.mObjects.push_back({ 12, 1 });
         const auto decodedRemoved

@@ -82,6 +82,10 @@ namespace OMWServer
         void handleHello(Multiplayer::Net::ConnectionId connection, Player& player,
             const Multiplayer::Protocol::Hello& hello);
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
+        void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
+        void handleUnequip(Player& player, const Multiplayer::Protocol::Unequip& unequip);
+        void handleDrop(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Drop& drop);
         void reject(Multiplayer::Net::ConnectionId connection, const std::string& reason);
         void disconnect(Multiplayer::Net::ConnectionId connection, const std::string& reason);
         void send(Multiplayer::Net::ConnectionId connection, const Multiplayer::Protocol::ServerMessage& message,

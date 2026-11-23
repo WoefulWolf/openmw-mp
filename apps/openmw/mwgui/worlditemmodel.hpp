@@ -5,6 +5,7 @@
 
 #include <apps/openmw/mwbase/environment.hpp>
 #include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 
 #include <components/esm/refid.hpp>
 
@@ -31,6 +32,7 @@ namespace MWGui
                 : world.dropObjectOnGround(player, item.mBase, count, copy);
 
             dropped.getCellRef().setOwner(ESM::RefId());
+            world.getPlayer().notifyDropped(dropped);
 
             return dropped;
         }

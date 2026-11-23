@@ -18,6 +18,7 @@
 #include <components/esm3/loadrepa.hpp>
 #include <components/esm3/loadweap.hpp>
 #include <components/esm3/loadalch.hpp>
+#include <components/esm/util.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
@@ -28,6 +29,8 @@
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
+#include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwworld/class.hpp"
@@ -109,6 +112,22 @@ namespace OMWServer
                 [](const Protocol::InventoryItem& x, const Protocol::InventoryItem& y) {
                     return x.mRecord == y.mRecord && x.mCount == y.mCount && x.mSlot == y.mSlot;
                 });
+        }
+
+        constexpr float dropReach = 512.f;
+
+        Protocol::ObjectPlaced placedMessage(const MWWorld::Ptr& placed)
+        {
+            const ESM::RefNum refNum = placed.getCellRef().getRefNum();
+            Protocol::ObjectPlaced message;
+            message.mRefNum = { refNum.mIndex, refNum.mContentFile };
+            message.mRecord = placed.getCellRef().getRefId().serializeText();
+            message.mCount = placed.getCellRef().getCount();
+            message.mPosition = toWire(placed.getRefData().getPosition().asVec3());
+            message.mYaw = placed.getRefData().getPosition().rot[2];
+            if (!placed.getCell()->isExterior())
+                message.mCell = placed.getCell()->getCell()->getId().serializeText();
+            return message;
         }
 
         // Slack over the activation distance for client-server latency
@@ -196,6 +215,21 @@ namespace OMWServer
         {
             if (player.mWelcomed)
                 handleActivate(player, *activate);
+        }
+        else if (const auto* use = std::get_if<Protocol::UseItem>(&message))
+        {
+            if (player.mWelcomed)
+                handleUse(player, *use);
+        }
+        else if (const auto* unequip = std::get_if<Protocol::Unequip>(&message))
+        {
+            if (player.mWelcomed)
+                handleUnequip(player, *unequip);
+        }
+        else if (const auto* drop = std::get_if<Protocol::Drop>(&message))
+        {
+            if (player.mWelcomed)
+                handleDrop(connection, player, *drop);
         }
         else if (const auto* input = std::get_if<Protocol::Input>(&message))
         {
@@ -314,6 +348,83 @@ namespace OMWServer
             mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30 });
     }
 
+    void NetServer::handleUse(Player& player, const Protocol::UseItem& use)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty())
+            return;
+        const ESM::RefId id = ESM::RefId::deserializeText(use.mRecord);
+        MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+        for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
+        {
+            if (it->getCellRef().getRefId() != id)
+                continue;
+            Log(Debug::Info) << "Network: " << player.mName << " uses " << id;
+            // The engine's use action on the body; the inventory sync shows the result
+            MWBase::Environment::get().getLuaManager()->useItem(*it, body, false);
+            return;
+        }
+    }
+
+    void NetServer::handleUnequip(Player& player, const Protocol::Unequip& unequip)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || unequip.mSlot >= MWWorld::InventoryStore::Slots)
+            return;
+        body.getClass().getInventoryStore(body).unequipSlot(unequip.mSlot);
+    }
+
+    void NetServer::handleDrop(Net::ConnectionId connection, Player& player, const Protocol::Drop& drop)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty())
+            return;
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const ESM::RefId id = ESM::RefId::deserializeText(drop.mRecord);
+        MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+        if (store.count(id) < drop.mCount)
+            return; // the client dropped something the server's copy does not have
+
+        // Where the client put it if in reach and in a loaded cell, else at the body's feet
+        const osg::Vec3f bodyPosition = body.getRefData().getPosition().asVec3();
+        osg::Vec3f position(drop.mPosition.mX, drop.mPosition.mY, drop.mPosition.mZ);
+        MWWorld::CellStore* cell = body.getCell();
+        if ((position - bodyPosition).length() > dropReach)
+            position = bodyPosition;
+        else if (cell->isExterior())
+        {
+            MWWorld::CellStore& at = MWBase::Environment::get().getWorldModel()->getExterior(
+                ESM::positionToExteriorCellLocation(position.x(), position.y(), cell->getCell()->getWorldSpace()));
+            if (MWBase::Environment::get().getWorldScene()->isCellActive(at))
+                cell = &at;
+            else
+                position = bodyPosition;
+        }
+
+        ESM::Position placement;
+        placement.pos[0] = position.x();
+        placement.pos[1] = position.y();
+        placement.pos[2] = position.z();
+        placement.rot[0] = 0;
+        placement.rot[1] = 0;
+        placement.rot[2] = drop.mYaw;
+        MWWorld::ManualRef ref(world.getStore(), id, drop.mCount);
+        const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), cell, placement);
+        placed.getCellRef().setOwner(ESM::RefId());
+        store.remove(id, drop.mCount);
+        Log(Debug::Info) << "Network: " << player.mName << " drops " << drop.mCount << " " << id;
+
+        Protocol::ObjectPlaced message = placedMessage(placed);
+        for (const auto& [otherConnection, other] : mPlayers)
+        {
+            if (!other.mWelcomed)
+                continue;
+            message.mYours = otherConnection == connection ? 1 : 0;
+            message.mLocalObject = otherConnection == connection ? drop.mLocalObject : Protocol::RefNum{};
+            send(otherConnection, message, Net::Delivery::Reliable);
+        }
+    }
+
     void NetServer::reject(Net::ConnectionId connection, const std::string& reason)
     {
         Log(Debug::Warning) << "Network: rejected connection " << connection << ": " << reason;
@@ -370,8 +481,7 @@ namespace OMWServer
             // Taken items keep their refnum; out of a cell means taken
             if (ptr.isEmpty() || !ptr.isInCell() || ptr.mRef->isDeleted())
             {
-                if (it->mRefNum.hasContentFile())
-                    removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
+                removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
                 it = mPendingRemovals.erase(it);
             }
             else if (--it->mTicksLeft <= 0)
@@ -498,6 +608,7 @@ namespace OMWServer
             };
             std::set<const void*> inViewNow;
             Protocol::ObjectsRemoved removedInNewCells;
+            std::vector<Protocol::ObjectPlaced> placedInNewCells;
             for (MWWorld::CellStore* cell : activeCells)
             {
                 if (!inView(*cell, body, center))
@@ -512,6 +623,9 @@ namespace OMWServer
                             if (refNum.hasContentFile() && ptr.mRef->isDeleted()
                                 && removedInNewCells.mObjects.size() < Protocol::maxRemovedObjects)
                                 removedInNewCells.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
+                            else if (!refNum.hasContentFile() && !ptr.mRef->isDeleted() && ptr.getRefData().isEnabled()
+                                && ptr.getClass().isItem(ptr))
+                                placedInNewCells.push_back(placedMessage(ptr));
                             return true;
                         },
                         true);
@@ -523,6 +637,8 @@ namespace OMWServer
 
             if (!removedInNewCells.mObjects.empty())
                 send(connection, removedInNewCells, Net::Delivery::Reliable);
+            for (const Protocol::ObjectPlaced& placed : placedInNewCells)
+                send(connection, placed, Net::Delivery::Reliable);
             player.mKnownCells = std::move(inViewNow);
             send(connection, snapshot, Net::Delivery::Unreliable);
         }
