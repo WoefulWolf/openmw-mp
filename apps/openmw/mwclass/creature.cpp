@@ -258,6 +258,8 @@ namespace MWClass
     void Creature::hit(const MWWorld::Ptr& ptr, float attackStrength, float attackWindUp, int type,
         const MWWorld::Ptr& victim, const osg::Vec3f& hitPosition, bool success) const
     {
+        if (!MWMechanics::areLocalHitsEnabled())
+            return;
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
 
         if (stats.getDrawState() != MWMechanics::DrawState::Weapon)

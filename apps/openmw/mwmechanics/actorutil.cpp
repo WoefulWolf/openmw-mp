@@ -47,6 +47,21 @@ namespace MWMechanics
             || (magicEffects.getOrDefault(ESM::MagicEffect::Chameleon).getMagnitude() >= 75);
     }
 
+    namespace
+    {
+        bool sLocalHitsEnabled = true;
+    }
+
+    void setLocalHitsEnabled(bool enabled)
+    {
+        sLocalHitsEnabled = enabled;
+    }
+
+    bool areLocalHitsEnabled()
+    {
+        return sLocalHitsEnabled;
+    }
+
     bool isPlayerControlled(const MWWorld::Ptr& actor)
     {
         return actor == getPlayer() || MWBase::Environment::get().getWorld()->isRemotePlayer(actor);

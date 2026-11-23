@@ -190,7 +190,6 @@ namespace MWWorld
 
         float feetToGameUnits(float feet);
 
-        MWWorld::ConstPtr getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id);
         MWWorld::ConstPtr getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id);
 
     public:
@@ -604,6 +603,8 @@ namespace MWWorld
         /// Teleports \a ptr to the closest reference of \a id (e.g. DivineMarker, PrisonMarker, TempleMarker)
         /// @note id must be lower case
         void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) override;
+
+        MWWorld::ConstPtr getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id) override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

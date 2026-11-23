@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 7;
+    constexpr std::uint16_t protocolVersion = 8;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -63,10 +63,13 @@ namespace Multiplayer::Protocol
         std::uint8_t mJumps = 0;
         // Snapshot::mTeleports seen; input is not applied until it matches
         std::uint8_t mTeleports = 0;
+        std::uint8_t mStance = 0; // MWMechanics::DrawState: 0 nothing, 1 weapon, 2 spell
 
         static constexpr std::uint8_t sRun = 1 << 0;
         static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot
         static constexpr std::uint8_t sSneak = 1 << 2;
+        static constexpr std::uint8_t sAttack = 1 << 3; // Attack or cast held
+        static constexpr std::uint8_t sDead = 1 << 4; // PlayerState only
     };
 
     /// The server checks and does it; the client does nothing itself
@@ -143,7 +146,9 @@ namespace Multiplayer::Protocol
         float mYaw = 0;
         float mForward = 0;
         float mRight = 0;
-        std::uint8_t mFlags = 0;
+        std::uint8_t mFlags = 0; // Input flags
+        std::uint8_t mStance = 0;
+        std::uint8_t mHealth = 255; // Fraction of base health, 0..255
     };
 
     struct ActorState
@@ -151,6 +156,20 @@ namespace Multiplayer::Protocol
         RefNum mRefNum;
         Vec3 mPosition;
         float mYaw = 0;
+        std::uint8_t mHealth = 255; // Fraction of base health, 0..255
+        std::uint8_t mFlags = 0;
+
+        static constexpr std::uint8_t sDead = 1 << 0;
+    };
+
+    struct DynamicStats
+    {
+        float mHealth = 0;
+        float mHealthBase = 0;
+        float mMagicka = 0;
+        float mMagickaBase = 0;
+        float mFatigue = 0;
+        float mFatigueBase = 0;
     };
 
     struct DoorState
@@ -169,6 +188,8 @@ namespace Multiplayer::Protocol
         float mYaw = 0;
         std::string mCell; // Serialized interior cell id, empty outside
         std::uint8_t mTeleports = 0; // A change moves the client
+        DynamicStats mStats;
+        std::uint8_t mDead = 0;
         std::vector<PlayerState> mPlayers; // Others in this player's cells
         std::vector<ActorState> mActors;
         std::vector<DoorState> mDoors;

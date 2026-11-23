@@ -3214,7 +3214,10 @@ namespace MWWorld
     {
         if (ptr.getCell()->isExterior())
         {
-            return getClosestMarkerFromExteriorPosition(mPlayer->getLastKnownExteriorPosition(), id);
+            // The last known exterior position is only the player's
+            const osg::Vec3f position = ptr == getPlayerConstPtr() ? mPlayer->getLastKnownExteriorPosition()
+                                                                   : ptr.getRefData().getPosition().asVec3();
+            return getClosestMarkerFromExteriorPosition(position, id);
         }
 
         // Search for a 'nearest' marker, counting each cell between the starting

@@ -2,6 +2,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <set>
+#include <string>
+#include <vector>
 
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
@@ -46,6 +48,8 @@ namespace
             "headless check: a test body at this town goes through the nearest load door and back")(
             "item-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town takes the nearest item")(
+            "start-item", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
+            "record id of an item each joining player is given (repeat for more)")(
             "container-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town loots the nearest container")(
             "test-players", bpo::value<int>()->default_value(1),
@@ -130,6 +134,7 @@ namespace
         options.mDoorTest = variables["door-test"].as<std::string>();
         options.mItemTest = variables["item-test"].as<std::string>();
         options.mContainerTest = variables["container-test"].as<std::string>();
+        options.mStartItems = variables["start-item"].as<std::vector<std::string>>();
         if (options.mPort < 0 || options.mPort > 65535)
         {
             Log(Debug::Error) << "port must be between 0 and 65535";

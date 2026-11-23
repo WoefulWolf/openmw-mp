@@ -89,6 +89,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mFlags);
                 w.write(m.mJumps);
                 w.write(m.mTeleports);
+                w.write(m.mStance);
             }
 
             void operator()(const Activate& m) const
@@ -179,6 +180,13 @@ namespace Multiplayer::Protocol
                 w.write(m.mYaw);
                 w.writeString(m.mCell);
                 w.write(m.mTeleports);
+                w.write(m.mStats.mHealth);
+                w.write(m.mStats.mHealthBase);
+                w.write(m.mStats.mMagicka);
+                w.write(m.mStats.mMagickaBase);
+                w.write(m.mStats.mFatigue);
+                w.write(m.mStats.mFatigueBase);
+                w.write(m.mDead);
                 w.write(static_cast<std::uint16_t>(m.mPlayers.size()));
                 for (const PlayerState& p : m.mPlayers)
                 {
@@ -188,6 +196,8 @@ namespace Multiplayer::Protocol
                     w.write(p.mForward);
                     w.write(p.mRight);
                     w.write(p.mFlags);
+                    w.write(p.mStance);
+                    w.write(p.mHealth);
                 }
                 w.write(static_cast<std::uint16_t>(m.mActors.size()));
                 for (const ActorState& a : m.mActors)
@@ -196,6 +206,8 @@ namespace Multiplayer::Protocol
                     w.write(a.mRefNum.mContentFile);
                     writeVec3(w, a.mPosition);
                     w.write(a.mYaw);
+                    w.write(a.mHealth);
+                    w.write(a.mFlags);
                 }
                 w.write(static_cast<std::uint16_t>(m.mDoors.size()));
                 for (const DoorState& d : m.mDoors)
@@ -322,6 +334,9 @@ namespace Multiplayer::Protocol
                 m.mFlags = r.read<std::uint8_t>();
                 m.mJumps = r.read<std::uint8_t>();
                 m.mTeleports = r.read<std::uint8_t>();
+                m.mStance = r.read<std::uint8_t>();
+                if (m.mStance > 2)
+                    throw DecodeError("stance out of range");
                 result = m;
                 break;
             }
@@ -421,6 +436,13 @@ namespace Multiplayer::Protocol
                 m.mYaw = r.read<float>();
                 m.mCell = r.readString(maxCellIdLength);
                 m.mTeleports = r.read<std::uint8_t>();
+                m.mStats.mHealth = r.read<float>();
+                m.mStats.mHealthBase = r.read<float>();
+                m.mStats.mMagicka = r.read<float>();
+                m.mStats.mMagickaBase = r.read<float>();
+                m.mStats.mFatigue = r.read<float>();
+                m.mStats.mFatigueBase = r.read<float>();
+                m.mDead = r.read<std::uint8_t>();
                 const std::size_t players = r.readCount(maxSnapshotPlayers);
                 m.mPlayers.resize(players);
                 for (PlayerState& p : m.mPlayers)
@@ -431,6 +453,10 @@ namespace Multiplayer::Protocol
                     p.mForward = readUnit(r);
                     p.mRight = readUnit(r);
                     p.mFlags = r.read<std::uint8_t>();
+                    p.mStance = r.read<std::uint8_t>();
+                    p.mHealth = r.read<std::uint8_t>();
+                    if (p.mStance > 2)
+                        throw DecodeError("stance out of range");
                 }
                 const std::size_t actors = r.readCount(maxSnapshotActors);
                 m.mActors.resize(actors);
@@ -440,6 +466,8 @@ namespace Multiplayer::Protocol
                     a.mRefNum.mContentFile = r.read<std::int32_t>();
                     a.mPosition = readVec3(r);
                     a.mYaw = r.read<float>();
+                    a.mHealth = r.read<std::uint8_t>();
+                    a.mFlags = r.read<std::uint8_t>();
                 }
                 const std::size_t doors = r.readCount(maxSnapshotDoors);
                 m.mDoors.resize(doors);

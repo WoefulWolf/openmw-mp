@@ -19,6 +19,10 @@ namespace MWMechanics
     /// The local player or a remote player
     bool isPlayerControlled(const MWWorld::Ptr& actor);
     bool isPlayerInCombat();
+
+    /// Multiplayer: off in a client, where the server decides melee hits
+    void setLocalHitsEnabled(bool enabled);
+    bool areLocalHitsEnabled();
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor);
     bool hasWaterWalking(const MWWorld::Ptr& actor);
     bool isTargetMagicallyHidden(const MWWorld::Ptr& actor);

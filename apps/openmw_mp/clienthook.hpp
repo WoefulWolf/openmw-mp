@@ -57,6 +57,7 @@ namespace OMWMp
         void reportUnequips();
         void sendDrop(const MWWorld::Ptr& dropped);
         void applyContainer(const Multiplayer::Protocol::ContainerContents& contents);
+        void applyOwnStats(const Multiplayer::Protocol::Snapshot& snapshot);
         void reportContainerMoves();
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);
@@ -79,6 +80,12 @@ namespace OMWMp
         std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
+        struct ActorHealth
+        {
+            std::uint8_t mHealth = 255;
+            bool mDead = false;
+        };
+        std::map<std::uint64_t, ActorHealth> mActorHealth; // as the latest snapshot has it
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;

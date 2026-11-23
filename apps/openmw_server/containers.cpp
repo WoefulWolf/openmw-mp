@@ -4,6 +4,8 @@
 
 #include <components/esm3/loadcont.hpp>
 
+#include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/containerstore.hpp"
@@ -14,7 +16,9 @@ namespace OMWServer::Containers
     {
         if (ptr.getType() == ESM::Container::sRecordId)
             return true;
-        return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead();
+        // Players respawn with their items, so their bodies aren't loot
+        return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead()
+            && !MWBase::Environment::get().getWorld()->isRemotePlayer(ptr);
     }
 
     Access access(const MWWorld::Ptr& container, const MWWorld::Ptr& actor)

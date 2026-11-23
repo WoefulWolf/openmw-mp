@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <string_view>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcrea.hpp>
@@ -28,9 +30,12 @@
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/luamanager.hpp"
+#include "../openmw/mwbase/mechanicsmanager.hpp"
+#include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/manualref.hpp"
@@ -69,6 +74,20 @@ namespace OMWServer
         {
             return { refNum.mIndex, refNum.mContentFile };
         }
+
+        // Health fraction, 0 to 255
+        std::uint8_t healthOf(const MWWorld::Ptr& actor)
+        {
+            const MWMechanics::DynamicStat<float>& health = actor.getClass().getCreatureStats(actor).getHealth();
+            if (health.getModified() <= 0.f)
+                return 0;
+            const float fraction = std::clamp(health.getCurrent() / health.getModified(), 0.f, 1.f);
+            // Alive shows as at least 1, so only the dead read 0.
+            return static_cast<std::uint8_t>(std::max(health.getCurrent() > 0.f ? 1.f : 0.f, std::round(fraction * 255.f)));
+        }
+
+        // Long enough for the death animation to play out
+        constexpr auto respawnDelay = std::chrono::seconds(6);
 
         bool isTakeable(const MWWorld::Ptr& ptr)
         {
@@ -307,6 +326,18 @@ namespace OMWServer
             send(connection, Protocol::Welcome{ player.mId, mSettings.mTickRate, toWire(position), yaw },
                 Net::Delivery::Reliable);
             player.mWelcomed = true;
+            MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+            for (const std::string& item : mSettings.mStartItems)
+            {
+                const ESM::RefId id = ESM::RefId::stringRefId(item);
+                if (MWBase::Environment::get().getESMStore()->find(id) == 0)
+                    Log(Debug::Warning) << "Network: no item " << item << " to start with";
+                else
+                {
+                    store.add(id, 1, false);
+                    Log(Debug::Info) << "Network: " << player.mName << " starts with " << id;
+                }
+            }
 
             // Introduce the newcomer and the players already here to each other.
             for (const auto& [otherConnection, other] : mPlayers)
@@ -623,8 +654,10 @@ namespace OMWServer
                 continue;
             const Protocol::Input& input = player.mInput;
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
-            if (input.mTeleports != player.mTeleports)
+            MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
+            if (stats.isDead() || input.mTeleports != player.mTeleports)
             {
+                stats.setAttackingOrSpell(false);
                 // Input from before the last teleport: stand still until the client follows
                 movement.mPosition[0] = movement.mPosition[1] = movement.mPosition[2] = 0;
                 continue;
@@ -635,10 +668,74 @@ namespace OMWServer
             player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
             movement.mPosition[2] = player.mJumpedThisTick ? 1.f : 0.f;
             player.mJumpsDone = input.mJumps;
-            MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
             stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (input.mFlags & Protocol::Input::sRun) != 0);
             stats.setMovementFlag(
                 MWMechanics::CreatureStats::Flag_Sneak, (input.mFlags & Protocol::Input::sSneak) != 0);
+            // The character controller swings as for the player; server combat decides what it hits
+            const auto stance = static_cast<MWMechanics::DrawState>(input.mStance);
+            if (stats.getDrawState() != stance)
+                stats.setDrawState(stance);
+            stats.setAttackingOrSpell((input.mFlags & Protocol::Input::sAttack) != 0);
+        }
+    }
+
+    void NetServer::respawnDead()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+            if (body.getCell()->isExterior())
+                player.mLastExterior = position;
+            if (!body.getClass().getCreatureStats(body).isDead())
+            {
+                player.mDiedAt.reset();
+                continue;
+            }
+            if (!player.mDiedAt)
+            {
+                player.mDiedAt = now;
+                Log(Debug::Info) << "Network: " << player.mName << " died";
+                continue;
+            }
+            if (now - *player.mDiedAt < respawnDelay)
+                continue;
+
+            // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
+            const osg::Vec3f from = body.getCell()->isExterior() ? position : player.mLastExterior;
+            MWWorld::ConstPtr best;
+            float bestDistance = std::numeric_limits<float>::max();
+            for (const std::string_view id : { "templemarker", "divinemarker" })
+            {
+                const MWWorld::ConstPtr marker = world.getClosestMarker(body, ESM::RefId::stringRefId(id));
+                if (marker.isEmpty())
+                    continue;
+                // A marker found inside, through doors, is nearer than any outside.
+                const float distance = marker.mCell->isExterior()
+                    ? (marker.getRefData().getPosition().asVec3() - from).length()
+                    : 0.f;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = marker;
+                }
+            }
+            MWBase::Environment::get().getMechanicsManager()->resurrect(body);
+            player.mDiedAt.reset();
+            if (best.isEmpty())
+            {
+                Log(Debug::Warning) << "Network: no temple marker for " << player.mName << "; respawned in place";
+                continue;
+            }
+            MWWorld::ActionTeleport(best.mCell->getCell()->getId(), best.getRefData().getPosition(), false).execute(body);
+            Log(Debug::Info) << "Network: " << player.mName << " respawned at " << best.getCellRef().getRefId() << " in "
+                             << best.mCell->getCell()->getId();
         }
     }
 
@@ -667,6 +764,11 @@ namespace OMWServer
             if (!body.getCell()->isExterior())
                 snapshot.mCell = body.getCell()->getCell()->getId().serializeText();
             snapshot.mTeleports = player.mTeleports;
+            const MWMechanics::CreatureStats& bodyStats = body.getClass().getCreatureStats(body);
+            snapshot.mStats = { bodyStats.getHealth().getCurrent(), bodyStats.getHealth().getModified(),
+                bodyStats.getMagicka().getCurrent(), bodyStats.getMagicka().getModified(),
+                bodyStats.getFatigue().getCurrent(), bodyStats.getFatigue().getModified() };
+            snapshot.mDead = bodyStats.isDead() ? 1 : 0;
 
             for (const auto& [otherConnection, other] : mPlayers)
             {
@@ -675,11 +777,14 @@ namespace OMWServer
                 const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
                 if (otherBody.isEmpty() || !inView(*otherBody.getCell(), body, center))
                     continue;
+                const MWMechanics::CreatureStats& otherStats = otherBody.getClass().getCreatureStats(otherBody);
                 snapshot.mPlayers.push_back(Protocol::PlayerState{ other.mId,
                     toWire(otherBody.getRefData().getPosition().asVec3()), otherBody.getRefData().getPosition().rot[2],
                     other.mInput.mForward, other.mInput.mRight,
-                    static_cast<std::uint8_t>((other.mInput.mFlags & ~Protocol::Input::sJump)
-                        | (other.mJumpedThisTick ? Protocol::Input::sJump : 0)) });
+                    static_cast<std::uint8_t>((other.mInput.mFlags & ~(Protocol::Input::sJump | Protocol::Input::sDead))
+                        | (other.mJumpedThisTick ? Protocol::Input::sJump : 0)
+                        | (otherStats.isDead() ? Protocol::Input::sDead : 0)),
+                    static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody) });
             }
 
             // Content actors only; actors made at runtime don't exist on the client yet
@@ -688,7 +793,10 @@ namespace OMWServer
                 if (refNum.hasContentFile() && actor.getRefData().isEnabled()
                     && snapshot.mActors.size() < Protocol::maxSnapshotActors)
                     snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
-                        toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2] });
+                        toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
+                        healthOf(actor),
+                        static_cast<std::uint8_t>(
+                            actor.getClass().getCreatureStats(actor).isDead() ? Protocol::ActorState::sDead : 0) });
                 return true;
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {

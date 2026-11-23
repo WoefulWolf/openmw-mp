@@ -49,6 +49,9 @@ namespace OMWServer
         MWWorld::ESMStore& store = world.getStore();
         ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
         record.mName = body.mName;
+        // Own record: ESMStore::insert with the player's id overwrites the player, and Lua treats
+        // that id as the player, so actor scripts never run and hits never land.
+        record.mId = ESM::RefId();
         const ESM::NPC* created = store.insert(record);
 
         MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);

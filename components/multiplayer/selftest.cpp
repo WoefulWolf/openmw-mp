@@ -36,19 +36,24 @@ namespace
         input.mYaw = 1.5f;
         input.mForward = 1;
         input.mFlags = Protocol::Input::sRun;
+        input.mStance = 1;
         const auto decodedInput = std::get<Protocol::Input>(Protocol::decodeClient(Protocol::encode(input)));
-        check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1, "input round trip");
+        check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1 && decodedInput.mStance == 1, "input round trip");
 
         Protocol::Snapshot snapshot;
         snapshot.mTick = 7;
         snapshot.mAckedInput = 42;
         snapshot.mPosition = { 1, 2, 3 };
-        snapshot.mPlayers.push_back({ 2, { 4, 5, 6 }, 0.5f, 1, 0, 1 });
-        snapshot.mActors.push_back({ { 100, 0 }, { 7, 8, 9 }, 0.25f });
+        snapshot.mPlayers.push_back({ 2, { 4, 5, 6 }, 0.5f, 1, 0, 1, 1, 128 });
+        snapshot.mActors.push_back({ { 100, 0 }, { 7, 8, 9 }, 0.25f, 0, Protocol::ActorState::sDead });
+        snapshot.mStats.mHealth = 33;
+        snapshot.mDead = 1;
         const auto decodedSnapshot
             = std::get<Protocol::Snapshot>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(snapshot))));
         check(decodedSnapshot.mTick == 7 && decodedSnapshot.mPlayers.size() == 1 && decodedSnapshot.mActors.size() == 1
-                && decodedSnapshot.mActors[0].mRefNum.mIndex == 100 && decodedSnapshot.mPosition.mZ == 3,
+                && decodedSnapshot.mActors[0].mRefNum.mIndex == 100 && decodedSnapshot.mPosition.mZ == 3
+                && decodedSnapshot.mActors[0].mFlags == Protocol::ActorState::sDead && decodedSnapshot.mPlayers[0].mHealth == 128
+                && decodedSnapshot.mStats.mHealth == 33 && decodedSnapshot.mDead == 1,
             "snapshot round trip");
     }
 

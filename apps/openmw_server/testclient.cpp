@@ -2,6 +2,7 @@
 // openmw-testclient [--connect 127.0.0.1:25565] [--name Bot] [--seconds 20] [--yaw 0.5]
 //                   [--content builtin.omwscripts,Morrowind.esm,Tribunal.esm,Bloodmoon.esm]
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,16 @@
 namespace Net = Multiplayer::Net;
 namespace Protocol = Multiplayer::Protocol;
 
+namespace
+{
+    // Same as ESM::RefId::serializeText for a string id
+    std::string ESMRefText(std::string id)
+    {
+        std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return id;
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::string address = "127.0.0.1:25565";
@@ -28,6 +39,8 @@ int main(int argc, char** argv)
     double jumpEvery = 0; // seconds between jumps, 0 for none
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
+    bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
+    std::string equip; // record id to equip once joined
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -48,6 +61,10 @@ int main(int argc, char** argv)
             dropper = value == "1";
         else if (key == "--pick")
             picker = value == "1";
+        else if (key == "--fight")
+            fighter = value == "1";
+        else if (key == "--equip")
+            equip = value;
     }
 
     std::string error;
@@ -77,6 +94,20 @@ int main(int argc, char** argv)
     float jumpPeak = 0;
     std::size_t jumpsSeen = 0;
     bool dropped = false;
+    // --fight: the target and what happened to both sides
+    std::optional<std::uint64_t> target;
+    int targetHealthStart = -1;
+    int targetHealthLow = 255;
+    bool targetDied = false;
+    float ownHealthStart = -1;
+    float ownHealthLow = 1e9f;
+    int deaths = 0;
+    int respawns = 0;
+    bool wasDead = false;
+    std::optional<Clock::time_point> inReachSince;
+    const auto actorKey = [](const Protocol::RefNum& refNum) {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32) | refNum.mIndex;
+    };
     bool used = false;
     std::size_t inventoryStacks = 0;
     std::vector<Net::Event> events;
@@ -174,6 +205,65 @@ int main(int argc, char** argv)
                         ++staleAcks;
                     last = *s;
                     ++snapshots;
+                    if (!equip.empty())
+                    {
+                        Protocol::UseItem use;
+                        use.mRecord = ESMRefText(equip);
+                        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
+                        std::printf("%s: equips %s\n", name.c_str(), use.mRecord.c_str());
+                        equip.clear();
+                    }
+                    if (fighter)
+                    {
+                        if (ownHealthStart < 0)
+                            ownHealthStart = s->mStats.mHealth;
+                        ownHealthLow = std::min(ownHealthLow, s->mStats.mHealth);
+                        if (s->mDead && !wasDead)
+                        {
+                            ++deaths;
+                            std::printf("%s: died\n", name.c_str());
+                        }
+                        else if (!s->mDead && wasDead)
+                        {
+                            ++respawns;
+                            std::printf("%s: respawned at (%.0f, %.0f, %.0f) in %s, health %.0f\n", name.c_str(),
+                                s->mPosition.mX, s->mPosition.mY, s->mPosition.mZ,
+                                s->mCell.empty() ? "the exterior" : s->mCell.c_str(), s->mStats.mHealth);
+                            target.reset(); // somewhere else now
+                            inReachSince.reset();
+                        }
+                        wasDead = s->mDead != 0;
+                        if (!target)
+                        {
+                            float nearest = 1e9f;
+                            for (const Protocol::ActorState& a : s->mActors)
+                            {
+                                const float d = std::hypot(a.mPosition.mX - s->mPosition.mX, a.mPosition.mY - s->mPosition.mY);
+                                if (!(a.mFlags & Protocol::ActorState::sDead) && d < nearest)
+                                {
+                                    nearest = d;
+                                    target = actorKey(a.mRefNum);
+                                    targetHealthStart = a.mHealth;
+                                    targetHealthLow = a.mHealth;
+                                }
+                            }
+                            if (target)
+                                std::printf("%s: fights actor %llu, %.0f units away\n", name.c_str(),
+                                    static_cast<unsigned long long>(*target), nearest);
+                        }
+                        for (const Protocol::ActorState& a : s->mActors)
+                        {
+                            if (target && actorKey(a.mRefNum) == *target)
+                            {
+                                targetHealthLow = std::min<int>(targetHealthLow, a.mHealth);
+                                if ((a.mFlags & Protocol::ActorState::sDead) && !targetDied)
+                                {
+                                    targetDied = true;
+                                    std::printf("%s: the target died\n", name.c_str());
+                                }
+                            }
+                        }
+                    }
                     if (jumpStarted)
                     {
                         jumpPeak = std::max(jumpPeak, s->mPosition.mZ - jumpBaseZ);
@@ -206,6 +296,32 @@ int main(int argc, char** argv)
                 nextJump = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(jumpEvery));
             }
             input.mJumps = jumps;
+            input.mTeleports = last.mTeleports; // follows wherever the server moves the body
+            if (fighter)
+            {
+                input.mForward = 0;
+                input.mStance = 1; // weapon out
+                for (const Protocol::ActorState& a : last.mActors)
+                {
+                    if (!target || actorKey(a.mRefNum) != *target || (a.mFlags & Protocol::ActorState::sDead))
+                        continue;
+                    const float dx = a.mPosition.mX - last.mPosition.mX;
+                    const float dy = a.mPosition.mY - last.mPosition.mY;
+                    input.mYaw = std::atan2(dx, dy);
+                    if (std::hypot(dx, dy) > 110.f)
+                        input.mForward = 1;
+                    else
+                    {
+                        // Hold the swing 0.7 s, release for 0.5 s. After 15 s stop and let the target hit back,
+                        // since each hit staggers it out of its own swing.
+                        if (!inReachSince)
+                            inReachSince = now;
+                        const auto phase = std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() % 1200;
+                        if (phase < 700 && now - *inReachSince < std::chrono::seconds(15))
+                            input.mFlags |= Protocol::Input::sAttack;
+                    }
+                }
+            }
             endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
             nextInput += std::chrono::milliseconds(33);
         }
@@ -216,6 +332,9 @@ int main(int argc, char** argv)
                         "%zu snapshots, ping %d ms\n",
                 name.c_str(), last.mTick, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ, moved,
                 last.mPlayers.size(), last.mActors.size(), snapshots, endpoint->ping(connection));
+            if (fighter)
+                std::printf("%s: health %.0f of %.0f%s; target health %d of 255\n", name.c_str(), last.mStats.mHealth,
+                    last.mStats.mHealthBase, last.mDead ? " (dead)" : "", targetHealthLow);
             nextReport += std::chrono::seconds(2);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -226,5 +345,12 @@ int main(int argc, char** argv)
     std::printf("%s: SUMMARY joined %s, moved %.0f units, %zu snapshots (%.1f a second), %zu late acks, "
                 "%zu of %u jumps lifted the body\n",
         name.c_str(), joined ? "yes" : "no", moved, snapshots, rate, staleAcks, jumpsSeen, static_cast<unsigned>(jumps));
+    if (fighter)
+    {
+        std::printf("%s: FIGHT target health %d -> %d%s, own health %.0f -> lowest %.0f, died %d, respawned %d\n",
+            name.c_str(), targetHealthStart, targetHealthLow, targetDied ? " (killed)" : "", ownHealthStart, ownHealthLow,
+            deaths, respawns);
+        return joined && (targetHealthLow < targetHealthStart || ownHealthLow < ownHealthStart) ? 0 : 1;
+    }
     return joined && (moved > 100 || dropper || picker) ? 0 : 1;
 }

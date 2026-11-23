@@ -1509,7 +1509,7 @@ namespace MWMechanics
     bool MechanicsManager::actorAttacked(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
     {
         const MWWorld::Ptr& player = getPlayer();
-        if (target == player || !attacker.getClass().isActor())
+        if (isPlayerControlled(target) || !attacker.getClass().isActor())
             return false;
 
         MWMechanics::CreatureStats& statsTarget = target.getClass().getCreatureStats(target);
@@ -1520,7 +1520,8 @@ namespace MWMechanics
             commitCrime(attacker, target, MWBase::MechanicsManager::OT_Assault);
 
         if (!attacker.isEmpty()
-            && (attacker.getClass().getCreatureStats(attacker).getAiSequence().isInCombat(target) || attacker == player)
+            && (attacker.getClass().getCreatureStats(attacker).getAiSequence().isInCombat(target)
+                || isPlayerControlled(attacker))
             && !inCombat)
         {
             // Attacker is in combat with us, but we are not in combat with the attacker yet. Time to fight back.

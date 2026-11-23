@@ -1854,7 +1854,8 @@ namespace MWMechanics
                 if (isPlayer)
                 {
                     // player's death animation is over
-                    MWBase::Environment::get().getStateManager()->askLoadRecent();
+                    if (!MWBase::Environment::get().getWorld()->getPlayer().interceptDeath())
+                        MWBase::Environment::get().getStateManager()->askLoadRecent();
                 }
                 else
                 {

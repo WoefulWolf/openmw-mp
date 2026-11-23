@@ -573,6 +573,8 @@ namespace MWClass
     void Npc::hit(const MWWorld::Ptr& ptr, float attackStrength, float attackWindUp, int type,
         const MWWorld::Ptr& victim, const osg::Vec3f& hitPosition, bool success) const
     {
+        if (!MWMechanics::areLocalHitsEnabled())
+            return;
         MWWorld::InventoryStore& inv = getInventoryStore(ptr);
         MWWorld::ContainerStoreIterator weaponslot = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
         MWWorld::Ptr weapon;

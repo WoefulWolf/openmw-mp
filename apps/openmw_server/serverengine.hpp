@@ -119,6 +119,7 @@ namespace OMWServer
         std::string mDoorTest; // town, empty for none
         std::string mItemTest; // town, empty for none
         std::string mContainerTest; // town, empty for none
+        std::vector<std::string> mStartItems; // given to each joining player
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };

@@ -521,6 +521,10 @@ namespace MWBase
         /// @note id must be lower case
         virtual void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) = 0;
 
+        /// Closest \a id to \a ptr, through doors from an interior; empty Ptr if none
+        /// @note id must be lower case
+        virtual MWWorld::ConstPtr getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id) = 0;
+
         enum DetectionType
         {
             Detect_Enchantment,

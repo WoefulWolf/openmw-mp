@@ -2,6 +2,7 @@
 #define OPENMW_SERVER_NETSERVER_H
 
 #include <cstdint>
+#include <chrono>
 #include <map>
 #include <optional>
 #include <set>
@@ -27,6 +28,7 @@ namespace OMWServer
         {
             std::uint16_t mPort = 25565;
             std::string mSpawnLocation = "Seyda Neen";
+            std::vector<std::string> mStartItems; // record ids
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };
@@ -55,6 +57,9 @@ namespace OMWServer
         /// Call before mechanics
         void applyInputs();
 
+        /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
+        void respawnDead();
+
         /// Call at the end of a tick
         void sendSnapshots(std::uint32_t tick);
 
@@ -71,6 +76,8 @@ namespace OMWServer
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
             std::optional<ESM::RefNum> mOpenContainer; // open on the client
+            std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
+            osg::Vec3f mLastExterior; // for finding the nearest temple
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             const void* mLastCell = nullptr; // for noticing teleports

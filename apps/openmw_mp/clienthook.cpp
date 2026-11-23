@@ -20,7 +20,9 @@
 #include "../openmw/mwbase/statemanager.hpp"
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
@@ -85,6 +87,21 @@ namespace OMWMp
             if (ptr.getType() == ESM::Container::sRecordId)
                 return true;
             return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead();
+        }
+
+        // Health is a fraction of full health; dying and resurrecting follow the server
+        void mirrorHealth(const MWWorld::Ptr& actor, std::uint8_t health, bool dead)
+        {
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (!dead && stats.isDead())
+                MWBase::Environment::get().getMechanicsManager()->resurrect(actor);
+            MWMechanics::DynamicStat<float> stat = stats.getHealth();
+            const float wanted = dead ? 0.f : std::max(1.f, stat.getModified() * health / 255.f);
+            if (std::abs(stat.getCurrent() - wanted) > 0.5f)
+            {
+                stat.setCurrent(wanted);
+                stats.setHealth(stat);
+            }
         }
 
         MWWorld::CellStore* activeExteriorCellAt(const osg::Vec3f& position)
@@ -157,6 +174,10 @@ namespace OMWMp
             return true;
         });
         localPlayer.setDropListener([this](const MWWorld::Ptr& dropped) { sendDrop(dropped); });
+        // The server decides what a swing hits
+        MWMechanics::setLocalHitsEnabled(false);
+        // The server respawns the player
+        localPlayer.setDeathInterceptor([] { return true; });
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
@@ -328,6 +349,7 @@ namespace OMWMp
 
         if (!followTeleport(snapshot))
             correctSelf(snapshot);
+        applyOwnStats(snapshot);
         for (auto& [id, puppet] : mPuppets)
             puppet.mInView = false;
         for (const Protocol::PlayerState& state : snapshot.mPlayers)
@@ -338,8 +360,39 @@ namespace OMWMp
             puppet.mInView = true;
         }
         for (const Protocol::ActorState& state : snapshot.mActors)
+        {
             mActorTracks[key(state.mRefNum)].push({ serverTime, fromWire(state.mPosition), state.mYaw });
+            mActorHealth[key(state.mRefNum)]
+                = ActorHealth{ state.mHealth, (state.mFlags & Protocol::ActorState::sDead) != 0 };
+        }
         applyDoors(snapshot);
+    }
+
+    void ClientHook::applyOwnStats(const Protocol::Snapshot& snapshot)
+    {
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWMechanics::CreatureStats& stats = player.getClass().getCreatureStats(player);
+        if (!snapshot.mDead && stats.isDead())
+        {
+            MWBase::Environment::get().getMechanicsManager()->resurrect(player);
+            Log(Debug::Info) << "Multiplayer: respawned";
+        }
+        else if (snapshot.mDead && !stats.isDead())
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox(
+                "You have died. You will wake at the nearest temple or shrine.");
+            Log(Debug::Info) << "Multiplayer: died";
+        }
+        const float values[3][2] = { { snapshot.mStats.mHealth, snapshot.mStats.mHealthBase },
+            { snapshot.mStats.mMagicka, snapshot.mStats.mMagickaBase },
+            { snapshot.mStats.mFatigue, snapshot.mStats.mFatigueBase } };
+        for (int i = 0; i < 3; ++i)
+        {
+            const float current = (i == 0 && snapshot.mDead) ? 0.f : values[i][0];
+            const MWMechanics::DynamicStat<float>& stat = stats.getDynamic(i);
+            if (std::abs(stat.getCurrent() - current) > 0.01f || std::abs(stat.getModified() - values[i][1]) > 0.01f)
+                stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], values[i][1], current));
+        }
     }
 
     void ClientHook::applyInventory(const Protocol::InventoryState& inventory)
@@ -744,6 +797,8 @@ namespace OMWMp
             MWWorld::ESMStore& store = world.getStore();
             ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
             record.mName = puppet.mName.empty() ? "Player" : puppet.mName;
+            // Own id: the player's would overwrite our record and Lua would treat it as the player
+            record.mId = ESM::RefId();
             const ESM::NPC* created = store.insert(record);
             MWWorld::ManualRef ref(store, created->mId);
             ESM::Position position;
@@ -768,6 +823,12 @@ namespace OMWMp
         MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
         stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (state.mFlags & Protocol::Input::sRun) != 0);
         stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Sneak, (state.mFlags & Protocol::Input::sSneak) != 0);
+        // The swing hits nothing here
+        const auto stance = static_cast<MWMechanics::DrawState>(state.mStance);
+        if (stats.getDrawState() != stance)
+            stats.setDrawState(stance);
+        stats.setAttackingOrSpell((state.mFlags & Protocol::Input::sAttack) != 0);
+        mirrorHealth(body, state.mHealth, (state.mFlags & Protocol::Input::sDead) != 0);
     }
 
     void ClientHook::removePuppet(std::uint32_t playerId)
@@ -792,6 +853,7 @@ namespace OMWMp
         {
             if (renderTime - it->second.latestTime() > trackTimeout)
             {
+                mActorHealth.erase(it->first);
                 it = mActorTracks.erase(it); // out of view
                 continue;
             }
@@ -800,7 +862,11 @@ namespace OMWMp
             const MWWorld::Ptr actor = worldModel.getPtr(refNum);
             const std::optional<Track::Sample> sample = it->second.at(renderTime);
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
+            {
                 place(actor, sample->mPosition, sample->mYaw);
+                if (const auto health = mActorHealth.find(it->first); health != mActorHealth.end())
+                    mirrorHealth(actor, health->second.mHealth, health->second.mDead);
+            }
             ++it;
         }
     }
@@ -824,7 +890,10 @@ namespace OMWMp
                 input.mFlags |= Protocol::Input::sRun;
             if (controls->mSneak)
                 input.mFlags |= Protocol::Input::sSneak;
+            if (controls->mUse != MWMechanics::AttackType::NoAttack)
+                input.mFlags |= Protocol::Input::sAttack;
         }
+        input.mStance = static_cast<std::uint8_t>(player.getClass().getCreatureStats(player).getDrawState());
         input.mJumps = mJumps;
         input.mTeleports = mTeleports.value_or(0);
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);

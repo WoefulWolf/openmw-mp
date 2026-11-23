@@ -365,6 +365,7 @@ namespace OMWServer
                         mNetServer->noticeTeleports();
                         mNetServer->noticeRemovals();
                         mNetServer->applyInputs();
+                mNetServer->respawnDead();
                     }
                     if (mWalker)
                         mWalker->update(dt);
@@ -477,6 +478,7 @@ namespace OMWServer
             NetServer::Settings settings;
             settings.mPort = static_cast<std::uint16_t>(mOptions.mPort);
             settings.mSpawnLocation = mOptions.mSpawnLocation;
+        settings.mStartItems = mOptions.mStartItems;
             settings.mContentFiles = mContentFiles;
             settings.mTickRate = static_cast<float>(mOptions.mTickRate);
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers);
