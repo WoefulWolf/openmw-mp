@@ -1,0 +1,80 @@
+#ifndef OPENMW_SERVER_PRESENTATION_H
+#define OPENMW_SERVER_PRESENTATION_H
+
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <osg/Vec3f>
+
+#include <components/esm/refid.hpp>
+#include <components/esm3/cellref.hpp>
+
+#include "../openmw/mwsound/soundmanagerimp.hpp"
+
+namespace OMWServer
+{
+    /// Sounds and effects started by server scripts, kept so nearby players can be told.
+    /// Animation-driven ones each client plays itself.
+    class Presentation
+    {
+    public:
+        struct Sound
+        {
+            std::optional<ESM::RefNum> mObject; // attached to this object, else at mPosition
+            osg::Vec3f mPosition;
+            ESM::RefId mWorldspace; // empty if unknown
+            ESM::RefId mSound; // a sound record, or
+            std::string mFile; // a sound file
+            float mVolume = 1;
+            float mPitch = 1;
+        };
+
+        struct Effect
+        {
+            std::string mModel;
+            std::string mTexture;
+            osg::Vec3f mPosition;
+            float mScale = 1;
+            bool mMagic = false;
+            bool mAmbientLight = true;
+        };
+
+        /// Sounds and effects are only kept during a tick's script phases
+        void setCapturing(bool capturing);
+        bool isCapturing() const;
+
+        void add(Sound sound);
+        void add(Effect effect);
+
+        void take(std::vector<Sound>& sounds, std::vector<Effect>& effects);
+
+    private:
+        mutable std::mutex mMutex; // Lua may run on its worker thread
+        bool mCapturing = false;
+        std::vector<Sound> mSounds;
+        std::vector<Effect> mEffects;
+    };
+
+    /// The engine's sound manager, silent here, reporting 3D sounds to the presentation
+    class ServerSoundManager : public MWSound::SoundManager
+    {
+    public:
+        ServerSoundManager(const VFS::Manager* vfs, Presentation& presentation);
+
+        MWSound::Sound* playSound3D(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId, float volume,
+            float pitch, MWSound::Type type, MWSound::PlayMode mode, float offset) override;
+        MWSound::Sound* playSound3D(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView fileName,
+            float volume, float pitch, MWSound::Type type, MWSound::PlayMode mode, float offset) override;
+        MWSound::Sound* playSound3D(const osg::Vec3f& initialPos, const ESM::RefId& soundId, float volume, float pitch,
+            MWSound::Type type, MWSound::PlayMode mode, float offset) override;
+
+    private:
+        void addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound);
+
+        Presentation& mPresentation;
+    };
+}
+
+#endif

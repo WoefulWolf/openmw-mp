@@ -62,6 +62,7 @@ namespace OMWMp
         void applyContainer(const Multiplayer::Protocol::ContainerContents& contents);
         void applyOwnStats(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyCharacter(const Multiplayer::Protocol::CharacterStats& character);
+        void playSound(const Multiplayer::Protocol::WorldSound& sound);
         void reportContainerMoves();
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);

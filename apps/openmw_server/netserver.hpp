@@ -16,6 +16,7 @@
 
 #include <osg/Vec3f>
 
+#include "presentation.hpp"
 #include "remoteplayers.hpp"
 
 namespace OMWServer
@@ -98,6 +99,12 @@ namespace OMWServer
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
+
+    public:
+        /// Sounds and effects scripts played this tick, to players in earshot
+        void sendPresentation(const std::vector<Presentation::Sound>& sounds, const std::vector<Presentation::Effect>& effects);
+
+    private:
         void handleUnequip(Player& player, const Multiplayer::Protocol::Unequip& unequip);
         void handleDrop(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Drop& drop);

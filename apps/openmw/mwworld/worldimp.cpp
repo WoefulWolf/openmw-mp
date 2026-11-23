@@ -3680,6 +3680,8 @@ namespace MWWorld
         const osg::Vec3f& worldPos, float scale, bool isMagicVFX, bool useAmbientLight, std::string_view effectId,
         bool loop)
     {
+        if (mEffectListener)
+            mEffectListener(model, textureOverride, worldPos, scale, isMagicVFX, useAmbientLight);
         mRendering->spawnEffect(model, textureOverride, worldPos, scale, isMagicVFX, useAmbientLight, effectId, loop);
     }
 

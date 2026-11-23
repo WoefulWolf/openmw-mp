@@ -208,12 +208,17 @@ namespace OMWServer
         mInputManager = std::make_unique<NullInputManager>();
         mEnvironment.setInputManager(*mInputManager);
 
-        mSoundManager = std::make_unique<MWSound::SoundManager>(mVFS.get(), false);
+        mSoundManager = std::make_unique<ServerSoundManager>(mVFS.get(), mPresentation);
         mEnvironment.setSoundManager(*mSoundManager);
 
         Log(Debug::Info) << "startup: sound ready";
         mWorld = std::make_unique<MWWorld::World>(mResourceSystem.get(), -1, mCellName, mCfgMgr.getUserDataPath());
         mEnvironment.setWorld(*mWorld);
+        mWorld->setEffectListener([this](VFS::Path::NormalizedView model, const std::string& texture,
+                                      const osg::Vec3f& position, float scale, bool magic, bool ambientLight) {
+            mPresentation.add(Presentation::Effect{
+                std::string(model.value()), texture, position, scale, magic, ambientLight });
+        });
         mEnvironment.setWorldModel(mWorld->getWorldModel());
         mEnvironment.setESMStore(mWorld->getStore());
 
@@ -347,7 +352,10 @@ namespace OMWServer
 
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::Lua);
+                // Keep what scripts play and spawn so players see it
+                mPresentation.setCapturing(true);
                 mLuaManager->synchronizedUpdate();
+                mPresentation.setCapturing(false);
             }
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::State);
@@ -434,8 +442,10 @@ namespace OMWServer
             mViewer->updateTraversal();
         }
 
+        mPresentation.setCapturing(true);
         mLuaWorker->allowUpdate(statsEpoch, tickNumber, frameStats);
         mLuaWorker->finishUpdate(statsEpoch, tickNumber, frameStats);
+        mPresentation.setCapturing(false);
         mLuaWorker->gc();
     }
 
@@ -557,6 +567,12 @@ namespace OMWServer
             {
                 TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
                 mNetServer->sendSnapshots(tickNumber);
+                {
+                    std::vector<Presentation::Sound> sounds;
+                    std::vector<Presentation::Effect> effects;
+                    mPresentation.take(sounds, effects);
+                    mNetServer->sendPresentation(sounds, effects);
+                }
                 mNetServer->syncInventories();
             }
             mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));

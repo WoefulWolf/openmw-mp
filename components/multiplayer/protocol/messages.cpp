@@ -29,6 +29,8 @@ namespace Multiplayer::Protocol
             ContainerContents = 109,
             CharacterStats = 110,
             PlayerEquipment = 111,
+            WorldSound = 112,
+            WorldEffect = 113,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -248,6 +250,30 @@ namespace Multiplayer::Protocol
                         w.write(v.mBase);
                     }
                 }
+            }
+
+            void operator()(const WorldSound& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::WorldSound));
+                w.write(m.mAttach);
+                writeRefNum(w, m.mObject);
+                w.write(m.mPlayerId);
+                writeVec3(w, m.mPosition);
+                w.writeString(m.mSound);
+                w.writeString(m.mFile);
+                w.write(m.mVolume);
+                w.write(m.mPitch);
+            }
+
+            void operator()(const WorldEffect& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::WorldEffect));
+                w.writeString(m.mModel);
+                w.writeString(m.mTexture);
+                writeVec3(w, m.mPosition);
+                w.write(m.mScale);
+                w.write(m.mMagic);
+                w.write(m.mAmbientLight);
             }
 
             void operator()(const PlayerEquipment& m) const
@@ -547,6 +573,34 @@ namespace Multiplayer::Protocol
                         v.mBase = r.read<float>();
                     }
                 }
+                result = std::move(m);
+                break;
+            }
+            case Type::WorldSound:
+            {
+                WorldSound m;
+                m.mAttach = r.read<std::uint8_t>();
+                if (m.mAttach > 2)
+                    throw DecodeError("sound attachment out of range");
+                m.mObject = readRefNum(r);
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mPosition = readVec3(r);
+                m.mSound = r.readString(maxRecordIdLength);
+                m.mFile = r.readString(maxPathLength);
+                m.mVolume = r.read<float>();
+                m.mPitch = r.read<float>();
+                result = std::move(m);
+                break;
+            }
+            case Type::WorldEffect:
+            {
+                WorldEffect m;
+                m.mModel = r.readString(maxPathLength);
+                m.mTexture = r.readString(maxPathLength);
+                m.mPosition = readVec3(r);
+                m.mScale = r.read<float>();
+                m.mMagic = r.read<std::uint8_t>();
+                m.mAmbientLight = r.read<std::uint8_t>();
                 result = std::move(m);
                 break;
             }

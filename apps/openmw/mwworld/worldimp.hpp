@@ -1,6 +1,7 @@
 #ifndef GAME_MWWORLD_WORLDIMP_H
 #define GAME_MWWORLD_WORLDIMP_H
 
+#include <functional>
 #include <memory>
 
 #include <osg/ref_ptr>
@@ -145,6 +146,9 @@ namespace MWWorld
         // not implemented
         // By RefNum so they survive cell moves
         std::vector<ESM::RefNum> mRemotePlayers;
+
+        std::function<void(VFS::Path::NormalizedView, const std::string&, const osg::Vec3f&, float, bool, bool)>
+            mEffectListener;
 
         World(const World&) = delete;
         World& operator=(const World&) = delete;
@@ -629,6 +633,11 @@ namespace MWWorld
             std::string_view effectId = {}, bool loop = false) override;
 
         void removeEffect(std::string_view effectId) override;
+
+        /// Multiplayer: sees each effect spawned in the world
+        using EffectListener = std::function<void(VFS::Path::NormalizedView model, const std::string& textureOverride,
+            const osg::Vec3f& worldPos, float scale, bool isMagicVFX, bool useAmbientLight)>;
+        void setEffectListener(EffectListener listener) { mEffectListener = std::move(listener); }
 
         /// @see MWWorld::WeatherManager::isInStorm
         bool isInStorm() const override;

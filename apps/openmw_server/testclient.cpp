@@ -104,6 +104,7 @@ int main(int argc, char** argv)
     int deaths = 0;
     int respawns = 0;
     bool wasDead = false;
+    std::size_t soundsHeard = 0, effectsSeen = 0;
     std::size_t targetRun = 0, targetAttack = 0, targetHit = 0, targetDrawn = 0, targetSeen = 0;
     std::optional<Clock::time_point> inReachSince;
     const auto actorKey = [](const Protocol::RefNum& refNum) {
@@ -213,6 +214,18 @@ int main(int argc, char** argv)
                     for (const Protocol::InventoryItem& item : e->mItems)
                         worn += " " + item.mRecord + "@" + std::to_string(item.mSlot);
                     std::printf("%s: player %u wears%s\n", name.c_str(), e->mPlayerId, worn.c_str());
+                }
+                else if (const auto* ws = std::get_if<Protocol::WorldSound>(&message))
+                {
+                    if (++soundsHeard <= 12)
+                        std::printf("%s: hears %s%s (%s)\n", name.c_str(), ws->mSound.c_str(), ws->mFile.c_str(),
+                            ws->mAttach == 2 ? (ws->mPlayerId == welcome.mPlayerId ? "on me" : "on a player")
+                                             : ws->mAttach == 1 ? "on an object" : "at a place");
+                }
+                else if (const auto* we = std::get_if<Protocol::WorldEffect>(&message))
+                {
+                    if (++effectsSeen <= 6)
+                        std::printf("%s: sees effect %s texture %s\n", name.c_str(), we->mModel.c_str(), we->mTexture.c_str());
                 }
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
@@ -370,6 +383,7 @@ int main(int argc, char** argv)
     if (fighter)
     {
         std::printf("%s: target seen %zu times: weapon out %zu, running %zu, swinging %zu, recoiling %zu\n", name.c_str(), targetSeen, targetDrawn, targetRun, targetAttack, targetHit);
+        std::printf("%s: heard %zu sounds, saw %zu effects\n", name.c_str(), soundsHeard, effectsSeen);
         std::printf("%s: FIGHT target health %d -> %d%s, own health %.0f -> lowest %.0f, died %d, respawned %d\n",
             name.c_str(), targetHealthStart, targetHealthLow, targetDied ? " (killed)" : "", ownHealthStart, ownHealthLow,
             deaths, respawns);

@@ -95,6 +95,22 @@ namespace
                 && decodedCharacter.mSkills[0].mBase == 35 && decodedCharacter.mClass == "warrior",
             "character round trip");
 
+        Protocol::WorldSound sound;
+        sound.mAttach = 2;
+        sound.mPlayerId = 3;
+        sound.mSound = "health damage";
+        const auto decodedSound
+            = std::get<Protocol::WorldSound>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(sound))));
+        check(decodedSound.mAttach == 2 && decodedSound.mPlayerId == 3 && decodedSound.mSound == "health damage",
+            "sound round trip");
+
+        Protocol::WorldEffect effect;
+        effect.mModel = "meshes/e/blood.nif";
+        effect.mPosition = { 1, 2, 3 };
+        const auto decodedEffect
+            = std::get<Protocol::WorldEffect>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(effect))));
+        check(decodedEffect.mModel == "meshes/e/blood.nif" && decodedEffect.mPosition.mZ == 3, "effect round trip");
+
         Protocol::PlayerEquipment equipment;
         equipment.mPlayerId = 2;
         equipment.mItems.push_back({ "iron saber", 1, 16 });

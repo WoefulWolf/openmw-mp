@@ -19,6 +19,7 @@
 #include "cellownership.hpp"
 #include "doortest.hpp"
 #include "netserver.hpp"
+#include "presentation.hpp"
 #include "remoteplayers.hpp"
 #include "testwalker.hpp"
 #include "tickstats.hpp"
@@ -187,6 +188,7 @@ namespace OMWServer
         std::unique_ptr<MWLua::LuaManager> mLuaManager;
         std::unique_ptr<NullWindowManager> mWindowManager;
         std::unique_ptr<NullInputManager> mInputManager;
+        Presentation mPresentation; // sounds and effects for nearby players
         std::unique_ptr<MWSound::SoundManager> mSoundManager;
         std::unique_ptr<MWWorld::World> mWorld;
         std::unique_ptr<MWScript::CompilerContext> mScriptContext;

@@ -17,6 +17,7 @@
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/luamanager.hpp"
 #include "../openmw/mwbase/mechanicsmanager.hpp"
+#include "../openmw/mwbase/soundmanager.hpp"
 #include "../openmw/mwbase/statemanager.hpp"
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
@@ -276,6 +277,15 @@ namespace OMWMp
             applyContainer(*contents);
         else if (const auto* character = std::get_if<Protocol::CharacterStats>(&message))
             applyCharacter(*character);
+        else if (const auto* sound = std::get_if<Protocol::WorldSound>(&message))
+            playSound(*sound);
+        else if (const auto* effect = std::get_if<Protocol::WorldEffect>(&message))
+        {
+            if (!effect->mModel.empty())
+                MWBase::Environment::get().getWorld()->spawnEffect(VFS::Path::Normalized(effect->mModel),
+                    effect->mTexture, fromWire(effect->mPosition), effect->mScale, effect->mMagic != 0,
+                    effect->mAmbientLight != 0);
+        }
         else if (const auto* equipment = std::get_if<Protocol::PlayerEquipment>(&message))
         {
             Puppet& puppet = mPuppets[equipment->mPlayerId];
@@ -408,6 +418,37 @@ namespace OMWMp
             if (std::abs(stat.getCurrent() - current) > 0.01f || std::abs(stat.getModified() - values[i][1]) > 0.01f)
                 stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], 0.f, current)); // base, modifier
         }
+    }
+
+    void ClientHook::playSound(const Protocol::WorldSound& sound)
+    {
+        // On our copy of the object so it follows it, else at the position
+        MWWorld::Ptr target;
+        if (sound.mAttach == 2)
+        {
+            if (sound.mPlayerId == mWelcome.mPlayerId)
+                target = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            else if (const auto puppet = mPuppets.find(sound.mPlayerId);
+                puppet != mPuppets.end() && puppet->second.mRefNum)
+                target = MWBase::Environment::get().getWorldModel()->getPtr(*puppet->second.mRefNum);
+        }
+        else if (sound.mAttach == 1)
+            target = localObject(sound.mObject);
+        if (!target.isEmpty() && !target.isInCell())
+            target = MWWorld::Ptr();
+
+        MWBase::SoundManager& sounds = *MWBase::Environment::get().getSoundManager();
+        if (!sound.mSound.empty())
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(sound.mSound);
+            if (!target.isEmpty())
+                sounds.playSound3D(target, id, sound.mVolume, sound.mPitch);
+            else
+                sounds.playSound3D(fromWire(sound.mPosition), id, sound.mVolume, sound.mPitch, MWSound::Type::Sfx,
+                    MWSound::PlayMode::Normal);
+        }
+        else if (!sound.mFile.empty() && !target.isEmpty())
+            sounds.playSound3D(target, VFS::Path::Normalized(sound.mFile), sound.mVolume, sound.mPitch);
     }
 
     void ClientHook::applyCharacter(const Protocol::CharacterStats& character)

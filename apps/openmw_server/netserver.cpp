@@ -109,6 +109,8 @@ namespace OMWServer
             return flags;
         }
 
+        constexpr float presentationRange = 4096.f;
+
         // Long enough for the death animation to play out
         constexpr auto respawnDelay = std::chrono::seconds(6);
 
@@ -694,6 +696,77 @@ namespace OMWServer
             player.mInventorySent = true;
         }
         syncCharacters();
+    }
+
+    void NetServer::sendPresentation(
+        const std::vector<Presentation::Sound>& sounds, const std::vector<Presentation::Effect>& effects)
+    {
+        if (!mEndpoint || (sounds.empty() && effects.empty()))
+            return;
+        // So a sound on a body follows that player
+        std::map<std::uint64_t, std::uint32_t> bodies;
+        const auto key = [](const ESM::RefNum& refNum) {
+            return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32) | refNum.mIndex;
+        };
+        for (const auto& [connection, player] : mPlayers)
+        {
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (!body.isEmpty())
+                bodies[key(body.getCellRef().getRefNum())] = player.mId;
+        }
+        const auto toEveryoneNear = [&](const osg::Vec3f& position, const ESM::RefId& worldspace, const auto& message) {
+            for (const auto& [connection, player] : mPlayers)
+            {
+                if (!player.mWelcomed)
+                    continue;
+                const MWWorld::Ptr body = mBodies.find(player.mBody);
+                if (body.isEmpty())
+                    continue;
+                if (!worldspace.empty() && body.getCell()->getCell()->getWorldSpace() != worldspace)
+                    continue;
+                if ((body.getRefData().getPosition().asVec3() - position).length() > presentationRange)
+                    continue;
+                send(connection, message, Net::Delivery::Reliable);
+            }
+        };
+        for (const Presentation::Sound& sound : sounds)
+        {
+            Protocol::WorldSound message;
+            message.mPosition = toWire(sound.mPosition);
+            message.mSound = sound.mSound.serializeText();
+            message.mFile = sound.mFile;
+            message.mVolume = sound.mVolume;
+            message.mPitch = sound.mPitch;
+            if (sound.mObject)
+            {
+                if (const auto player = bodies.find(key(*sound.mObject)); player != bodies.end())
+                {
+                    message.mAttach = 2;
+                    message.mPlayerId = player->second;
+                }
+                else
+                {
+                    message.mAttach = 1;
+                    message.mObject = toWireRefNum(*sound.mObject);
+                }
+            }
+            toEveryoneNear(sound.mPosition, sound.mWorldspace, message);
+        }
+        // Some effects spawn twice a tick (two global scripts handle SpawnVfx); send once
+        std::vector<const Presentation::Effect*> sent;
+        for (const Presentation::Effect& effect : effects)
+        {
+            const bool repeat = std::any_of(sent.begin(), sent.end(), [&](const Presentation::Effect* other) {
+                return other->mModel == effect.mModel && other->mTexture == effect.mTexture
+                    && other->mPosition == effect.mPosition;
+            });
+            if (repeat)
+                continue;
+            sent.push_back(&effect);
+            toEveryoneNear(effect.mPosition, ESM::RefId(),
+                Protocol::WorldEffect{ effect.mModel, effect.mTexture, toWire(effect.mPosition), effect.mScale,
+                    static_cast<std::uint8_t>(effect.mMagic), static_cast<std::uint8_t>(effect.mAmbientLight) });
+        }
     }
 
     void NetServer::syncCharacters()

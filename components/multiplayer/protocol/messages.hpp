@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 10;
+    constexpr std::uint16_t protocolVersion = 11;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -25,6 +25,7 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxInventoryItems = 1024;
     constexpr std::size_t maxCharacterStats = 128; // Each for attributes and skills
     constexpr std::size_t maxEquipmentSlots = 32;
+    constexpr std::size_t maxPathLength = 260;
     constexpr std::size_t maxRecordIdLength = 256;
     constexpr std::size_t maxRemovedObjects = 4096;
 
@@ -268,9 +269,33 @@ namespace Multiplayer::Protocol
         std::vector<InventoryItem> mItems;
     };
 
+    /// Follows the object or body it's attached to
+    struct WorldSound
+    {
+        std::uint8_t mAttach = 0; // 0 at mPosition, 1 on mObject, 2 on player mPlayerId
+        RefNum mObject;
+        std::uint32_t mPlayerId = 0;
+        Vec3 mPosition;
+        std::string mSound; // Serialized sound id; if empty, mFile is played
+        std::string mFile;
+        float mVolume = 1;
+        float mPitch = 1;
+    };
+
+    struct WorldEffect
+    {
+        std::string mModel;
+        std::string mTexture; // Particle texture override, may be empty
+        Vec3 mPosition;
+        float mScale = 1;
+        std::uint8_t mMagic = 0;
+        std::uint8_t mAmbientLight = 1;
+    };
+
     using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
-        ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment>;
+        ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
+        WorldSound, WorldEffect>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);
