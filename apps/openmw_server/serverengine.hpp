@@ -118,6 +118,7 @@ namespace OMWServer
         std::string mSpawnLocation = "Seyda Neen";
         std::string mDoorTest; // town, empty for none
         std::string mItemTest; // town, empty for none
+        std::string mContainerTest; // town, empty for none
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };
@@ -202,6 +203,7 @@ namespace OMWServer
         std::unique_ptr<NetServer> mNetServer;
         std::optional<DoorTest> mDoorTest;
         std::optional<ItemTest> mItemTest;
+        std::optional<ContainerTest> mContainerTest;
         std::optional<TickStats> mTickStats;
     };
 }

@@ -1,5 +1,7 @@
 #include "netserver.hpp"
 
+#include "containers.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -9,6 +11,7 @@
 #include <components/esm3/loadarmo.hpp>
 #include <components/esm3/loadbook.hpp>
 #include <components/esm3/loadclot.hpp>
+#include <components/esm3/loadcont.hpp>
 #include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadligh.hpp>
@@ -60,6 +63,11 @@ namespace OMWServer
             const MWWorld::Cell& c = *cell.getCell();
             return center && c.isExterior() && c.getWorldSpace() == center->mWorldspace
                 && std::abs(c.getGridX() - center->mX) <= 1 && std::abs(c.getGridY() - center->mY) <= 1;
+        }
+
+        Protocol::RefNum toWireRefNum(const ESM::RefNum& refNum)
+        {
+            return { refNum.mIndex, refNum.mContentFile };
         }
 
         bool isTakeable(const MWWorld::Ptr& ptr)
@@ -226,6 +234,13 @@ namespace OMWServer
             if (player.mWelcomed)
                 handleUnequip(player, *unequip);
         }
+        else if (const auto* move = std::get_if<Protocol::ContainerMove>(&message))
+        {
+            if (player.mWelcomed)
+                handleContainerMove(player, *move);
+        }
+        else if (std::get_if<Protocol::ContainerClose>(&message))
+            player.mOpenContainer.reset();
         else if (const auto* drop = std::get_if<Protocol::Drop>(&message))
         {
             if (player.mWelcomed)
@@ -332,10 +347,22 @@ namespace OMWServer
             return;
         }
 
-        // Doors and items only for now
+        // No dialogue yet
         const bool door = target.getType() == ESM::Door::sRecordId;
-        if (!door && !isTakeable(target))
+        const bool container = Containers::isContainer(target);
+        if (!door && !container && !isTakeable(target))
             return;
+        if (container)
+        {
+            Log(Debug::Info) << "Network: " << player.mName << " opens " << target.getCellRef().getRefId();
+            // The engine runs scripts and traps; we open the container window
+            MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
+            const auto found = std::find_if(mPlayers.begin(), mPlayers.end(),
+                [&](const auto& entry) { return &entry.second == &player; });
+            if (found != mPlayers.end())
+                openContainer(found->first, player, target);
+            return;
+        }
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
         if (target.getType() == ESM::Book::sRecordId)
         {
@@ -346,6 +373,72 @@ namespace OMWServer
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
         if (!door)
             mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30 });
+    }
+
+    void NetServer::openContainer(Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container)
+    {
+        Protocol::ContainerContents contents;
+        contents.mContainer = toWireRefNum(container.getCellRef().getRefNum());
+
+        // The queued activation used a key or set off the trap
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        switch (Containers::access(container, body))
+        {
+            case Containers::Access::Locked:
+                contents.mLocked = 1;
+                send(connection, contents, Net::Delivery::Reliable);
+                return;
+            case Containers::Access::Trapped:
+                contents.mLocked = 2;
+                send(connection, contents, Net::Delivery::Reliable);
+                return;
+            case Containers::Access::Open:
+                break;
+        }
+        contents.mItems = Containers::contentsOf(container);
+        if (contents.mItems.size() > Protocol::maxInventoryItems)
+            contents.mItems.resize(Protocol::maxInventoryItems);
+        player.mOpenContainer = container.getCellRef().getRefNum();
+        send(connection, contents, Net::Delivery::Reliable);
+    }
+
+    void NetServer::sendContainerToViewers(const MWWorld::Ptr& container)
+    {
+        Protocol::ContainerContents contents;
+        contents.mContainer = toWireRefNum(container.getCellRef().getRefNum());
+        contents.mItems = Containers::contentsOf(container);
+        if (contents.mItems.size() > Protocol::maxInventoryItems)
+            contents.mItems.resize(Protocol::maxInventoryItems);
+        for (const auto& [connection, player] : mPlayers)
+        {
+            if (player.mOpenContainer == container.getCellRef().getRefNum())
+                send(connection, contents, Net::Delivery::Reliable);
+        }
+    }
+
+    void NetServer::handleContainerMove(Player& player, const Protocol::ContainerMove& move)
+    {
+        const ESM::RefNum refNum{ move.mContainer.mIndex, move.mContainer.mContentFile };
+        if (player.mOpenContainer != refNum)
+            return; // only the container the player opened
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr container = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+        if (body.isEmpty() || container.isEmpty() || !container.isInCell()
+            || container.getCell()->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
+            return;
+        const float reach = MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack;
+        if ((container.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length() > reach)
+            return;
+
+        const ESM::RefId record = ESM::RefId::deserializeText(move.mRecord);
+        MWWorld::ContainerStore& containerStore = container.getClass().getContainerStore(container);
+        MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
+        const int moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount)
+                                     : Containers::moveItems(bodyStore, containerStore, record, move.mCount);
+        Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
+                         << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
+        // The inventory sync covers the player's side
+        sendContainerToViewers(container);
     }
 
     void NetServer::handleUse(Player& player, const Protocol::UseItem& use)

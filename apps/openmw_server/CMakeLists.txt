@@ -6,6 +6,7 @@ set(OPENMW_SERVER_SOURCES
     cellownership.cpp
     remoteplayers.cpp
     netserver.cpp
+    containers.cpp
     doortest.cpp
     tickstats.cpp
     testwalker.cpp
@@ -20,6 +21,7 @@ set(OPENMW_SERVER_HEADERS
     cellownership.hpp
     remoteplayers.hpp
     netserver.hpp
+    containers.hpp
     doortest.hpp
     tickstats.hpp
     testwalker.hpp

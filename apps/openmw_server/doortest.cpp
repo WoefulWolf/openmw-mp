@@ -1,10 +1,13 @@
 #include "doortest.hpp"
 
+#include "containers.hpp"
+
 #include <cmath>
 #include <limits>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadbook.hpp>
+#include <components/esm3/loadcont.hpp>
 #include <components/esm3/loaddoor.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
@@ -220,5 +223,90 @@ namespace OMWServer
                               << countNow;
             mDone = true;
         }
+    }
+
+    ContainerTest::ContainerTest(RemotePlayers& players, const std::string& town)
+        : mPlayers(players)
+        , mBody(players.requestSpawn("Container Tester", town))
+    {
+    }
+
+    void ContainerTest::update(float dt)
+    {
+        if (mDone)
+            return;
+        mTimer += dt;
+        const MWWorld::Ptr body = mPlayers.find(mBody);
+        if (body.isEmpty() || !MWBase::Environment::get().getWorldScene()->isCellActive(*body.getCell())
+            || mTimer < settleSeconds)
+            return;
+        mDone = true;
+
+        // Nearest locked and nearest open non-empty container in the body's active cells
+        const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+        MWWorld::Ptr locked;
+        MWWorld::Ptr open;
+        float lockedDistance = std::numeric_limits<float>::max();
+        float openDistance = std::numeric_limits<float>::max();
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            if (cell->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
+                continue;
+            cell->forEach([&](const MWWorld::Ptr& ptr) {
+                if (ptr.getType() != ESM::Container::sRecordId || !ptr.getRefData().isEnabled())
+                    return true;
+                const float distance = (ptr.getRefData().getPosition().asVec3() - position).length();
+                const Containers::Access access = Containers::access(ptr, body);
+                if (access == Containers::Access::Locked && distance < lockedDistance)
+                {
+                    lockedDistance = distance;
+                    locked = ptr;
+                }
+                else if (access == Containers::Access::Open && distance < openDistance
+                    && !Containers::contentsOf(ptr).empty())
+                {
+                    openDistance = distance;
+                    open = ptr;
+                }
+                return true;
+            });
+        }
+        if (locked.isEmpty())
+            Log(Debug::Info) << "CONTAINERTEST: no locked container nearby to check";
+        else
+            Log(Debug::Info) << "CONTAINERTEST: " << locked.getCellRef().getRefId() << " is locked to the body";
+        if (open.isEmpty())
+        {
+            Log(Debug::Error) << "CONTAINERTEST FAILED: no open container with items near the start";
+            return;
+        }
+
+        MWWorld::ContainerStore& containerStore = open.getClass().getContainerStore(open);
+        MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
+        const auto items = Containers::contentsOf(open);
+        const ESM::RefId record = ESM::RefId::deserializeText(items.front().mRecord);
+        const int inContainer = containerStore.count(record);
+        const int onBody = bodyStore.count(record);
+        Log(Debug::Info) << "CONTAINERTEST: " << open.getCellRef().getRefId() << " holds " << items.size()
+                         << " stacks, " << static_cast<int>(openDistance) << " units away; taking " << inContainer
+                         << " " << record;
+
+        const int taken = Containers::moveItems(containerStore, bodyStore, record, inContainer);
+        const bool takeOk = taken == inContainer && containerStore.count(record) == 0
+            && bodyStore.count(record) == onBody + inContainer;
+        const int put = Containers::moveItems(bodyStore, containerStore, record, inContainer);
+        const bool putOk = put == inContainer && containerStore.count(record) == inContainer
+            && bodyStore.count(record) == onBody;
+        // Asking for more than there is moves what there is
+        const int tooMany = Containers::moveItems(containerStore, bodyStore, record, inContainer + 5);
+        Containers::moveItems(bodyStore, containerStore, record, tooMany);
+        const bool clampOk = tooMany == inContainer && containerStore.count(record) == inContainer;
+
+        if (takeOk && putOk && clampOk)
+            Log(Debug::Info) << "CONTAINERTEST PASSED: took " << taken << " and put back " << put;
+        else
+            Log(Debug::Error) << "CONTAINERTEST FAILED: take " << takeOk << ", put " << putOk << ", clamp " << clampOk
+                              << " (container " << containerStore.count(record) << ", body " << bodyStore.count(record)
+                              << ")";
     }
 }

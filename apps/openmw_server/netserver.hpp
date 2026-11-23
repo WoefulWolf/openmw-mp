@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <memory>
 #include <string>
@@ -69,6 +70,7 @@ namespace OMWServer
             std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
+            std::optional<ESM::RefNum> mOpenContainer; // open on the client
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             const void* mLastCell = nullptr; // for noticing teleports
@@ -83,6 +85,9 @@ namespace OMWServer
             const Multiplayer::Protocol::Hello& hello);
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
         void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
+        void openContainer(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container);
+        void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
+        void sendContainerToViewers(const MWWorld::Ptr& container);
         void handleUnequip(Player& player, const Multiplayer::Protocol::Unequip& unequip);
         void handleDrop(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Drop& drop);

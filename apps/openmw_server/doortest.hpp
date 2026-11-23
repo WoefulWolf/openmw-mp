@@ -62,6 +62,24 @@ namespace OMWServer
         ESM::RefId mRecord;
         int mCountBefore = 0;
     };
+
+    /// The nearest locked container must refuse a test body; a stack from an open one is taken out
+    /// and put back through the client's container rules.
+    class ContainerTest
+    {
+    public:
+        ContainerTest(RemotePlayers& players, const std::string& town);
+
+        void update(float dt);
+
+        bool finished() const { return mDone; }
+
+    private:
+        RemotePlayers& mPlayers;
+        RemotePlayers::Id mBody;
+        float mTimer = 0;
+        bool mDone = false;
+    };
 }
 
 #endif

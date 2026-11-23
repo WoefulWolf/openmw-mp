@@ -56,6 +56,9 @@ namespace OMWMp
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();
         void sendDrop(const MWWorld::Ptr& dropped);
+        void applyContainer(const Multiplayer::Protocol::ContainerContents& contents);
+        void reportContainerMoves();
+        MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
@@ -80,6 +83,14 @@ namespace OMWMp
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;
         std::map<std::uint64_t, std::uint64_t> mLocalToServer;
+        // Open container: its server ref and contents at last agreement, by record
+        struct OpenContainer
+        {
+            Multiplayer::Protocol::RefNum mServer;
+            std::map<std::string, int> mBaseline;
+        };
+        std::optional<OpenContainer> mOpenContainer;
+        std::optional<std::uint64_t> mRequestedContainer; // activated, waiting for its contents
         std::array<std::string, 32> mServerEquipment; // record per slot, as the server last sent it
         unsigned mFramesSinceEquipmentCheck = 0;
         unsigned mFramesSinceRemovals = 0;

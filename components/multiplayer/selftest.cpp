@@ -78,6 +78,22 @@ namespace
             = std::get<Protocol::ObjectPlaced>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(placed))));
         check(decodedPlaced.mRefNum.mIndex == 99 && decodedPlaced.mYours == 1, "placed round trip");
 
+        Protocol::ContainerContents contents;
+        contents.mContainer = { 5, 0 };
+        contents.mItems.push_back({ "\"ingred_bread_01\"", 3, -1 });
+        const auto decodedContents = std::get<Protocol::ContainerContents>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(contents))));
+        check(decodedContents.mItems.size() == 1 && decodedContents.mItems[0].mCount == 3, "container round trip");
+
+        Protocol::ContainerMove move;
+        move.mContainer = { 5, 0 };
+        move.mRecord = "\"ingred_bread_01\"";
+        move.mCount = 2;
+        move.mTake = 0;
+        const auto decodedMove
+            = std::get<Protocol::ContainerMove>(Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(move))));
+        check(decodedMove.mCount == 2 && decodedMove.mTake == 0, "container move round trip");
+
         Protocol::ObjectsRemoved removed;
         removed.mObjects.push_back({ 12, 1 });
         const auto decodedRemoved

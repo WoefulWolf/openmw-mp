@@ -8,6 +8,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadcont.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddoor.hpp>
@@ -31,6 +32,7 @@
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/scene.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
+#include "../openmw/mwgui/mode.hpp"
 
 namespace OMWMp
 {
@@ -68,6 +70,21 @@ namespace OMWMp
         osg::Vec3f fromWire(const Protocol::Vec3& v)
         {
             return { v.mX, v.mY, v.mZ };
+        }
+
+        std::map<std::string, int> countsOf(MWWorld::ContainerStore& store)
+        {
+            std::map<std::string, int> counts;
+            for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
+                counts[it->getCellRef().getRefId().serializeText()] += it->getCellRef().getCount();
+            return counts;
+        }
+
+        bool isLootable(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.getType() == ESM::Container::sRecordId)
+                return true;
+            return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead();
         }
 
         MWWorld::CellStore* activeExteriorCellAt(const osg::Vec3f& position)
@@ -233,6 +250,8 @@ namespace OMWMp
         }
         else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
             applyPlaced(*placed);
+        else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
+            applyContainer(*contents);
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
             mPuppets[joined->mPlayerId].mName = joined->mName;
@@ -281,6 +300,7 @@ namespace OMWMp
         poll();
         applyRemovals();
         reportUnequips();
+        reportContainerMoves();
         if (!mClockOffset)
             return;
         const double renderTime = now() + *mClockOffset - interpolationDelay;
@@ -459,10 +479,11 @@ namespace OMWMp
 
     bool ClientHook::interceptActivation(const MWWorld::Ptr& object)
     {
-        if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object))
+        const bool container = isLootable(object);
+        if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object) && !container)
         {
             MWBase::Environment::get().getWindowManager()->messageBox(
-                "Only doors and items can be used in multiplayer so far.");
+                "Only doors, items and containers can be used in multiplayer so far.");
             return true;
         }
         const ESM::RefNum refNum = object.getCellRef().getRefNum();
@@ -476,10 +497,120 @@ namespace OMWMp
             target = { static_cast<std::uint32_t>(server->second & 0xffffffffu),
                 static_cast<std::int32_t>(server->second >> 32) };
         }
+        if (container)
+            mRequestedContainer = key(target);
         if (mEndpoint && !mDisconnected)
             mEndpoint->send(
                 mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ target })), Net::Delivery::Reliable);
         return true;
+    }
+
+    MWWorld::Ptr ClientHook::localObject(const Protocol::RefNum& server) const
+    {
+        std::uint64_t local = key(server);
+        if (server.mContentFile < 0)
+        {
+            const auto found = mServerToLocal.find(local);
+            if (found == mServerToLocal.end())
+                return {};
+            local = found->second;
+        }
+        return MWBase::Environment::get().getWorldModel()->getPtr(
+            ESM::RefNum{ static_cast<std::uint32_t>(local & 0xffffffffu), static_cast<std::int32_t>(local >> 32) });
+    }
+
+    void ClientHook::applyContainer(const Protocol::ContainerContents& contents)
+    {
+        const bool alreadyOpen = mOpenContainer && key(mOpenContainer->mServer) == key(contents.mContainer);
+        const bool requested = mRequestedContainer == key(contents.mContainer);
+        // Already closed here: old news
+        if (!alreadyOpen && !requested)
+            return;
+        mRequestedContainer.reset();
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (contents.mLocked == 1)
+        {
+            windows.messageBox("It is locked.");
+            return;
+        }
+        if (contents.mLocked == 2)
+        {
+            windows.messageBox("A trap went off.");
+            return;
+        }
+        const MWWorld::Ptr container = localObject(contents.mContainer);
+        if (container.isEmpty())
+            return;
+
+        // Sync by record so the window's stacks and a dragged one stay valid where unchanged
+        MWWorld::ContainerStore& store = container.getClass().getContainerStore(container);
+        store.resolve(); // the local levelled roll happens now, then gives way to the server's
+        std::map<std::string, int> wanted;
+        for (const Protocol::InventoryItem& item : contents.mItems)
+            wanted[item.mRecord] += item.mCount;
+        const std::map<std::string, int> have = countsOf(store);
+        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        for (const auto& [record, count] : have)
+        {
+            const auto found = wanted.find(record);
+            const int target = found == wanted.end() ? 0 : found->second;
+            if (count > target)
+                store.remove(ESM::RefId::deserializeText(record), count - target);
+        }
+        for (const auto& [record, count] : wanted)
+        {
+            const auto found = have.find(record);
+            const int current = found == have.end() ? 0 : found->second;
+            const ESM::RefId id = ESM::RefId::deserializeText(record);
+            if (count > current && records.find(id) != 0)
+                static_cast<MWWorld::ContainerStore&>(store).add(id, count - current, false);
+        }
+        windows.inventoryUpdated(container);
+
+        if (!alreadyOpen)
+        {
+            mOpenContainer = OpenContainer{ contents.mContainer, {} };
+            windows.pushGuiMode(MWGui::GM_Container, container);
+        }
+        mOpenContainer->mBaseline = countsOf(store);
+    }
+
+    void ClientHook::reportContainerMoves()
+    {
+        if (!mOpenContainer)
+            return;
+        const MWWorld::Ptr container = localObject(mOpenContainer->mServer);
+        auto send = [&](const Protocol::ClientMessage& message) {
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection, Protocol::encode(message), Net::Delivery::Reliable);
+        };
+        if (!container.isEmpty())
+        {
+            // Less in the container since the last look is taken, more is put in
+            const std::map<std::string, int> now = countsOf(container.getClass().getContainerStore(container));
+            std::map<std::string, int> change;
+            for (const auto& [record, count] : now)
+                change[record] += count;
+            for (const auto& [record, count] : mOpenContainer->mBaseline)
+                change[record] -= count;
+            for (const auto& [record, delta] : change)
+            {
+                if (delta == 0)
+                    continue;
+                Protocol::ContainerMove move;
+                move.mContainer = mOpenContainer->mServer;
+                move.mRecord = record;
+                move.mCount = std::abs(delta);
+                move.mTake = delta < 0 ? 1 : 0;
+                send(move);
+            }
+            mOpenContainer->mBaseline = now;
+        }
+        if (container.isEmpty() || !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Container))
+        {
+            send(Protocol::ContainerClose{ mOpenContainer->mServer });
+            mOpenContainer.reset();
+        }
     }
 
     bool ClientHook::followTeleport(const Protocol::Snapshot& snapshot)

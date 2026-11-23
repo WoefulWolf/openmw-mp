@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 6;
+    constexpr std::uint16_t protocolVersion = 7;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -93,6 +93,19 @@ namespace Multiplayer::Protocol
         Vec3 mPosition;
         float mYaw = 0;
         RefNum mLocalObject; // The client's copy
+    };
+
+    struct ContainerMove
+    {
+        RefNum mContainer; // Server's number
+        std::string mRecord;
+        std::int32_t mCount = 0;
+        std::uint8_t mTake = 1; // 1 take out, 0 put in
+    };
+
+    struct ContainerClose
+    {
+        RefNum mContainer;
     };
 
     // Server -> client --------------------------------------------------------------------------
@@ -193,9 +206,17 @@ namespace Multiplayer::Protocol
         RefNum mLocalObject;
     };
 
-    using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop>;
+    /// Sent on opening and on any change while open
+    struct ContainerContents
+    {
+        RefNum mContainer;
+        std::uint8_t mLocked = 0; // 1 locked, 2 a trap went off
+        std::vector<InventoryItem> mItems; // mSlot is unused
+    };
+
+    using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
-        ObjectsRemoved, ObjectPlaced>;
+        ObjectsRemoved, ObjectPlaced, ContainerContents>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

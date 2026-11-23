@@ -16,6 +16,8 @@ namespace Multiplayer::Protocol
             UseItem = 4,
             Unequip = 5,
             Drop = 6,
+            ContainerMove = 7,
+            ContainerClose = 8,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -24,6 +26,7 @@ namespace Multiplayer::Protocol
             InventoryState = 106,
             ObjectsRemoved = 107,
             ObjectPlaced = 108,
+            ContainerContents = 109,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -105,6 +108,21 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Unequip));
                 w.write(m.mSlot);
+            }
+
+            void operator()(const ContainerMove& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ContainerMove));
+                writeRefNum(w, m.mContainer);
+                w.writeString(m.mRecord);
+                w.write(m.mCount);
+                w.write(m.mTake);
+            }
+
+            void operator()(const ContainerClose& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ContainerClose));
+                writeRefNum(w, m.mContainer);
             }
 
             void operator()(const Drop& m) const
@@ -201,6 +219,19 @@ namespace Multiplayer::Protocol
                 }
             }
 
+            void operator()(const ContainerContents& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ContainerContents));
+                writeRefNum(w, m.mContainer);
+                w.write(m.mLocked);
+                w.write(static_cast<std::uint16_t>(m.mItems.size()));
+                for (const InventoryItem& item : m.mItems)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mCount);
+                }
+            }
+
             void operator()(const ObjectPlaced& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::ObjectPlaced));
@@ -241,6 +272,11 @@ namespace Multiplayer::Protocol
             if (snapshot->mPlayers.size() > maxSnapshotPlayers || snapshot->mActors.size() > maxSnapshotActors
                 || snapshot->mDoors.size() > maxSnapshotDoors)
                 throw std::length_error("snapshot too large for the wire format");
+        }
+        if (const auto* contents = std::get_if<ContainerContents>(&message))
+        {
+            if (contents->mItems.size() > maxInventoryItems)
+                throw std::length_error("container too large for the wire format");
         }
         if (const auto* inventory = std::get_if<InventoryState>(&message))
         {
@@ -309,6 +345,21 @@ namespace Multiplayer::Protocol
                 result = m;
                 break;
             }
+            case Type::ContainerMove:
+            {
+                ContainerMove m;
+                m.mContainer = readRefNum(r);
+                m.mRecord = r.readString(maxRecordIdLength);
+                m.mCount = r.read<std::int32_t>();
+                m.mTake = r.read<std::uint8_t>();
+                if (m.mCount <= 0 || m.mTake > 1)
+                    throw DecodeError("container move out of range");
+                result = std::move(m);
+                break;
+            }
+            case Type::ContainerClose:
+                result = ContainerClose{ readRefNum(r) };
+                break;
             case Type::Drop:
             {
                 Drop m;
@@ -416,6 +467,23 @@ namespace Multiplayer::Protocol
                     item.mSlot = r.read<std::int8_t>();
                     if (item.mCount <= 0 || item.mSlot < -1 || item.mSlot > 31)
                         throw DecodeError("inventory item out of range");
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::ContainerContents:
+            {
+                ContainerContents m;
+                m.mContainer = readRefNum(r);
+                m.mLocked = r.read<std::uint8_t>();
+                const std::size_t items = r.readCount(maxInventoryItems);
+                m.mItems.resize(items);
+                for (InventoryItem& item : m.mItems)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = r.read<std::int32_t>();
+                    if (item.mCount <= 0)
+                        throw DecodeError("container item out of range");
                 }
                 result = std::move(m);
                 break;

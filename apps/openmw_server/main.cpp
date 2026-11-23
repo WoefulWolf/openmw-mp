@@ -46,6 +46,8 @@ namespace
             "headless check: a test body at this town goes through the nearest load door and back")(
             "item-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town takes the nearest item")(
+            "container-test", bpo::value<std::string>()->default_value(""),
+            "headless check: a test body at this town loots the nearest container")(
             "test-players", bpo::value<int>()->default_value(1),
             "players in the headless load test; each one after the first is a body walking a loop in another town");
         desc.add(server);
@@ -127,6 +129,7 @@ namespace
         options.mSpawnLocation = variables["spawn"].as<std::string>();
         options.mDoorTest = variables["door-test"].as<std::string>();
         options.mItemTest = variables["item-test"].as<std::string>();
+        options.mContainerTest = variables["container-test"].as<std::string>();
         if (options.mPort < 0 || options.mPort > 65535)
         {
             Log(Debug::Error) << "port must be between 0 and 65535";

@@ -164,6 +164,9 @@ namespace OMWServer
         mHeadlessContext->attach(*mViewer);
 
         Log(Debug::Info) << "startup: viewer ready";
+        // Plants open a container window as in vanilla. Graphic herbalism would make the server
+        // harvest them into the body while the client loots them.
+        Settings::game().mGraphicHerbalism.set(false);
         mStereoManager = std::make_unique<Stereo::Manager>(
             mViewer, false, Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
@@ -374,6 +377,8 @@ namespace OMWServer
                         mDoorTest->update(dt);
                     if (mItemTest)
                         mItemTest->update(dt);
+                    if (mContainerTest)
+                        mContainerTest->update(dt);
                 }
             }
 
@@ -464,6 +469,8 @@ namespace OMWServer
             mDoorTest.emplace(mRemotePlayers, mOptions.mDoorTest);
         if (!mOptions.mItemTest.empty())
             mItemTest.emplace(mRemotePlayers, mOptions.mItemTest);
+        if (!mOptions.mContainerTest.empty())
+            mContainerTest.emplace(mRemotePlayers, mOptions.mContainerTest);
 
         if (mOptions.mPort > 0)
         {
@@ -558,8 +565,8 @@ namespace OMWServer
 
             if (mWalker && mWalker->finished() && mRemoteWalkers.empty())
                 break;
-            if ((mDoorTest || mItemTest) && (!mDoorTest || mDoorTest->finished())
-                && (!mItemTest || mItemTest->finished()))
+            if ((mDoorTest || mItemTest || mContainerTest) && (!mDoorTest || mDoorTest->finished())
+                && (!mItemTest || mItemTest->finished()) && (!mContainerTest || mContainerTest->finished()))
                 break;
             if (sStopRequested)
             {
