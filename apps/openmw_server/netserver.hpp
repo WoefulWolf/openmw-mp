@@ -76,6 +76,8 @@ namespace OMWServer
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
             std::optional<ESM::RefNum> mOpenContainer; // open on the client
+            std::optional<Multiplayer::Protocol::CharacterStats> mSentCharacter;
+            std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
             osg::Vec3f mLastExterior; // for finding the nearest temple
             bool mInventorySent = false;
@@ -95,6 +97,7 @@ namespace OMWServer
         void openContainer(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container);
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
+        void syncCharacters();
         void handleUnequip(Player& player, const Multiplayer::Protocol::Unequip& unequip);
         void handleDrop(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Drop& drop);

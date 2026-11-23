@@ -25,6 +25,8 @@
 #include <components/esm3/loadalch.hpp>
 #include <components/esm/util.hpp>
 #include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadskil.hpp>
+#include <components/esm/attr.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
@@ -34,6 +36,7 @@
 #include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
@@ -131,6 +134,33 @@ namespace OMWServer
                     item.getCellRef().getCount(), static_cast<std::int8_t>(slot == slots.end() ? -1 : slot->second) });
             }
             return items;
+        }
+
+        Protocol::CharacterStats characterOf(const MWWorld::Ptr& actor)
+        {
+            const MWMechanics::NpcStats& stats = actor.getClass().getNpcStats(actor);
+            const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+            Protocol::CharacterStats character;
+            character.mLevel = stats.getLevel();
+            character.mClass = actor.get<ESM::NPC>()->mBase->mClass.serializeText();
+            for (const ESM::Attribute& attribute : store.get<ESM::Attribute>())
+                character.mAttributes.push_back(
+                    { attribute.mId.serializeText(), stats.getAttribute(attribute.mId).getBase() });
+            for (const ESM::Skill& skill : store.get<ESM::Skill>())
+                character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase() });
+            return character;
+        }
+
+        bool sameCharacter(const Protocol::CharacterStats& a, const Protocol::CharacterStats& b)
+        {
+            const auto same = [](const std::vector<Protocol::StatValue>& x, const std::vector<Protocol::StatValue>& y) {
+                return std::equal(x.begin(), x.end(), y.begin(), y.end(),
+                    [](const Protocol::StatValue& l, const Protocol::StatValue& r) {
+                        return l.mId == r.mId && l.mBase == r.mBase;
+                    });
+            };
+            return a.mLevel == b.mLevel && a.mClass == b.mClass && same(a.mAttributes, b.mAttributes)
+                && same(a.mSkills, b.mSkills);
         }
 
         bool sameInventory(const std::vector<Protocol::InventoryItem>& a, const std::vector<Protocol::InventoryItem>& b)
@@ -346,6 +376,9 @@ namespace OMWServer
                     continue;
                 send(otherConnection, Protocol::PlayerJoined{ player.mId, player.mName, toWire(position), yaw },
                     Net::Delivery::Reliable);
+                if (other.mSentEquipment)
+                    send(connection, Protocol::PlayerEquipment{ other.mId, *other.mSentEquipment },
+                        Net::Delivery::Reliable);
                 const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
                 if (!otherBody.isEmpty())
                     send(connection,
@@ -639,6 +672,42 @@ namespace OMWServer
             send(connection, Protocol::InventoryState{ items }, Net::Delivery::Reliable);
             player.mSentInventory = std::move(items);
             player.mInventorySent = true;
+        }
+        syncCharacters();
+    }
+
+    void NetServer::syncCharacters()
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+
+            Protocol::CharacterStats character = characterOf(body);
+            if (!player.mSentCharacter || !sameCharacter(*player.mSentCharacter, character))
+            {
+                send(connection, character, Net::Delivery::Reliable);
+                player.mSentCharacter = std::move(character);
+            }
+
+            // To everyone else, when it changes
+            std::vector<Protocol::InventoryItem> equipment;
+            for (const Protocol::InventoryItem& item : inventoryOf(body))
+            {
+                if (item.mSlot >= 0)
+                    equipment.push_back(item);
+            }
+            if (player.mSentEquipment && sameInventory(*player.mSentEquipment, equipment))
+                continue;
+            for (const auto& [otherConnection, other] : mPlayers)
+            {
+                if (other.mWelcomed && otherConnection != connection)
+                    send(otherConnection, Protocol::PlayerEquipment{ player.mId, equipment }, Net::Delivery::Reliable);
+            }
+            player.mSentEquipment = std::move(equipment);
         }
     }
 

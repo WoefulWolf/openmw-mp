@@ -22,6 +22,7 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwmechanics/drawstate.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
@@ -273,6 +274,14 @@ namespace OMWMp
             applyPlaced(*placed);
         else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
             applyContainer(*contents);
+        else if (const auto* character = std::get_if<Protocol::CharacterStats>(&message))
+            applyCharacter(*character);
+        else if (const auto* equipment = std::get_if<Protocol::PlayerEquipment>(&message))
+        {
+            Puppet& puppet = mPuppets[equipment->mPlayerId];
+            puppet.mEquipment = equipment->mItems;
+            puppet.mEquipmentChanged = true;
+        }
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
             mPuppets[joined->mPlayerId].mName = joined->mName;
@@ -395,7 +404,28 @@ namespace OMWMp
             const float current = (i == 0 && snapshot.mDead) ? 0.f : values[i][0];
             const MWMechanics::DynamicStat<float>& stat = stats.getDynamic(i);
             if (std::abs(stat.getCurrent() - current) > 0.01f || std::abs(stat.getModified() - values[i][1]) > 0.01f)
-                stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], values[i][1], current));
+                stats.setDynamic(i, MWMechanics::DynamicStat<float>(values[i][1], 0.f, current)); // base, modifier
+        }
+    }
+
+    void ClientHook::applyCharacter(const Protocol::CharacterStats& character)
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWWorld::Ptr player = world.getPlayerPtr();
+        MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        stats.setLevel(character.mLevel);
+        for (const Protocol::StatValue& attribute : character.mAttributes)
+            stats.setAttribute(ESM::RefId::deserializeText(attribute.mId), attribute.mBase);
+        for (const Protocol::StatValue& skill : character.mSkills)
+            stats.getSkill(ESM::RefId::deserializeText(skill.mId)).setBase(skill.mBase);
+        const ESM::RefId classId = ESM::RefId::deserializeText(character.mClass);
+        MWWorld::ESMStore& store = world.getStore();
+        const ESM::NPC* record = player.get<ESM::NPC>()->mBase;
+        if (record->mClass != classId && store.get<ESM::Class>().search(classId) != nullptr)
+        {
+            ESM::NPC changed = *record;
+            changed.mClass = classId;
+            store.insert(changed); // the player's own record (id "Player") is replaced in place
         }
     }
 
@@ -815,6 +845,33 @@ namespace OMWMp
             body = world.placeObject(ref.getPtr(), cell, position);
             puppet.mRefNum = body.getCellRef().getRefNum();
             world.addRemotePlayer(body); // players pass through players
+            puppet.mEquipmentChanged = true; // dress the new body
+        }
+
+        if (puppet.mEquipmentChanged)
+        {
+            // The body's own inventory is only for show
+            puppet.mEquipmentChanged = false;
+            MWWorld::InventoryStore& inventory = body.getClass().getInventoryStore(body);
+            const MWWorld::ESMStore& records = world.getStore();
+            inventory.clear();
+            for (const Protocol::InventoryItem& item : puppet.mEquipment)
+            {
+                const ESM::RefId id = ESM::RefId::deserializeText(item.mRecord);
+                if (records.find(id) == 0 || item.mSlot < 0 || item.mSlot >= MWWorld::InventoryStore::Slots)
+                    continue;
+                const MWWorld::ContainerStoreIterator added
+                    = static_cast<MWWorld::ContainerStore&>(inventory).add(id, 1, false);
+                try
+                {
+                    inventory.equip(item.mSlot, added);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "Multiplayer: " << puppet.mName << " could not wear " << item.mRecord << ": "
+                                        << e.what();
+                }
+            }
         }
 
         // Movement settings only pick the walk or run animation

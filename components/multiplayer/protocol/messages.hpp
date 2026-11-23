@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 8;
+    constexpr std::uint16_t protocolVersion = 9;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -23,6 +23,8 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxSnapshotDoors = 512;
     constexpr std::size_t maxCellIdLength = 256;
     constexpr std::size_t maxInventoryItems = 1024;
+    constexpr std::size_t maxCharacterStats = 128; // Each for attributes and skills
+    constexpr std::size_t maxEquipmentSlots = 32;
     constexpr std::size_t maxRecordIdLength = 256;
     constexpr std::size_t maxRemovedObjects = 4096;
 
@@ -235,9 +237,31 @@ namespace Multiplayer::Protocol
         std::vector<InventoryItem> mItems; // mSlot is unused
     };
 
+    struct StatValue
+    {
+        std::string mId; // Serialized record id
+        float mBase = 0;
+    };
+
+    /// Sent on joining and on change
+    struct CharacterStats
+    {
+        std::int32_t mLevel = 1;
+        std::string mClass; // Serialized class id
+        std::vector<StatValue> mAttributes;
+        std::vector<StatValue> mSkills;
+    };
+
+    /// Sent on change and to players who join later
+    struct PlayerEquipment
+    {
+        std::uint32_t mPlayerId = 0;
+        std::vector<InventoryItem> mItems;
+    };
+
     using ClientMessage = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
-        ObjectsRemoved, ObjectPlaced, ContainerContents>;
+        ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

@@ -197,6 +197,22 @@ int main(int argc, char** argv)
                         std::printf("%s: picks it up\n", name.c_str());
                     }
                 }
+                else if (const auto* c = std::get_if<Protocol::CharacterStats>(&message))
+                {
+                    float longBlade = -1;
+                    for (const Protocol::StatValue& v : c->mSkills)
+                        if (v.mId == "longblade")
+                            longBlade = v.mBase;
+                    std::printf("%s: character level %d, class %s, %zu attributes, %zu skills, long blade %.0f\n",
+                        name.c_str(), c->mLevel, c->mClass.c_str(), c->mAttributes.size(), c->mSkills.size(), longBlade);
+                }
+                else if (const auto* e = std::get_if<Protocol::PlayerEquipment>(&message))
+                {
+                    std::string worn;
+                    for (const Protocol::InventoryItem& item : e->mItems)
+                        worn += " " + item.mRecord + "@" + std::to_string(item.mSlot);
+                    std::printf("%s: player %u wears%s\n", name.c_str(), e->mPlayerId, worn.c_str());
+                }
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))

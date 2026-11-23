@@ -83,6 +83,26 @@ namespace
             = std::get<Protocol::ObjectPlaced>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(placed))));
         check(decodedPlaced.mRefNum.mIndex == 99 && decodedPlaced.mYours == 1, "placed round trip");
 
+        Protocol::CharacterStats character;
+        character.mLevel = 3;
+        character.mClass = "warrior";
+        character.mAttributes.push_back({ "strength", 50 });
+        character.mSkills.push_back({ "longblade", 35 });
+        const auto decodedCharacter = std::get<Protocol::CharacterStats>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(character))));
+        check(decodedCharacter.mLevel == 3 && decodedCharacter.mSkills.size() == 1
+                && decodedCharacter.mSkills[0].mBase == 35 && decodedCharacter.mClass == "warrior",
+            "character round trip");
+
+        Protocol::PlayerEquipment equipment;
+        equipment.mPlayerId = 2;
+        equipment.mItems.push_back({ "iron saber", 1, 16 });
+        const auto decodedEquipment = std::get<Protocol::PlayerEquipment>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(equipment))));
+        check(decodedEquipment.mPlayerId == 2 && decodedEquipment.mItems.size() == 1
+                && decodedEquipment.mItems[0].mSlot == 16,
+            "equipment round trip");
+
         Protocol::ContainerContents contents;
         contents.mContainer = { 5, 0 };
         contents.mItems.push_back({ "\"ingred_bread_01\"", 3, -1 });

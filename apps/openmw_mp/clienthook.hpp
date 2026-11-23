@@ -43,6 +43,8 @@ namespace OMWMp
             Track mTrack;
             Multiplayer::Protocol::PlayerState mLastState; // drives the animation
             bool mInView = false; // in the latest snapshot
+            std::vector<Multiplayer::Protocol::InventoryItem> mEquipment;
+            bool mEquipmentChanged = false; // not yet put on the body
         };
 
         void poll();
@@ -58,6 +60,7 @@ namespace OMWMp
         void sendDrop(const MWWorld::Ptr& dropped);
         void applyContainer(const Multiplayer::Protocol::ContainerContents& contents);
         void applyOwnStats(const Multiplayer::Protocol::Snapshot& snapshot);
+        void applyCharacter(const Multiplayer::Protocol::CharacterStats& character);
         void reportContainerMoves();
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);

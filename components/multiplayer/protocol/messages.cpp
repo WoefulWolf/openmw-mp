@@ -27,6 +27,8 @@ namespace Multiplayer::Protocol
             ObjectsRemoved = 107,
             ObjectPlaced = 108,
             ContainerContents = 109,
+            CharacterStats = 110,
+            PlayerEquipment = 111,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -227,6 +229,34 @@ namespace Multiplayer::Protocol
                 {
                     w.writeString(item.mRecord);
                     w.write(item.mCount);
+                    w.write(item.mSlot);
+                }
+            }
+
+            void operator()(const CharacterStats& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::CharacterStats));
+                w.write(m.mLevel);
+                w.writeString(m.mClass);
+                for (const auto* list : { &m.mAttributes, &m.mSkills })
+                {
+                    w.write(static_cast<std::uint16_t>(list->size()));
+                    for (const StatValue& v : *list)
+                    {
+                        w.writeString(v.mId);
+                        w.write(v.mBase);
+                    }
+                }
+            }
+
+            void operator()(const PlayerEquipment& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PlayerEquipment));
+                w.write(m.mPlayerId);
+                w.write(static_cast<std::uint16_t>(m.mItems.size()));
+                for (const InventoryItem& item : m.mItems)
+                {
+                    w.writeString(item.mRecord);
                     w.write(item.mSlot);
                 }
             }
@@ -495,6 +525,37 @@ namespace Multiplayer::Protocol
                     item.mSlot = r.read<std::int8_t>();
                     if (item.mCount <= 0 || item.mSlot < -1 || item.mSlot > 31)
                         throw DecodeError("inventory item out of range");
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::CharacterStats:
+            {
+                CharacterStats m;
+                m.mLevel = r.read<std::int32_t>();
+                m.mClass = r.readString(maxRecordIdLength);
+                for (auto* list : { &m.mAttributes, &m.mSkills })
+                {
+                    list->resize(r.readCount(maxCharacterStats));
+                    for (StatValue& v : *list)
+                    {
+                        v.mId = r.readString(maxRecordIdLength);
+                        v.mBase = r.read<float>();
+                    }
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::PlayerEquipment:
+            {
+                PlayerEquipment m;
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mItems.resize(r.readCount(maxEquipmentSlots));
+                for (InventoryItem& item : m.mItems)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = 1;
+                    item.mSlot = r.read<std::int8_t>();
                 }
                 result = std::move(m);
                 break;
