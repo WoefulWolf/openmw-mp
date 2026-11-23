@@ -120,6 +120,7 @@ namespace OMWServer
         std::string mItemTest; // town, empty for none
         std::string mContainerTest; // town, empty for none
         std::vector<std::string> mStartItems; // given to each joining player
+        std::string mStartClass; // empty keeps the player record's stats
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };

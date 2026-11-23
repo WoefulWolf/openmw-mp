@@ -231,8 +231,8 @@ namespace OMWMp
                         mWelcomed = true;
                     }
                     else if (MWBase::Environment::get().getStateManager()->getState()
-                        != MWBase::StateManager::State_Running)
-                        mEarlyMessages.push_back(std::move(message));
+                        == MWBase::StateManager::State_NoGame)
+                        mEarlyMessages.push_back(std::move(message)); // the game hasn't started yet
                     else
                         handle(std::move(message));
                     break;
@@ -375,6 +375,10 @@ namespace OMWMp
         if (!snapshot.mDead && stats.isDead())
         {
             MWBase::Environment::get().getMechanicsManager()->resurrect(player);
+            // The engine ends the game on death; resume as after the Resurrect command
+            MWBase::StateManager& state = *MWBase::Environment::get().getStateManager();
+            if (state.getState() == MWBase::StateManager::State_Ended)
+                state.resumeGame();
             Log(Debug::Info) << "Multiplayer: respawned";
         }
         else if (snapshot.mDead && !stats.isDead())

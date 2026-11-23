@@ -35,6 +35,9 @@ namespace OMWServer
 
         std::optional<ESM::ExteriorCellLocation> gridCenter(Id id) const;
 
+        /// New bodies are level 1 in this class with engine stats; empty keeps the record's own
+        void setStartClass(const ESM::RefId& classId) { mStartClass = classId; }
+
         /// Places loaded bodies and recentres grids like the engine does for the player. Once per tick.
         void update();
 
@@ -55,6 +58,7 @@ namespace OMWServer
 
         std::vector<Body> mBodies;
         Id mNextId = 1;
+        ESM::RefId mStartClass;
     };
 }
 

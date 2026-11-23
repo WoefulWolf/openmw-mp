@@ -52,6 +52,13 @@ namespace OMWServer
         // Own record: ESMStore::insert with the player's id overwrites the player, and Lua treats
         // that id as the player, so actor scripts never run and hits never land.
         record.mId = ESM::RefId();
+        if (!mStartClass.empty())
+        {
+            record.mClass = mStartClass;
+            record.mFlags |= ESM::NPC::Autocalc;
+            record.mNpdtType = ESM::NPC::NPC_WITH_AUTOCALCULATED_STATS;
+            record.mNpdt.mLevel = 1;
+        }
         const ESM::NPC* created = store.insert(record);
 
         MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);

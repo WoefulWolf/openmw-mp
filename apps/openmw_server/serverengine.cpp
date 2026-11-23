@@ -8,6 +8,9 @@
 
 #include <components/compiler/extensions0.hpp>
 #include <components/esm3/loadcrea.hpp>
+#include <stdexcept>
+
+#include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/files/configurationmanager.hpp>
@@ -479,6 +482,13 @@ namespace OMWServer
             settings.mPort = static_cast<std::uint16_t>(mOptions.mPort);
             settings.mSpawnLocation = mOptions.mSpawnLocation;
         settings.mStartItems = mOptions.mStartItems;
+        if (!mOptions.mStartClass.empty())
+        {
+            const ESM::RefId classId = ESM::RefId::stringRefId(mOptions.mStartClass);
+            if (mWorld->getStore().get<ESM::Class>().search(classId) == nullptr)
+                throw std::runtime_error("No class " + mOptions.mStartClass);
+            mRemotePlayers.setStartClass(classId);
+        }
             settings.mContentFiles = mContentFiles;
             settings.mTickRate = static_cast<float>(mOptions.mTickRate);
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers);

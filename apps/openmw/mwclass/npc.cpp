@@ -573,15 +573,14 @@ namespace MWClass
     void Npc::hit(const MWWorld::Ptr& ptr, float attackStrength, float attackWindUp, int type,
         const MWWorld::Ptr& victim, const osg::Vec3f& hitPosition, bool success) const
     {
-        if (!MWMechanics::areLocalHitsEnabled())
-            return;
         MWWorld::InventoryStore& inv = getInventoryStore(ptr);
         MWWorld::ContainerStoreIterator weaponslot = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
         MWWorld::Ptr weapon;
         if (weaponslot != inv.end() && weaponslot->getType() == ESM::Weapon::sRecordId)
             weapon = *weaponslot;
 
-        MWMechanics::applyFatigueLoss(ptr, weapon, attackStrength);
+        if (MWMechanics::areLocalHitsEnabled())
+            MWMechanics::applyFatigueLoss(ptr, weapon, attackStrength);
 
         if (victim.isEmpty()) // Didn't hit anything
             return;
@@ -596,6 +595,10 @@ namespace MWClass
 
         if (ptr == MWMechanics::getPlayer())
             MWBase::Environment::get().getWindowManager()->setEnemy(victim);
+
+        // Multiplayer: the server decides the hit; the health bar still shows
+        if (!MWMechanics::areLocalHitsEnabled())
+            return;
 
         float damage = 0.0f;
         if (!success)
