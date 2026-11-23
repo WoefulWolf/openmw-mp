@@ -371,8 +371,10 @@ namespace OMWMp
         for (const Protocol::ActorState& state : snapshot.mActors)
         {
             mActorTracks[key(state.mRefNum)].push({ serverTime, fromWire(state.mPosition), state.mYaw });
-            mActorHealth[key(state.mRefNum)]
-                = ActorHealth{ state.mHealth, (state.mFlags & Protocol::ActorState::sDead) != 0 };
+            ActorStatus& status = mActorStatus[key(state.mRefNum)];
+            status.mHealth = state.mHealth;
+            status.mFlags = state.mFlags;
+            status.mStance = state.mStance;
         }
         applyDoors(snapshot);
     }
@@ -890,6 +892,61 @@ namespace OMWMp
             stats.setDrawState(stance);
         stats.setAttackingOrSpell((state.mFlags & Protocol::Input::sAttack) != 0);
         mirrorHealth(body, state.mHealth, (state.mFlags & Protocol::Input::sDead) != 0);
+        const std::uint8_t started = state.mFlags & ~puppet.mAppliedFlags;
+        if (started & Protocol::Input::sHit)
+            stats.setHitRecovery(true);
+        if (started & Protocol::Input::sKnockdown)
+            stats.setKnockedDown(true);
+        puppet.mAppliedFlags = state.mFlags;
+    }
+
+    void ClientHook::animateActor(const MWWorld::Ptr& actor, const Track& track, double renderTime, ActorStatus& status)
+    {
+        using A = Protocol::ActorState;
+        const bool dead = (status.mFlags & A::sDead) != 0;
+        mirrorHealth(actor, status.mHealth, dead);
+        MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+        MWMechanics::Movement& movement = actor.getClass().getMovementSettings(actor);
+        if (dead)
+        {
+            movement.mPosition[0] = movement.mPosition[1] = 0;
+            stats.setAttackingOrSpell(false);
+            return;
+        }
+
+        // Match walk or run to the track so the animation fits the server's AI
+        const std::optional<Track::Sample> now = track.at(renderTime);
+        const std::optional<Track::Sample> before = track.at(renderTime - 0.1);
+        movement.mPosition[0] = movement.mPosition[1] = 0;
+        if (now && before)
+        {
+            osg::Vec2f velocity(now->mPosition.x() - before->mPosition.x(), now->mPosition.y() - before->mPosition.y());
+            velocity /= 0.1f;
+            const float speed = velocity.length();
+            if (speed > 20.f)
+            {
+                const osg::Vec2f forward(std::sin(now->mYaw), std::cos(now->mYaw));
+                const osg::Vec2f right(std::cos(now->mYaw), -std::sin(now->mYaw));
+                movement.mPosition[1] = (velocity * forward) / speed;
+                movement.mPosition[0] = (velocity * right) / speed;
+            }
+        }
+        stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Run, (status.mFlags & A::sRun) != 0);
+        stats.setMovementFlag(MWMechanics::CreatureStats::Flag_Sneak, (status.mFlags & A::sSneak) != 0);
+
+        // The swing hits nothing here
+        const auto stance = static_cast<MWMechanics::DrawState>(status.mStance);
+        if (stats.getDrawState() != stance)
+            stats.setDrawState(stance);
+        stats.setAttackingOrSpell((status.mFlags & A::sAttack) != 0);
+
+        // Once per hit
+        const std::uint8_t started = status.mFlags & ~status.mAppliedFlags;
+        if (started & A::sHit)
+            stats.setHitRecovery(true);
+        if (started & A::sKnockdown)
+            stats.setKnockedDown(true);
+        status.mAppliedFlags = status.mFlags;
     }
 
     void ClientHook::removePuppet(std::uint32_t playerId)
@@ -914,7 +971,7 @@ namespace OMWMp
         {
             if (renderTime - it->second.latestTime() > trackTimeout)
             {
-                mActorHealth.erase(it->first);
+                mActorStatus.erase(it->first);
                 it = mActorTracks.erase(it); // out of view
                 continue;
             }
@@ -925,8 +982,8 @@ namespace OMWMp
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {
                 place(actor, sample->mPosition, sample->mYaw);
-                if (const auto health = mActorHealth.find(it->first); health != mActorHealth.end())
-                    mirrorHealth(actor, health->second.mHealth, health->second.mDead);
+                if (const auto status = mActorStatus.find(it->first); status != mActorStatus.end())
+                    animateActor(actor, it->second, renderTime, status->second);
             }
             ++it;
         }

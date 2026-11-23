@@ -104,6 +104,7 @@ int main(int argc, char** argv)
     int deaths = 0;
     int respawns = 0;
     bool wasDead = false;
+    std::size_t targetRun = 0, targetAttack = 0, targetHit = 0, targetDrawn = 0, targetSeen = 0;
     std::optional<Clock::time_point> inReachSince;
     const auto actorKey = [](const Protocol::RefNum& refNum) {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32) | refNum.mIndex;
@@ -272,6 +273,11 @@ int main(int argc, char** argv)
                             if (target && actorKey(a.mRefNum) == *target)
                             {
                                 targetHealthLow = std::min<int>(targetHealthLow, a.mHealth);
+                                ++targetSeen;
+                                targetRun += (a.mFlags & Protocol::ActorState::sRun) != 0;
+                                targetAttack += (a.mFlags & Protocol::ActorState::sAttack) != 0;
+                                targetHit += (a.mFlags & Protocol::ActorState::sHit) != 0;
+                                targetDrawn += a.mStance == 1;
                                 if ((a.mFlags & Protocol::ActorState::sDead) && !targetDied)
                                 {
                                     targetDied = true;
@@ -363,6 +369,7 @@ int main(int argc, char** argv)
         name.c_str(), joined ? "yes" : "no", moved, snapshots, rate, staleAcks, jumpsSeen, static_cast<unsigned>(jumps));
     if (fighter)
     {
+        std::printf("%s: target seen %zu times: weapon out %zu, running %zu, swinging %zu, recoiling %zu\n", name.c_str(), targetSeen, targetDrawn, targetRun, targetAttack, targetHit);
         std::printf("%s: FIGHT target health %d -> %d%s, own health %.0f -> lowest %.0f, died %d, respawned %d\n",
             name.c_str(), targetHealthStart, targetHealthLow, targetDied ? " (killed)" : "", ownHealthStart, ownHealthLow,
             deaths, respawns);

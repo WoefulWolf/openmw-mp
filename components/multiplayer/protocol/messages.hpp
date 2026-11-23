@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 9;
+    constexpr std::uint16_t protocolVersion = 10;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -72,6 +72,8 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sSneak = 1 << 2;
         static constexpr std::uint8_t sAttack = 1 << 3; // Attack or cast held
         static constexpr std::uint8_t sDead = 1 << 4; // PlayerState only
+        static constexpr std::uint8_t sHit = 1 << 5; // PlayerState only: recoiling
+        static constexpr std::uint8_t sKnockdown = 1 << 6; // PlayerState only
     };
 
     /// The server checks and does it; the client does nothing itself
@@ -160,8 +162,15 @@ namespace Multiplayer::Protocol
         float mYaw = 0;
         std::uint8_t mHealth = 255; // Fraction of base health, 0..255
         std::uint8_t mFlags = 0;
+        std::uint8_t mStance = 0; // MWMechanics::DrawState
 
+        // Animation state that movement alone doesn't show
         static constexpr std::uint8_t sDead = 1 << 0;
+        static constexpr std::uint8_t sRun = 1 << 1;
+        static constexpr std::uint8_t sSneak = 1 << 2;
+        static constexpr std::uint8_t sAttack = 1 << 3; // Swinging or casting
+        static constexpr std::uint8_t sHit = 1 << 4; // Recoiling
+        static constexpr std::uint8_t sKnockdown = 1 << 5;
     };
 
     struct DynamicStats

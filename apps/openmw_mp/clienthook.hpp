@@ -45,6 +45,7 @@ namespace OMWMp
             bool mInView = false; // in the latest snapshot
             std::vector<Multiplayer::Protocol::InventoryItem> mEquipment;
             bool mEquipmentChanged = false; // not yet put on the body
+            std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
         };
 
         void poll();
@@ -66,6 +67,8 @@ namespace OMWMp
         bool interceptActivation(const MWWorld::Ptr& object);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
+        struct ActorStatus;
+        void animateActor(const MWWorld::Ptr& actor, const Track& track, double renderTime, ActorStatus& status);
         void removePuppet(std::uint32_t playerId);
         double now() const;
 
@@ -83,12 +86,14 @@ namespace OMWMp
         std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
         std::optional<double> mClockOffset; // server time minus local time, smoothed
         std::map<std::uint64_t, Track> mActorTracks; // content actors, by RefNum
-        struct ActorHealth
+        struct ActorStatus
         {
             std::uint8_t mHealth = 255;
-            bool mDead = false;
+            std::uint8_t mFlags = 0; // Protocol::ActorState flags from the latest snapshot
+            std::uint8_t mStance = 0;
+            std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
         };
-        std::map<std::uint64_t, ActorHealth> mActorHealth; // as the latest snapshot has it
+        std::map<std::uint64_t, ActorStatus> mActorStatus;
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;

@@ -210,6 +210,7 @@ namespace Multiplayer::Protocol
                     w.write(a.mYaw);
                     w.write(a.mHealth);
                     w.write(a.mFlags);
+                    w.write(a.mStance);
                 }
                 w.write(static_cast<std::uint16_t>(m.mDoors.size()));
                 for (const DoorState& d : m.mDoors)
@@ -498,6 +499,9 @@ namespace Multiplayer::Protocol
                     a.mYaw = r.read<float>();
                     a.mHealth = r.read<std::uint8_t>();
                     a.mFlags = r.read<std::uint8_t>();
+                    a.mStance = r.read<std::uint8_t>();
+                    if (a.mStance > 2)
+                        throw DecodeError("stance out of range");
                 }
                 const std::size_t doors = r.readCount(maxSnapshotDoors);
                 m.mDoors.resize(doors);

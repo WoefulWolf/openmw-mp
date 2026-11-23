@@ -89,6 +89,26 @@ namespace OMWServer
             return static_cast<std::uint8_t>(std::max(health.getCurrent() > 0.f ? 1.f : 0.f, std::round(fraction * 255.f)));
         }
 
+        std::uint8_t animationFlagsOf(const MWWorld::Ptr& actor)
+        {
+            using A = Protocol::ActorState;
+            const MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            std::uint8_t flags = 0;
+            if (stats.isDead())
+                flags |= A::sDead;
+            if (stats.getMovementFlag(MWMechanics::CreatureStats::Flag_Run))
+                flags |= A::sRun;
+            if (stats.getMovementFlag(MWMechanics::CreatureStats::Flag_Sneak))
+                flags |= A::sSneak;
+            if (stats.getAttackingOrSpell())
+                flags |= A::sAttack;
+            if (stats.getHitRecovery())
+                flags |= A::sHit;
+            if (stats.getKnockedDown())
+                flags |= A::sKnockdown;
+            return flags;
+        }
+
         // Long enough for the death animation to play out
         constexpr auto respawnDelay = std::chrono::seconds(6);
 
@@ -852,7 +872,9 @@ namespace OMWServer
                     other.mInput.mForward, other.mInput.mRight,
                     static_cast<std::uint8_t>((other.mInput.mFlags & ~(Protocol::Input::sJump | Protocol::Input::sDead))
                         | (other.mJumpedThisTick ? Protocol::Input::sJump : 0)
-                        | (otherStats.isDead() ? Protocol::Input::sDead : 0)),
+                        | (otherStats.isDead() ? Protocol::Input::sDead : 0)
+                        | (otherStats.getHitRecovery() ? Protocol::Input::sHit : 0)
+                        | (otherStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0)),
                     static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody) });
             }
 
@@ -863,9 +885,8 @@ namespace OMWServer
                     && snapshot.mActors.size() < Protocol::maxSnapshotActors)
                     snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
-                        healthOf(actor),
-                        static_cast<std::uint8_t>(
-                            actor.getClass().getCreatureStats(actor).isDead() ? Protocol::ActorState::sDead : 0) });
+                        healthOf(actor), animationFlagsOf(actor),
+                        static_cast<std::uint8_t>(actor.getClass().getCreatureStats(actor).getDrawState()) });
                 return true;
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {
