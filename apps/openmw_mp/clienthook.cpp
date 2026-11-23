@@ -23,6 +23,7 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/datetimemanager.hpp"
 #include "../openmw/mwworld/doorstate.hpp"
 #include "../openmw/mwworld/player.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
@@ -271,6 +272,11 @@ namespace OMWMp
                 position += step;
             mPendingCorrection -= step;
         }
+
+        // Menus pause through Lua pause tags; lift them so the shared world keeps running
+        MWWorld::DateTimeManager& time = *MWBase::Environment::get().getWorld()->getTimeManager();
+        while (!time.getPausedTags().empty())
+            time.unpause(*time.getPausedTags().begin());
 
         poll();
         applyRemovals();
