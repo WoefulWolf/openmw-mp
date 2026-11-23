@@ -824,7 +824,8 @@ namespace OMWServer
                 movement.mPosition[0] = movement.mPosition[1] = movement.mPosition[2] = 0;
                 continue;
             }
-            world.rotateObject(body, osg::Vec3f(0.f, 0.f, input.mYaw), MWBase::RotationFlag_none);
+            // Pitch aims shots and swings; actors' bodies only turn with the yaw.
+            world.rotateObject(body, osg::Vec3f(input.mPitch, 0.f, input.mYaw), MWBase::RotationFlag_none);
             movement.mPosition[0] = input.mRight;
             movement.mPosition[1] = input.mForward;
             player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
@@ -948,7 +949,8 @@ namespace OMWServer
                         | (otherStats.isDead() ? Protocol::Input::sDead : 0)
                         | (otherStats.getHitRecovery() ? Protocol::Input::sHit : 0)
                         | (otherStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0)),
-                    static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody) });
+                    static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody),
+                    otherBody.getRefData().getPosition().rot[0] });
             }
 
             // Content actors only; actors made at runtime don't exist on the client yet
@@ -959,7 +961,8 @@ namespace OMWServer
                     snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
                         healthOf(actor), animationFlagsOf(actor),
-                        static_cast<std::uint8_t>(actor.getClass().getCreatureStats(actor).getDrawState()) });
+                        static_cast<std::uint8_t>(actor.getClass().getCreatureStats(actor).getDrawState()),
+                        actor.getRefData().getPosition().rot[0] });
                 return true;
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {

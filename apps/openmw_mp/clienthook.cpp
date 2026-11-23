@@ -60,15 +60,16 @@ namespace OMWMp
                 | refNum.mIndex;
         }
 
-        // Tiny offsets are skipped to leave physics alone
-        void place(const MWWorld::Ptr& ptr, const osg::Vec3f& position, float yaw)
+        // Tiny offsets are skipped to leave physics alone; pitch only aims, bodies turn by yaw
+        void place(const MWWorld::Ptr& ptr, const osg::Vec3f& position, float yaw, float pitch = 0.f)
         {
             const osg::Vec3f offset = position - ptr.getRefData().getPosition().asVec3();
             if (offset.length2() > 0.25f)
                 MWBase::Environment::get().getWorld()->moveObjectBy(ptr, offset, false);
-            if (std::abs(ptr.getRefData().getPosition().rot[2] - yaw) > 0.001f)
+            const float* rot = ptr.getRefData().getPosition().rot;
+            if (std::abs(rot[2] - yaw) > 0.001f || std::abs(rot[0] - pitch) > 0.001f)
                 MWBase::Environment::get().getWorld()->rotateObject(
-                    ptr, osg::Vec3f(0.f, 0.f, yaw), MWBase::RotationFlag_none);
+                    ptr, osg::Vec3f(pitch, 0.f, yaw), MWBase::RotationFlag_none);
         }
 
         osg::Vec3f fromWire(const Protocol::Vec3& v)
@@ -385,6 +386,7 @@ namespace OMWMp
             status.mHealth = state.mHealth;
             status.mFlags = state.mFlags;
             status.mStance = state.mStance;
+            status.mPitch = state.mPitch;
         }
         applyDoors(snapshot);
     }
@@ -918,7 +920,7 @@ namespace OMWMp
         }
 
         // Movement settings only pick the walk or run animation
-        place(body, sample->mPosition, sample->mYaw);
+        place(body, sample->mPosition, sample->mYaw, puppet.mLastState.mPitch);
         const Protocol::PlayerState& state = puppet.mLastState;
         MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
         movement.mPosition[0] = state.mRight;
@@ -1022,8 +1024,9 @@ namespace OMWMp
             const std::optional<Track::Sample> sample = it->second.at(renderTime);
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {
-                place(actor, sample->mPosition, sample->mYaw);
-                if (const auto status = mActorStatus.find(it->first); status != mActorStatus.end())
+                const auto status = mActorStatus.find(it->first);
+                place(actor, sample->mPosition, sample->mYaw, status != mActorStatus.end() ? status->second.mPitch : 0.f);
+                if (status != mActorStatus.end())
                     animateActor(actor, it->second, renderTime, status->second);
             }
             ++it;

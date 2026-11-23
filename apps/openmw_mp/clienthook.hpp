@@ -92,6 +92,7 @@ namespace OMWMp
             std::uint8_t mHealth = 255;
             std::uint8_t mFlags = 0; // Protocol::ActorState flags from the latest snapshot
             std::uint8_t mStance = 0;
+            float mPitch = 0;
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
         };
         std::map<std::uint64_t, ActorStatus> mActorStatus;

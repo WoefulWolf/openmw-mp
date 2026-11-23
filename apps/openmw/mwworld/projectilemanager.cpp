@@ -493,10 +493,18 @@ namespace MWWorld
         {
             mCleanupTimer = 2.0f;
 
-            auto isCleanable = [](const ProjectileManager::State& state) -> bool {
+            // Far from every player, local or remote
+            std::vector<MWWorld::Ptr> players = MWBase::Environment::get().getWorld()->getRemotePlayers();
+            players.push_back(MWMechanics::getPlayer());
+            auto isCleanable = [&players](const ProjectileManager::State& state) -> bool {
                 const float farawayThreshold = 72000.0f;
-                osg::Vec3 playerPos = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
-                return (state.mNode->getPosition() - playerPos).length2() >= farawayThreshold * farawayThreshold;
+                for (const MWWorld::Ptr& player : players)
+                {
+                    const osg::Vec3 playerPos = player.getRefData().getPosition().asVec3();
+                    if ((state.mNode->getPosition() - playerPos).length2() < farawayThreshold * farawayThreshold)
+                        return false;
+                }
+                return true;
             };
 
             for (auto& projectileState : mProjectiles)
@@ -551,7 +559,7 @@ namespace MWWorld
             // For AI actors, get combat targets to use in the ray cast. Only those targets will return a positive hit
             // result.
             std::vector<MWWorld::Ptr> targetActors;
-            if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
+            if (!caster.isEmpty() && caster.getClass().isActor() && !MWMechanics::isPlayerControlled(caster))
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
         }
@@ -582,7 +590,7 @@ namespace MWWorld
             // For AI actors, get combat targets to use in the ray cast. Only those targets will return a positive hit
             // result.
             std::vector<MWWorld::Ptr> targetActors;
-            if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
+            if (!caster.isEmpty() && caster.getClass().isActor() && !MWMechanics::isPlayerControlled(caster))
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
         }
@@ -626,8 +634,10 @@ namespace MWWorld
             if (projectile->getHitWater())
                 mRendering->emitWaterRipple(hitPosition);
 
-            MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
-                projectileState.mAttackStrength, projectileState.mAttackWindUp);
+            // Multiplayer: the server decides the hit; here the projectile just disappears
+            if (MWMechanics::areLocalHitsEnabled())
+                MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
+                    projectileState.mAttackStrength, projectileState.mAttackWindUp);
             projectileState.mToDelete = true;
         }
 
@@ -665,8 +675,9 @@ namespace MWWorld
                 hitNormal = projectile->velocity();
                 hitNormal.normalize();
             }
-            MWBase::Environment::get().getLuaManager()->magicProjectileHit(
-                magicBoltState.mSpellId, caster, magicBoltState.mItem, target, hitPos, hitNormal);
+            if (MWMechanics::areLocalHitsEnabled())
+                MWBase::Environment::get().getLuaManager()->magicProjectileHit(
+                    magicBoltState.mSpellId, caster, magicBoltState.mItem, target, hitPos, hitNormal);
 
             magicBoltState.mToDelete = true;
         }

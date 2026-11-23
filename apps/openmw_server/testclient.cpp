@@ -40,7 +40,8 @@ int main(int argc, char** argv)
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
     bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
-    std::string equip; // record id to equip once joined
+    std::string equip; // record ids to use (equip) once joined, comma-separated
+    float fightRange = 110.f; // --fight: how close to stand before attacking
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -65,6 +66,8 @@ int main(int argc, char** argv)
             fighter = value == "1";
         else if (key == "--equip")
             equip = value;
+        else if (key == "--fight-range")
+            fightRange = static_cast<float>(std::atof(value.c_str()));
     }
 
     std::string error;
@@ -237,10 +240,15 @@ int main(int argc, char** argv)
                     ++snapshots;
                     if (!equip.empty())
                     {
-                        Protocol::UseItem use;
-                        use.mRecord = ESMRefText(equip);
-                        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
-                        std::printf("%s: equips %s\n", name.c_str(), use.mRecord.c_str());
+                        std::stringstream items(equip);
+                        std::string item;
+                        while (std::getline(items, item, ','))
+                        {
+                            Protocol::UseItem use;
+                            use.mRecord = ESMRefText(item);
+                            endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
+                            std::printf("%s: equips %s\n", name.c_str(), use.mRecord.c_str());
+                        }
                         equip.clear();
                     }
                     if (fighter)
@@ -343,7 +351,7 @@ int main(int argc, char** argv)
                     const float dx = a.mPosition.mX - last.mPosition.mX;
                     const float dy = a.mPosition.mY - last.mPosition.mY;
                     input.mYaw = std::atan2(dx, dy);
-                    if (std::hypot(dx, dy) > 110.f)
+                    if (std::hypot(dx, dy) > fightRange)
                         input.mForward = 1;
                     else
                     {

@@ -202,6 +202,7 @@ namespace Multiplayer::Protocol
                     w.write(p.mFlags);
                     w.write(p.mStance);
                     w.write(p.mHealth);
+                    w.write(p.mPitch);
                 }
                 w.write(static_cast<std::uint16_t>(m.mActors.size()));
                 for (const ActorState& a : m.mActors)
@@ -213,6 +214,7 @@ namespace Multiplayer::Protocol
                     w.write(a.mHealth);
                     w.write(a.mFlags);
                     w.write(a.mStance);
+                    w.write(a.mPitch);
                 }
                 w.write(static_cast<std::uint16_t>(m.mDoors.size()));
                 for (const DoorState& d : m.mDoors)
@@ -512,6 +514,7 @@ namespace Multiplayer::Protocol
                     p.mFlags = r.read<std::uint8_t>();
                     p.mStance = r.read<std::uint8_t>();
                     p.mHealth = r.read<std::uint8_t>();
+                    p.mPitch = r.read<float>();
                     if (p.mStance > 2)
                         throw DecodeError("stance out of range");
                 }
@@ -526,6 +529,7 @@ namespace Multiplayer::Protocol
                     a.mHealth = r.read<std::uint8_t>();
                     a.mFlags = r.read<std::uint8_t>();
                     a.mStance = r.read<std::uint8_t>();
+                    a.mPitch = r.read<float>();
                     if (a.mStance > 2)
                         throw DecodeError("stance out of range");
                 }

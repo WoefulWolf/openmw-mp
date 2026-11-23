@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 11;
+    constexpr std::uint16_t protocolVersion = 12;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -154,6 +154,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mFlags = 0; // Input flags
         std::uint8_t mStance = 0;
         std::uint8_t mHealth = 255; // Fraction of base health, 0..255
+        float mPitch = 0; // Radians
     };
 
     struct ActorState
@@ -164,6 +165,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mHealth = 255; // Fraction of base health, 0..255
         std::uint8_t mFlags = 0;
         std::uint8_t mStance = 0; // MWMechanics::DrawState
+        float mPitch = 0; // Radians
 
         // Animation state that movement alone doesn't show
         static constexpr std::uint8_t sDead = 1 << 0;
