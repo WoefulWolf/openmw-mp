@@ -201,6 +201,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mStats.mFatigue);
                 w.write(m.mStats.mFatigueBase);
                 w.write(m.mDead);
+                w.write(m.mReactions);
                 w.write(static_cast<std::uint16_t>(m.mPlayers.size()));
                 for (const PlayerState& p : m.mPlayers)
                 {
@@ -543,6 +544,7 @@ namespace Multiplayer::Protocol
                 m.mStats.mFatigue = r.read<float>();
                 m.mStats.mFatigueBase = r.read<float>();
                 m.mDead = r.read<std::uint8_t>();
+                m.mReactions = r.read<std::uint8_t>();
                 const std::size_t players = r.readCount(maxSnapshotPlayers);
                 m.mPlayers.resize(players);
                 for (PlayerState& p : m.mPlayers)

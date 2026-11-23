@@ -119,6 +119,7 @@ namespace OMWMp
         std::uint8_t mJumps = 0;
         bool mJumpHeld = false;
         std::uint8_t mAttacks = 0; // press count
+        std::uint8_t mAppliedReactions = 0; // own recoil and knockdown, as last applied
         bool mAttackHeld = false;
         osg::Vec3f mPendingCorrection; // server error left to blend in
         std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position

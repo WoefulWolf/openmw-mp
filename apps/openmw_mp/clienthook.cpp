@@ -421,6 +421,14 @@ namespace OMWMp
                 "You have died. You will wake at the nearest temple or shrine.");
             Log(Debug::Info) << "Multiplayer: died";
         }
+        // Once per hit, as vanilla does for the player
+        const std::uint8_t started = snapshot.mReactions & ~mAppliedReactions;
+        if (started & Protocol::Input::sHit)
+            stats.setHitRecovery(true);
+        if (started & Protocol::Input::sKnockdown)
+            stats.setKnockedDown(true);
+        mAppliedReactions = snapshot.mReactions;
+
         const float values[3][2] = { { snapshot.mStats.mHealth, snapshot.mStats.mHealthBase },
             { snapshot.mStats.mMagicka, snapshot.mStats.mMagickaBase },
             { snapshot.mStats.mFatigue, snapshot.mStats.mFatigueBase } };

@@ -51,13 +51,15 @@ namespace
         snapshot.mActors.push_back({ { 100, 0 }, { 7, 8, 9 }, 0.25f, 0, Protocol::ActorState::sDead, 1 });
         snapshot.mStats.mHealth = 33;
         snapshot.mDead = 1;
+        snapshot.mReactions = Protocol::Input::sKnockdown;
         const auto decodedSnapshot
             = std::get<Protocol::Snapshot>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(snapshot))));
         check(decodedSnapshot.mTick == 7 && decodedSnapshot.mPlayers.size() == 1 && decodedSnapshot.mActors.size() == 1
                 && decodedSnapshot.mActors[0].mRefNum.mIndex == 100 && decodedSnapshot.mPosition.mZ == 3
                 && decodedSnapshot.mActors[0].mFlags == Protocol::ActorState::sDead && decodedSnapshot.mActors[0].mStance == 1
                 && decodedSnapshot.mPlayers[0].mHealth == 128
-                && decodedSnapshot.mStats.mHealth == 33 && decodedSnapshot.mDead == 1,
+                && decodedSnapshot.mStats.mHealth == 33 && decodedSnapshot.mDead == 1
+                && decodedSnapshot.mReactions == Protocol::Input::sKnockdown,
             "snapshot round trip");
     }
 

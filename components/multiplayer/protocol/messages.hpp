@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 14;
+    constexpr std::uint16_t protocolVersion = 15;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -216,6 +216,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mTeleports = 0; // A change moves the client
         DynamicStats mStats;
         std::uint8_t mDead = 0;
+        std::uint8_t mReactions = 0; // Input::sHit, Input::sKnockdown
         std::vector<PlayerState> mPlayers; // Others in this player's cells
         std::vector<ActorState> mActors;
         std::vector<DoorState> mDoors;

@@ -996,6 +996,8 @@ namespace OMWServer
                 bodyStats.getMagicka().getCurrent(), bodyStats.getMagicka().getModified(),
                 bodyStats.getFatigue().getCurrent(), bodyStats.getFatigue().getModified() };
             snapshot.mDead = bodyStats.isDead() ? 1 : 0;
+            snapshot.mReactions = static_cast<std::uint8_t>((bodyStats.getHitRecovery() ? Protocol::Input::sHit : 0)
+                | (bodyStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0));
 
             for (const auto& [otherConnection, other] : mPlayers)
             {

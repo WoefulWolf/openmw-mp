@@ -118,6 +118,8 @@ int main(int argc, char** argv)
     int deaths = 0;
     int respawns = 0;
     bool wasDead = false;
+    std::size_t ownRecoils = 0, ownKnockdowns = 0;
+    std::uint8_t lastReactions = 0;
     std::size_t soundsHeard = 0, effectsSeen = 0;
     std::size_t targetRun = 0, targetAttack = 0, targetHit = 0, targetDrawn = 0, targetSeen = 0;
     std::optional<Clock::time_point> inReachSince;
@@ -317,6 +319,10 @@ int main(int argc, char** argv)
                             inReachSince.reset();
                         }
                         wasDead = s->mDead != 0;
+                        const std::uint8_t newReactions = s->mReactions & ~lastReactions;
+                        ownRecoils += (newReactions & Protocol::Input::sHit) != 0;
+                        ownKnockdowns += (newReactions & Protocol::Input::sKnockdown) != 0;
+                        lastReactions = s->mReactions;
                         if (!target)
                         {
                             float nearest = 1e9f;
@@ -453,7 +459,7 @@ int main(int argc, char** argv)
     if (fighter)
     {
         std::printf("%s: target seen %zu times: weapon out %zu, running %zu, swinging %zu, recoiling %zu\n", name.c_str(), targetSeen, targetDrawn, targetRun, targetAttack, targetHit);
-        std::printf("%s: heard %zu sounds, saw %zu effects\n", name.c_str(), soundsHeard, effectsSeen);
+        std::printf("%s: heard %zu sounds, saw %zu effects; recoiled %zu times, knocked down %zu\n", name.c_str(), soundsHeard, effectsSeen, ownRecoils, ownKnockdowns);
         std::printf("%s: FIGHT target health %d -> %d%s, own health %.0f -> lowest %.0f, died %d, respawned %d\n",
             name.c_str(), targetHealthStart, targetHealthLow, targetDied ? " (killed)" : "", ownHealthStart, ownHealthLow,
             deaths, respawns);

@@ -57,7 +57,7 @@ namespace OMWServer
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
         mWindow = SDL_CreateWindow("openmw-server", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, contextSize,
-            contextSize, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+            contextSize, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR);
         if (mWindow == nullptr)
             throw std::runtime_error("Could not create the headless GL context: " + std::string(SDL_GetError()));
 
@@ -112,6 +112,8 @@ namespace OMWServer
         realizeOperations->add(new SceneUtil::Color::SelectColorFormatOperation());
         viewer.setRealizeOperation(realizeOperations);
         viewer.realize();
+        // GraphicsWindowSDL2 shows the window on realize
+        SDL_HideWindow(mWindow);
 
         if (!SceneUtil::glExtensionsReady())
             throw std::runtime_error("The headless GL context did not report its extensions");
