@@ -43,6 +43,7 @@ int main(int argc, char** argv)
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
     std::string castSpell; // --fight with this spell ready instead of a weapon
+    bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     for (int i = 1; i + 1 < argc; i += 2)
     {
         const std::string key = argv[i];
@@ -67,6 +68,8 @@ int main(int argc, char** argv)
             fighter = value == "1";
         else if (key == "--equip")
             equip = value;
+        else if (key == "--fight-players")
+            fightPlayers = value == "1";
         else if (key == "--cast")
             castSpell = value;
         else if (key == "--fight-range")
@@ -115,6 +118,30 @@ int main(int argc, char** argv)
     std::optional<Clock::time_point> inReachSince;
     const auto actorKey = [](const Protocol::RefNum& refNum) {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32) | refNum.mIndex;
+    };
+    struct Candidate
+    {
+        std::uint64_t mKey;
+        Protocol::Vec3 mPosition;
+        std::uint8_t mHealth;
+        bool mDead;
+        const Protocol::ActorState* mActor; // null for a player
+    };
+    const auto candidatesOf = [&](const Protocol::Snapshot& snapshot) {
+        std::vector<Candidate> candidates;
+        if (fightPlayers)
+        {
+            for (const Protocol::PlayerState& p : snapshot.mPlayers)
+                candidates.push_back({ (0xffffffffull << 32) | p.mPlayerId, p.mPosition, p.mHealth,
+                    (p.mFlags & Protocol::Input::sDead) != 0, nullptr });
+        }
+        else
+        {
+            for (const Protocol::ActorState& a : snapshot.mActors)
+                candidates.push_back({ actorKey(a.mRefNum), a.mPosition, a.mHealth,
+                    (a.mFlags & Protocol::ActorState::sDead) != 0, &a });
+        }
+        return candidates;
     };
     bool used = false;
     std::size_t inventoryStacks = 0;
@@ -288,13 +315,13 @@ int main(int argc, char** argv)
                         if (!target)
                         {
                             float nearest = 1e9f;
-                            for (const Protocol::ActorState& a : s->mActors)
+                            for (const Candidate& a : candidatesOf(*s))
                             {
                                 const float d = std::hypot(a.mPosition.mX - s->mPosition.mX, a.mPosition.mY - s->mPosition.mY);
-                                if (!(a.mFlags & Protocol::ActorState::sDead) && d < nearest)
+                                if (!a.mDead && d < nearest)
                                 {
                                     nearest = d;
-                                    target = actorKey(a.mRefNum);
+                                    target = a.mKey;
                                     targetHealthStart = a.mHealth;
                                     targetHealthLow = a.mHealth;
                                 }
@@ -303,17 +330,21 @@ int main(int argc, char** argv)
                                 std::printf("%s: fights actor %llu, %.0f units away\n", name.c_str(),
                                     static_cast<unsigned long long>(*target), nearest);
                         }
-                        for (const Protocol::ActorState& a : s->mActors)
+                        for (const Candidate& c : candidatesOf(*s))
                         {
-                            if (target && actorKey(a.mRefNum) == *target)
+                            if (target && c.mKey == *target)
                             {
-                                targetHealthLow = std::min<int>(targetHealthLow, a.mHealth);
+                                targetHealthLow = std::min<int>(targetHealthLow, c.mHealth);
                                 ++targetSeen;
-                                targetRun += (a.mFlags & Protocol::ActorState::sRun) != 0;
-                                targetAttack += (a.mFlags & Protocol::ActorState::sAttack) != 0;
-                                targetHit += (a.mFlags & Protocol::ActorState::sHit) != 0;
-                                targetDrawn += a.mStance == 1;
-                                if ((a.mFlags & Protocol::ActorState::sDead) && !targetDied)
+                                if (c.mActor != nullptr)
+                                {
+                                    const Protocol::ActorState& a = *c.mActor;
+                                    targetRun += (a.mFlags & Protocol::ActorState::sRun) != 0;
+                                    targetAttack += (a.mFlags & Protocol::ActorState::sAttack) != 0;
+                                    targetHit += (a.mFlags & Protocol::ActorState::sHit) != 0;
+                                    targetDrawn += a.mStance == 1;
+                                }
+                                if (c.mDead && !targetDied)
                                 {
                                     targetDied = true;
                                     std::printf("%s: the target died\n", name.c_str());
@@ -358,9 +389,9 @@ int main(int argc, char** argv)
             {
                 input.mForward = 0;
                 input.mStance = castSpell.empty() ? 1 : 2; // weapon (or fists) out, or magic ready
-                for (const Protocol::ActorState& a : last.mActors)
+                for (const Candidate& a : candidatesOf(last))
                 {
-                    if (!target || actorKey(a.mRefNum) != *target || (a.mFlags & Protocol::ActorState::sDead))
+                    if (!target || a.mKey != *target || a.mDead)
                         continue;
                     const float dx = a.mPosition.mX - last.mPosition.mX;
                     const float dy = a.mPosition.mY - last.mPosition.mY;

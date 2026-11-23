@@ -527,6 +527,8 @@ namespace OMWMp
                 if (const ESM::Spell* spell = records.get<ESM::Spell>().search(ESM::RefId::deserializeText(id)))
                     spells.add(spell);
             }
+            // A spell chosen before the list arrived may have been refused; resend
+            mSentMagic = Protocol::SelectMagic();
         }
         const ESM::RefId classId = ESM::RefId::deserializeText(character.mClass);
         MWWorld::ESMStore& store = world.getStore();

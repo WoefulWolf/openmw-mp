@@ -546,9 +546,13 @@ namespace OMWServer
             // Only a spell the character has.
             const ESM::RefId spell = ESM::RefId::deserializeText(select.mSpell);
             if (!stats.getSpells().hasSpell(spell))
+            {
+                Log(Debug::Info) << "Network: " << player.mName << " does not know " << spell;
                 return;
+            }
             stats.getSpells().setSelectedSpell(spell);
             inventory.setSelectedEnchantItem(inventory.end());
+            Log(Debug::Info) << "Network: " << player.mName << " readies " << spell;
             return;
         }
         const ESM::RefId record = ESM::RefId::deserializeText(select.mItem);
@@ -558,6 +562,7 @@ namespace OMWServer
             {
                 inventory.setSelectedEnchantItem(it);
                 stats.getSpells().setSelectedSpell(ESM::RefId());
+                Log(Debug::Info) << "Network: " << player.mName << " readies " << record;
                 return;
             }
         }
