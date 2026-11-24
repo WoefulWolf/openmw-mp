@@ -28,7 +28,15 @@ namespace OMWMp
     class ClientHook final : public OMW::FrameHook
     {
     public:
-        ClientHook(std::string address, std::string name, std::vector<std::string> contentFiles);
+        struct Login
+        {
+            std::string mAccount;
+            std::string mPassword;
+            std::string mCharacter; // empty lists the account's characters
+            std::string mDeleteCharacter; // must repeat mCharacter
+        };
+
+        ClientHook(std::string address, Login login, std::vector<std::string> contentFiles);
         ~ClientHook() override;
 
         bool startGame() override;
@@ -80,6 +88,7 @@ namespace OMWMp
 
         std::string mAddress;
         std::string mName;
+        Login mLogin;
         std::vector<std::string> mContentFiles;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         Multiplayer::Net::ConnectionId mConnection = 0;

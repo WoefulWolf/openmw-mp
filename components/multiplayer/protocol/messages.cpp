@@ -35,6 +35,7 @@ namespace Multiplayer::Protocol
             ActorEffect = 114,
             PlayerActiveSpells = 115,
             ActorEquipment = 116,
+            AccountInfo = 117,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -84,6 +85,9 @@ namespace Multiplayer::Protocol
                 w.write(static_cast<std::uint16_t>(m.mContentFiles.size()));
                 for (const std::string& file : m.mContentFiles)
                     w.writeString(file);
+                w.writeString(m.mAccount);
+                w.writeString(m.mPassword);
+                w.writeString(m.mDeleteCharacter);
             }
 
             void operator()(const Input& m) const
@@ -171,6 +175,15 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Reject));
                 w.writeString(m.mReason);
+            }
+
+            void operator()(const AccountInfo& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::AccountInfo));
+                w.write(static_cast<std::uint8_t>(m.mCharacters.size()));
+                for (const std::string& name : m.mCharacters)
+                    w.writeString(name);
+                w.writeString(m.mNotice);
             }
 
             void operator()(const PlayerJoined& m) const
@@ -451,6 +464,9 @@ namespace Multiplayer::Protocol
                 m.mContentFiles.reserve(count);
                 for (std::size_t i = 0; i < count; ++i)
                     m.mContentFiles.push_back(r.readString(maxContentFileName));
+                m.mAccount = r.readString(maxNameLength);
+                m.mPassword = r.readString(maxPasswordLength);
+                m.mDeleteCharacter = r.readString(maxNameLength);
                 result = std::move(m);
                 break;
             }
@@ -555,6 +571,18 @@ namespace Multiplayer::Protocol
             case Type::Reject:
                 result = Reject{ r.readString(maxReasonLength) };
                 break;
+            case Type::AccountInfo:
+            {
+                AccountInfo m;
+                const std::size_t count = r.read<std::uint8_t>();
+                if (count > maxCharactersPerAccount)
+                    throw DecodeError("too many characters");
+                for (std::size_t i = 0; i < count; ++i)
+                    m.mCharacters.push_back(r.readString(maxNameLength));
+                m.mNotice = r.readString(maxReasonLength);
+                result = std::move(m);
+                break;
+            }
             case Type::PlayerJoined:
             {
                 PlayerJoined m;

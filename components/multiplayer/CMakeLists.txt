@@ -65,6 +65,8 @@ if(MSVC)
 endif()
 
 add_library(openmw_multiplayer STATIC
+    auth/password.hpp
+    auth/password.cpp
     net/transport.hpp
     net/transport.cpp
     protocol/codec.hpp

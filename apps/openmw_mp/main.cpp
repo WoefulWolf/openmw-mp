@@ -1,4 +1,4 @@
-// openmw-mp: OpenMW as a multiplayer client. Derived from apps/openmw/main.cpp, plus --connect and --name
+// apps/openmw/main.cpp plus the multiplayer options and ClientHook; re-sync after rebasing
 
 #include <components/debug/debugging.hpp>
 #include <components/fallback/fallback.hpp>
@@ -51,7 +51,13 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
     bpo::options_description multiplayer("Multiplayer");
     multiplayer.add_options()("connect", bpo::value<std::string>()->default_value(""),
         "join the multiplayer server at HOST:PORT")(
-        "name", bpo::value<std::string>()->default_value("Player"), "your name on the server");
+        "account", bpo::value<std::string>()->default_value(""),
+        "your account on the server (registered the first time you log in; default: the character's name)")(
+        "password", bpo::value<std::string>()->default_value(""), "your account's password")(
+        "name", bpo::value<std::string>()->default_value(""),
+        "the character to play (a new name makes a new character); empty to list your characters")(
+        "delete-character", bpo::value<std::string>()->default_value(""),
+        "delete the character given with --name, typing its name again here");
     desc.add(multiplayer);
     bpo::variables_map variables;
 
@@ -176,9 +182,20 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
         Log(Debug::Error) << "openmw-mp needs --connect HOST:PORT (use openmw to play alone)";
         return false;
     }
+    OMWMp::ClientHook::Login login;
+    login.mCharacter = variables["name"].as<std::string>();
+    login.mAccount = variables["account"].as<std::string>();
+    if (login.mAccount.empty())
+        login.mAccount = login.mCharacter;
+    login.mPassword = variables["password"].as<std::string>();
+    login.mDeleteCharacter = variables["delete-character"].as<std::string>();
+    if (login.mAccount.empty() || login.mPassword.empty())
+    {
+        Log(Debug::Error) << "openmw-mp needs --account (or --name) and --password";
+        return false;
+    }
     engine.setSkipMenu(true, false);
-    engine.setFrameHook(
-        std::make_unique<OMWMp::ClientHook>(server, variables["name"].as<std::string>(), std::move(loadOrder)));
+    engine.setFrameHook(std::make_unique<OMWMp::ClientHook>(server, std::move(login), std::move(loadOrder)));
 
     return true;
 }

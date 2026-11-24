@@ -36,6 +36,9 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::string address = "127.0.0.1:25565";
     std::string name = "Bot";
+    std::string account; // default: the character's name
+    std::string password = "test";
+    std::string deleteCharacter;
     std::string content = "builtin.omwscripts,Morrowind.esm,Tribunal.esm,Bloodmoon.esm";
     double seconds = 20;
     float yaw = 0.5f;
@@ -58,6 +61,12 @@ int main(int argc, char** argv)
             address = value;
         else if (key == "--name")
             name = value;
+        else if (key == "--account")
+            account = value;
+        else if (key == "--password")
+            password = value;
+        else if (key == "--delete-character")
+            deleteCharacter = value;
         else if (key == "--content")
             content = value;
         else if (key == "--seconds")
@@ -171,6 +180,9 @@ int main(int argc, char** argv)
                 connection = event.mConnection;
                 Protocol::Hello hello;
                 hello.mName = name;
+                hello.mAccount = account.empty() ? name : account;
+                hello.mPassword = password;
+                hello.mDeleteCharacter = deleteCharacter;
                 std::stringstream list(content);
                 for (std::string file; std::getline(list, file, ',');)
                     hello.mContentFiles.push_back(file);
@@ -190,6 +202,14 @@ int main(int argc, char** argv)
                     joined = true;
                     std::printf("%s: joined as player %u at (%.0f, %.0f, %.0f)\n", name.c_str(), w->mPlayerId,
                         w->mPosition.mX, w->mPosition.mY, w->mPosition.mZ);
+                }
+                else if (const auto* info = std::get_if<Protocol::AccountInfo>(&message))
+                {
+                    std::string characters;
+                    for (const std::string& character : info->mCharacters)
+                        characters += (characters.empty() ? "" : ", ") + character;
+                    std::printf("%s: account: %s; characters: %s\n", name.c_str(), info->mNotice.c_str(),
+                        characters.empty() ? "none" : characters.c_str());
                 }
                 else if (const auto* r = std::get_if<Protocol::Reject>(&message))
                 {

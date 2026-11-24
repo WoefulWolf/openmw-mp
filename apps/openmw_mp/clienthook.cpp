@@ -120,9 +120,10 @@ namespace OMWMp
 
     }
 
-    ClientHook::ClientHook(std::string address, std::string name, std::vector<std::string> contentFiles)
+    ClientHook::ClientHook(std::string address, Login login, std::vector<std::string> contentFiles)
         : mAddress(std::move(address))
-        , mName(std::move(name))
+        , mName(login.mCharacter)
+        , mLogin(std::move(login))
         , mContentFiles(std::move(contentFiles))
     {
     }
@@ -207,6 +208,9 @@ namespace OMWMp
                     Protocol::Hello hello;
                     hello.mName = mName;
                     hello.mContentFiles = mContentFiles;
+                    hello.mAccount = mLogin.mAccount;
+                    hello.mPassword = mLogin.mPassword;
+                    hello.mDeleteCharacter = mLogin.mDeleteCharacter;
                     mEndpoint->send(
                         mConnection, Protocol::encode(Protocol::ClientMessage(hello)), Net::Delivery::Reliable);
                     break;
@@ -232,6 +236,19 @@ namespace OMWMp
                     }
                     if (const auto* reject = std::get_if<Protocol::Reject>(&message))
                         throw std::runtime_error("The server refused to let you join: " + reject->mReason);
+                    if (const auto* account = std::get_if<Protocol::AccountInfo>(&message))
+                    {
+                        std::string characters;
+                        for (const std::string& character : account->mCharacters)
+                            characters += (characters.empty() ? "" : ", ") + character;
+                        const std::string text = (account->mNotice.empty() ? "" : account->mNotice + ". ")
+                            + "Characters of " + mLogin.mAccount + ": " + (characters.empty() ? "none" : characters);
+                        Log(Debug::Info) << "Multiplayer: " << text;
+                        // Only listing or deleting characters
+                        if (mName.empty() || !mLogin.mDeleteCharacter.empty())
+                            throw std::runtime_error(text);
+                        continue;
+                    }
                     if (const auto* welcome = std::get_if<Protocol::Welcome>(&message))
                     {
                         mWelcome = *welcome;

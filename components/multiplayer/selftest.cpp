@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <thread>
 
+#include "auth/password.hpp"
 #include "net/transport.hpp"
 #include "protocol/codec.hpp"
 #include "protocol/messages.hpp"
@@ -23,6 +24,15 @@ namespace
         }
     }
 
+    void testPasswords()
+    {
+        const std::string stored = Multiplayer::Auth::hashPassword("correct horse");
+        check(Multiplayer::Auth::verifyPassword("correct horse", stored), "password verifies");
+        check(!Multiplayer::Auth::verifyPassword("wrong horse", stored), "wrong password fails");
+        check(Multiplayer::Auth::hashPassword("correct horse") != stored, "salted hashes differ");
+        check(!Multiplayer::Auth::verifyPassword("correct horse", "garbage"), "malformed hash fails");
+    }
+
     void testRoundTrips()
     {
         Protocol::Hello hello;
@@ -30,6 +40,22 @@ namespace
         hello.mContentFiles = { "morrowind.esm", "tribunal.esm" };
         const auto decodedHello = std::get<Protocol::Hello>(Protocol::decodeClient(Protocol::encode(hello)));
         check(decodedHello.mName == "Alice" && decodedHello.mContentFiles.size() == 2, "hello round trip");
+        hello.mAccount = "alice-account";
+        hello.mPassword = "correct horse";
+        hello.mDeleteCharacter = "Alice";
+        const auto decodedLogin = std::get<Protocol::Hello>(Protocol::decodeClient(Protocol::encode(hello)));
+        check(decodedLogin.mAccount == "alice-account" && decodedLogin.mPassword == "correct horse"
+                && decodedLogin.mDeleteCharacter == "Alice",
+            "login round trip");
+
+        Protocol::AccountInfo account;
+        account.mCharacters = { "Alice", "Alys" };
+        account.mNotice = "registered";
+        const auto decodedAccount
+            = std::get<Protocol::AccountInfo>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(account))));
+        check(decodedAccount.mCharacters.size() == 2 && decodedAccount.mCharacters[1] == "Alys"
+                && decodedAccount.mNotice == "registered",
+            "account info round trip");
 
         Protocol::Input input;
         input.mSequence = 42;
@@ -292,6 +318,7 @@ namespace
 
 int main()
 {
+    testPasswords();
     testRoundTrips();
     testInventoryRoundTrip();
     testRejects();

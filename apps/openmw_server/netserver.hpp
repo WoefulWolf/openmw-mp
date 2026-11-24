@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <chrono>
+#include <atomic>
 #include <deque>
 #include <map>
 #include <optional>
@@ -20,6 +21,7 @@
 
 #include <osg/Vec3f>
 
+#include "accounts.hpp"
 #include "characterstore.hpp"
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
@@ -99,6 +101,27 @@ namespace OMWServer
             std::vector<Outgoing> mMessages;
         };
 
+        // Runs on its own thread; hashing takes tens of milliseconds
+        struct PasswordCheck
+        {
+            std::atomic<bool> mDone{ false };
+            bool mOk = false;
+            std::string mNewHash; // when registering
+        };
+        // Reads the account and the character's owner, then checks the password
+        struct Login
+        {
+            std::string mAccountName;
+            std::string mPassword;
+            std::string mDelete; // character name retyped to confirm deletion
+            bool mWantsOwner = false;
+            bool mAccountLoaded = false;
+            bool mOwnerLoaded = false;
+            std::optional<Account> mAccount; // empty: not registered
+            std::optional<std::string> mOwner; // the character's account
+            std::shared_ptr<PasswordCheck> mCheck;
+        };
+
         struct Player
         {
             std::uint32_t mId = 0;
@@ -122,6 +145,9 @@ namespace OMWServer
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
+            std::string mAccountKey; // lower case
+            std::optional<Login> mLogin;
+            std::uint64_t mWaitCommit = 0; // account records that must be on disk before replying
             bool mLoading = false; // the stored character is being read
             bool mJoined = false; // accepted; the body is on its way
             std::vector<Outgoing> mThisTick;
@@ -136,6 +162,7 @@ namespace OMWServer
         void handleHello(Multiplayer::Net::ConnectionId connection, Player& player,
             const Multiplayer::Protocol::Hello& hello);
         void completeLoads();
+        void finishLogin(Multiplayer::Net::ConnectionId connection, Player& player);
         void admit(Multiplayer::Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored);
         std::optional<Storage::Write> saveIfChanged(Player& player);
         // Also saves the last generated refnum, so a restarted world doesn't reuse saved items' numbers
@@ -172,6 +199,14 @@ namespace OMWServer
         RemotePlayers& mBodies;
         Storage& mStorage;
         std::uint32_t mTicksSinceCheckpoint = 0;
+        // Replies to list-or-delete logins, sent once on disk; then the connection closes
+        struct Closing
+        {
+            Multiplayer::Net::ConnectionId mConnection;
+            std::uint64_t mCommit;
+            Multiplayer::Protocol::AccountInfo mInfo;
+        };
+        std::vector<Closing> mClosing;
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
         std::uint32_t mTicksSinceCommit = 0;
         std::set<MWWorld::CellStore*> mActiveCells; // as of the last tick

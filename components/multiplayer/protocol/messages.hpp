@@ -12,9 +12,11 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 19;
+    constexpr std::uint16_t protocolVersion = 20;
 
     constexpr std::size_t maxNameLength = 32;
+    constexpr std::size_t maxPasswordLength = 128;
+    constexpr std::size_t maxCharactersPerAccount = 8;
     constexpr std::size_t maxContentFiles = 512;
     constexpr std::size_t maxContentFileName = 260;
     constexpr std::size_t maxReasonLength = 256;
@@ -48,12 +50,16 @@ namespace Multiplayer::Protocol
 
     // Client -> server --------------------------------------------------------------------------
 
-    /// First message on a new connection.
+    /// First message on a connection. Registers unknown accounts; with no character name the
+    /// server only lists the account's characters.
     struct Hello
     {
         std::uint16_t mVersion = protocolVersion;
-        std::string mName;
+        std::string mName; // Character
         std::vector<std::string> mContentFiles; // Load order, lower-cased
+        std::string mAccount;
+        std::string mPassword;
+        std::string mDeleteCharacter; // Character name typed again: delete it instead of joining
     };
 
     /// The server moves the body; the client only predicts
@@ -142,6 +148,13 @@ namespace Multiplayer::Protocol
     struct Reject
     {
         std::string mReason;
+    };
+
+    /// Sent before Welcome, or alone for a login without a character or with a deletion
+    struct AccountInfo
+    {
+        std::vector<std::string> mCharacters;
+        std::string mNotice; // Registered, deleted, ...
     };
 
     struct PlayerJoined
@@ -363,7 +376,7 @@ namespace Multiplayer::Protocol
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
-        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment>;
+        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

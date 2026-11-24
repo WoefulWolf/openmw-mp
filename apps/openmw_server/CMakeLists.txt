@@ -7,6 +7,7 @@ set(OPENMW_SERVER_SOURCES
     remoteplayers.cpp
     netserver.cpp
     storage.cpp
+    accounts.cpp
     characterstore.cpp
     savefile.cpp
     worldstore.cpp
@@ -27,6 +28,7 @@ set(OPENMW_SERVER_HEADERS
     remoteplayers.hpp
     netserver.hpp
     storage.hpp
+    accounts.hpp
     characterstore.hpp
     savefile.hpp
     worldstore.hpp

@@ -1,6 +1,8 @@
 #include "netserver.hpp"
 
 #include "containers.hpp"
+#include <components/multiplayer/auth/password.hpp>
+#include <thread>
 #include "worldstore.hpp"
 
 #include <algorithm>
@@ -331,7 +333,8 @@ namespace OMWServer
     void NetServer::send(Net::ConnectionId connection, const Protocol::ServerMessage& message, Net::Delivery delivery)
     {
         // Held until the end of the tick, after what they report is saved
-        if (const auto found = mPlayers.find(connection); found != mPlayers.end() && found->second.mJoined)
+        if (const auto found = mPlayers.find(connection);
+            found != mPlayers.end() && (found->second.mJoined || found->second.mLoading))
             found->second.mThisTick.push_back(Outgoing{ Protocol::encode(message), delivery });
         else
             mEndpoint->send(connection, Protocol::encode(message), delivery);
@@ -340,6 +343,20 @@ namespace OMWServer
     void NetServer::flushHeld()
     {
         const std::uint64_t committed = mStorage.committed();
+        for (auto it = mClosing.begin(); it != mClosing.end();)
+        {
+            if (it->mCommit > committed)
+            {
+                ++it;
+                continue;
+            }
+            const Closing closing = std::move(*it);
+            it = mClosing.erase(it);
+            mEndpoint->send(closing.mConnection, Protocol::encode(Protocol::ServerMessage(closing.mInfo)),
+                Net::Delivery::Reliable);
+            mEndpoint->close(closing.mConnection, "account answered");
+            disconnect(closing.mConnection, "account answered");
+        }
         for (auto& [connection, player] : mPlayers)
         {
             while (!player.mHeld.empty() && player.mHeld.front().mCommit <= committed)
@@ -505,7 +522,9 @@ namespace OMWServer
             if (player.mThisTick.empty())
                 continue;
             const bool waits = std::find(waiting.begin(), waiting.end(), &player) != waiting.end();
-            player.mHeld.push_back(HeldMessages{ waits ? commit : 0, std::move(player.mThisTick) });
+            player.mHeld.push_back(
+                HeldMessages{ std::max(waits ? commit : 0, player.mWaitCommit), std::move(player.mThisTick) });
+            player.mWaitCommit = 0;
             player.mThisTick.clear();
         }
         flushHeld();
@@ -600,7 +619,7 @@ namespace OMWServer
 
         if (const auto* hello = std::get_if<Protocol::Hello>(&message))
         {
-            if (player.mJoined || player.mLoading)
+            if (player.mJoined || player.mLoading || player.mLogin)
                 return;
             handleHello(connection, player, *hello);
         }
@@ -664,24 +683,271 @@ namespace OMWServer
             reject(connection, "content files differ; the server runs " + expected);
             return;
         }
-        std::string name = hello.mName.empty() ? "Player" : hello.mName;
-        const std::string key = Misc::StringUtils::lowerCase(name);
+        if (!isValidName(hello.mAccount))
+        {
+            reject(connection, "an account name is 1 to 24 letters, digits, spaces, apostrophes, hyphens or underscores");
+            return;
+        }
+        if (hello.mPassword.empty())
+        {
+            reject(connection, "a password is needed");
+            return;
+        }
+        if (!hello.mName.empty() && !isValidName(hello.mName))
+        {
+            reject(connection, "a character name is 1 to 24 letters, digits, spaces, apostrophes, hyphens or underscores");
+            return;
+        }
+        const std::string accountKey = Misc::StringUtils::lowerCase(hello.mAccount);
+        const std::string key = Misc::StringUtils::lowerCase(hello.mName);
         for (const auto& [otherConnection, other] : mPlayers)
         {
-            if (otherConnection != connection && (other.mJoined || other.mLoading)
-                && Misc::StringUtils::lowerCase(other.mName) == key)
+            if (otherConnection == connection || !(other.mJoined || other.mLoading || other.mLogin))
+                continue;
+            if (!key.empty() && Misc::StringUtils::lowerCase(other.mName) == key)
             {
-                reject(connection, "a player named " + name + " is already playing");
+                reject(connection, "a player named " + hello.mName + " is already playing");
+                return;
+            }
+            if (other.mAccountKey == accountKey)
+            {
+                reject(connection, "account " + hello.mAccount + " is already playing");
                 return;
             }
         }
 
+        // Read on the storage thread
+        Login login;
+        login.mAccountName = hello.mAccount;
+        login.mPassword = hello.mPassword;
+        login.mDelete = hello.mDeleteCharacter;
+        login.mWantsOwner = !key.empty();
+        player.mLogin = std::move(login);
+        player.mAccountKey = accountKey;
+        player.mName = hello.mName;
+        mStorage.requestLoad(connection, "account", accountKey);
+        if (!key.empty())
+            mStorage.requestLoad(connection, "owner", key);
+    }
+
+    void NetServer::completeLoads()
+    {
+        std::vector<Storage::Loaded> loaded;
+        mStorage.takeLoaded(loaded);
+        for (Storage::Loaded& answer : loaded)
+        {
+            const auto found = mPlayers.find(static_cast<Net::ConnectionId>(answer.mTicket));
+            if (found == mPlayers.end())
+                continue; // gone meanwhile
+            Player& player = found->second;
+            if (answer.mKind == "character")
+            {
+                if (!player.mLoading || Misc::StringUtils::lowerCase(player.mName) != answer.mKey)
+                    continue;
+                player.mLoading = false;
+                if (answer.mFailed)
+                {
+                    reject(found->first, "the server could not read your character");
+                    continue;
+                }
+                std::optional<StoredCharacter> stored;
+                if (answer.mData)
+                {
+                    try
+                    {
+                        stored
+                            = decodeCharacter(*answer.mData, MWBase::Environment::get().getWorld()->getContentFiles());
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Error) << "Storage: cannot read " << player.mName << "'s character: " << e.what();
+                        reject(found->first, "the server could not read your character");
+                        continue;
+                    }
+                    player.mSavedCharacter = std::move(*answer.mData);
+                }
+                admit(found->first, player, std::move(stored));
+                continue;
+            }
+            if (!player.mLogin)
+                continue;
+            Login& login = *player.mLogin;
+            if (answer.mFailed)
+            {
+                reject(found->first, "the server could not read your account");
+                continue;
+            }
+            if (answer.mKind == "account" && answer.mKey == player.mAccountKey)
+            {
+                login.mAccountLoaded = true;
+                if (answer.mData)
+                {
+                    try
+                    {
+                        login.mAccount = decodeAccount(*answer.mData);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Error) << "Storage: cannot read account " << player.mAccountKey << ": " << e.what();
+                        reject(found->first, "the server could not read your account");
+                        continue;
+                    }
+                }
+            }
+            else if (answer.mKind == "owner")
+            {
+                login.mOwnerLoaded = true;
+                if (answer.mData)
+                    login.mOwner = toText(*answer.mData);
+            }
+        }
+
+        // Records loaded: check or hash the password on its own thread
+        std::vector<Net::ConnectionId> ready;
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mLogin)
+                continue;
+            Login& login = *player.mLogin;
+            if (!login.mAccountLoaded || (login.mWantsOwner && !login.mOwnerLoaded))
+                continue;
+            if (!login.mCheck)
+            {
+                auto check = std::make_shared<PasswordCheck>();
+                std::optional<std::string> hash;
+                if (login.mAccount)
+                    hash = login.mAccount->mPasswordHash;
+                std::thread([check, password = login.mPassword, hash] {
+                    try
+                    {
+                        if (hash)
+                            check->mOk = Multiplayer::Auth::verifyPassword(password, *hash);
+                        else
+                        {
+                            check->mNewHash = Multiplayer::Auth::hashPassword(password);
+                            check->mOk = true;
+                        }
+                    }
+                    catch (const std::exception&)
+                    {
+                        check->mOk = false;
+                    }
+                    check->mDone.store(true, std::memory_order_release);
+                }).detach();
+                login.mCheck = std::move(check);
+                continue;
+            }
+            if (login.mCheck->mDone.load(std::memory_order_acquire))
+                ready.push_back(connection);
+        }
+        for (const Net::ConnectionId connection : ready)
+        {
+            if (const auto found = mPlayers.find(connection); found != mPlayers.end() && found->second.mLogin)
+                finishLogin(connection, found->second);
+        }
+    }
+
+    void NetServer::finishLogin(Net::ConnectionId connection, Player& player)
+    {
+        const Login login = std::move(*player.mLogin);
+        player.mLogin.reset();
+        if (!login.mCheck->mOk)
+        {
+            Log(Debug::Warning) << "Network: wrong password for account " << login.mAccountName << " (connection "
+                                << connection << ")";
+            reject(connection, "wrong password for account " + login.mAccountName);
+            return;
+        }
+        const bool registered = !login.mAccount;
+        Account account = registered ? Account{ login.mAccountName, login.mCheck->mNewHash, {} } : *login.mAccount;
+        std::vector<Storage::Write> writes;
+        const auto writeAccount = [&] {
+            writes.push_back(Storage::Write{ "account", player.mAccountKey, encodeAccount(account) });
+        };
+        if (registered)
+            writeAccount();
+        const auto commitLogin = [&]() -> std::uint64_t {
+            if (writes.empty())
+                return 0;
+            if (registered)
+                Log(Debug::Info) << "Network: account " << account.mName << " registered";
+            return mStorage.commit(std::move(writes));
+        };
+        const std::string key = Misc::StringUtils::lowerCase(player.mName);
+        const auto owned = std::find_if(account.mCharacters.begin(), account.mCharacters.end(),
+            [&](const std::string& name) { return Misc::StringUtils::lowerCase(name) == key; });
+
+        Protocol::AccountInfo info;
+        if (key.empty() || !login.mDelete.empty())
+        {
+            // Not joining: list characters or delete one, then close
+            if (!login.mDelete.empty())
+            {
+                if (key.empty() || !Misc::StringUtils::ciEqual(login.mDelete, player.mName))
+                {
+                    reject(connection, "to delete a character, give its name and type it again");
+                    return;
+                }
+                if (owned == account.mCharacters.end())
+                {
+                    reject(connection, "account " + account.mName + " has no character named " + player.mName);
+                    return;
+                }
+                if (mLingering.contains(key))
+                {
+                    reject(connection, player.mName + " is still in the world; try again in a few seconds");
+                    return;
+                }
+                info.mNotice = *owned + " is deleted";
+                account.mCharacters.erase(owned);
+                writeAccount();
+                writes.push_back(Storage::Write{ "character", key, std::nullopt });
+                writes.push_back(Storage::Write{ "owner", key, std::nullopt });
+                Log(Debug::Info) << "Network: account " << account.mName << " deleted " << player.mName;
+            }
+            else if (registered)
+                info.mNotice = "account " + account.mName + " registered";
+            info.mCharacters = account.mCharacters;
+            const std::uint64_t commit = commitLogin();
+            player.mName.clear();
+            mClosing.push_back(Closing{ connection, commit, std::move(info) });
+            return;
+        }
+
+        // This account's character, a new one, or an unowned one from before accounts to claim
+        if (login.mOwner && *login.mOwner != player.mAccountKey)
+        {
+            reject(connection, "the name " + player.mName + " belongs to another account");
+            return;
+        }
+        if (owned == account.mCharacters.end())
+        {
+            if (account.mCharacters.size() >= maxCharacters)
+            {
+                reject(connection,
+                    "account " + account.mName + " already has " + std::to_string(maxCharacters) + " characters");
+                return;
+            }
+            account.mCharacters.push_back(player.mName);
+            writeAccount();
+            writes.push_back(Storage::Write{ "owner", key, toBytes(player.mAccountKey) });
+            info.mNotice = player.mName + " is a character of " + account.mName;
+        }
+        else
+            player.mName = *owned; // as first typed
+        info.mCharacters = account.mCharacters;
+        const std::uint64_t commit = commitLogin();
+        Log(Debug::Info) << "Network: account " << account.mName << " logs in as " << player.mName << " (connection "
+                         << connection << ")";
+
         // Back before the body left: take it over.
         if (const auto lingering = mLingering.find(key); lingering != mLingering.end())
         {
+            const std::string accountKey = player.mAccountKey;
             player = lingering->second.mPlayer;
             mLingering.erase(lingering);
             // This connection knows nothing yet.
+            player.mAccountKey = accountKey;
             player.mInput = Protocol::Input();
             player.mJumpsDone = 0;
             player.mAttacksDone = 0;
@@ -695,51 +961,18 @@ namespace OMWServer
             player.mThisTick.clear();
             player.mHeld.clear();
             player.mReturning = true;
+            player.mWaitCommit = commit;
+            send(connection, info, Net::Delivery::Reliable);
             Log(Debug::Info) << "Network: " << player.mName << " is back in time to take over the body (connection "
                              << connection << ")";
             return;
         }
 
         // Read on the storage thread
-        player.mName = std::move(name);
         player.mLoading = true;
+        player.mWaitCommit = commit;
+        send(connection, info, Net::Delivery::Reliable);
         mStorage.requestLoad(connection, "character", key);
-    }
-
-    void NetServer::completeLoads()
-    {
-        std::vector<Storage::Loaded> loaded;
-        mStorage.takeLoaded(loaded);
-        for (Storage::Loaded& answer : loaded)
-        {
-            const auto found = mPlayers.find(static_cast<Net::ConnectionId>(answer.mTicket));
-            if (found == mPlayers.end() || !found->second.mLoading
-                || Misc::StringUtils::lowerCase(found->second.mName) != answer.mKey)
-                continue; // gone meanwhile
-            Player& player = found->second;
-            player.mLoading = false;
-            if (answer.mFailed)
-            {
-                reject(found->first, "the server could not read your character");
-                continue;
-            }
-            std::optional<StoredCharacter> stored;
-            if (answer.mData)
-            {
-                try
-                {
-                    stored = decodeCharacter(*answer.mData, MWBase::Environment::get().getWorld()->getContentFiles());
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Error) << "Storage: cannot read " << player.mName << "'s character: " << e.what();
-                    reject(found->first, "the server could not read your character");
-                    continue;
-                }
-                player.mSavedCharacter = std::move(*answer.mData);
-            }
-            admit(found->first, player, std::move(stored));
-        }
     }
 
     void NetServer::admit(Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored)
