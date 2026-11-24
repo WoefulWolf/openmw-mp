@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <chrono>
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -18,8 +19,10 @@
 
 #include <osg/Vec3f>
 
+#include "characterstore.hpp"
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
+#include "storage.hpp"
 
 namespace OMWServer
 {
@@ -34,11 +37,12 @@ namespace OMWServer
             std::vector<std::string> mSpawnTowns; // new characters start in each in turn
             std::vector<std::string> mStartItems; // record ids
             float mLingerSeconds = 10; // how long a disconnected player's body stays
+            float mCheckpointSeconds = 5; // how often characters are saved
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };
 
-        NetServer(Settings settings, RemotePlayers& players);
+        NetServer(Settings settings, RemotePlayers& players, Storage& storage);
         ~NetServer();
 
         /// False if the port is unavailable (logged)
@@ -71,9 +75,29 @@ namespace OMWServer
         /// Call at the end of a tick
         void sendSnapshots(std::uint32_t tick);
 
+        /// Saves characters, then sends messages whose saves are on disk. Call last in a tick
+        void endTick();
+
+        /// Includes lingering characters; waits for the disk. Call when stopping
+        void saveAll();
+
+        void reportStorage();
+
         std::size_t playerCount() const { return mPlayers.size(); }
 
     private:
+        struct Outgoing
+        {
+            std::vector<std::byte> mData;
+            Multiplayer::Net::Delivery mDelivery;
+        };
+        // Sent once mCommit is on disk
+        struct HeldMessages
+        {
+            std::uint64_t mCommit = 0;
+            std::vector<Outgoing> mMessages;
+        };
+
         struct Player
         {
             std::uint32_t mId = 0;
@@ -97,13 +121,24 @@ namespace OMWServer
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
+            bool mLoading = false; // the stored character is being read
             bool mJoined = false; // accepted; the body is on its way
+            std::vector<Outgoing> mThisTick;
+            std::deque<HeldMessages> mHeld; // earlier ticks, waiting for the disk
+            bool mSaveBeforeTelling = false; // this tick reports a gain or loss
+            std::vector<std::byte> mSavedCharacter;
             bool mWelcomed = false; // the body is placed and the client knows it
         };
 
         void handleMessage(Multiplayer::Net::ConnectionId connection, const std::vector<std::byte>& data);
         void handleHello(Multiplayer::Net::ConnectionId connection, Player& player,
             const Multiplayer::Protocol::Hello& hello);
+        void completeLoads();
+        void admit(Multiplayer::Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored);
+        std::optional<Storage::Write> saveIfChanged(Player& player);
+        // Also saves the last generated refnum, so a restarted world doesn't reuse saved items' numbers
+        std::uint64_t commitWithWorld(std::vector<Storage::Write> writes);
+        void flushHeld();
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
         void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
         void handleSelectMagic(Player& player, const Multiplayer::Protocol::SelectMagic& select);
@@ -130,6 +165,9 @@ namespace OMWServer
 
         Settings mSettings;
         RemotePlayers& mBodies;
+        Storage& mStorage;
+        std::uint32_t mTicksSinceCheckpoint = 0;
+        Storage::Statistics mReportedStorage;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;
         // By lower-case name
@@ -139,15 +177,6 @@ namespace OMWServer
             std::chrono::steady_clock::time_point mSince;
         };
         std::map<std::string, Lingering> mLingering;
-        // Characters whose players left, by lower-case name
-        struct KeptCharacter
-        {
-            ESM::NPC mRecord;
-            std::shared_ptr<ESM::NpcState> mState; // not copyable
-            ESM::Position mPosition;
-            std::optional<ESM::RefId> mInterior;
-        };
-        std::map<std::string, KeptCharacter> mKept;
         std::size_t mNewCharacters = 0; // picks the next spawn town
         // NPC equipment as last seen, to notice changes
         std::map<std::uint64_t, std::vector<Multiplayer::Protocol::InventoryItem>> mActorEquipment;

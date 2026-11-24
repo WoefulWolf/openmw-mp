@@ -235,9 +235,10 @@ namespace OMWServer
         constexpr float activationSlack = 128.f;
     }
 
-    NetServer::NetServer(Settings settings, RemotePlayers& players)
+    NetServer::NetServer(Settings settings, RemotePlayers& players, Storage& storage)
         : mSettings(std::move(settings))
         , mBodies(players)
+        , mStorage(storage)
     {
         for (std::string& file : mSettings.mContentFiles)
             file = Misc::StringUtils::lowerCase(file);
@@ -247,6 +248,31 @@ namespace OMWServer
 
     bool NetServer::start()
     {
+        // Don't hand out refnums that stored characters' items still hold
+        try
+        {
+            if (const auto data = mStorage.loadNow("world", "last generated reference"); data && data->size() == 8)
+            {
+                ESM::RefNum stored;
+                std::uint32_t contentFile = 0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    stored.mIndex |= std::to_integer<std::uint32_t>((*data)[i]) << (8 * i);
+                    contentFile |= std::to_integer<std::uint32_t>((*data)[4 + i]) << (8 * i);
+                }
+                stored.mContentFile = static_cast<std::int32_t>(contentFile);
+                MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+                if (stored.mIndex > worldModel.getLastGeneratedRefNum().mIndex)
+                    worldModel.setLastGeneratedRefNum(stored);
+                Log(Debug::Info) << "Storage: generated reference numbers continue from " << stored.mIndex;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Storage: " << e.what();
+            return false;
+        }
+
         std::string error;
         mEndpoint = Net::Endpoint::listen(mSettings.mPort, error);
         if (!mEndpoint)
@@ -261,13 +287,144 @@ namespace OMWServer
 
     void NetServer::send(Net::ConnectionId connection, const Protocol::ServerMessage& message, Net::Delivery delivery)
     {
-        mEndpoint->send(connection, Protocol::encode(message), delivery);
+        // Held until the end of the tick, after what they report is saved
+        if (const auto found = mPlayers.find(connection); found != mPlayers.end() && found->second.mJoined)
+            found->second.mThisTick.push_back(Outgoing{ Protocol::encode(message), delivery });
+        else
+            mEndpoint->send(connection, Protocol::encode(message), delivery);
+    }
+
+    void NetServer::flushHeld()
+    {
+        const std::uint64_t committed = mStorage.committed();
+        for (auto& [connection, player] : mPlayers)
+        {
+            while (!player.mHeld.empty() && player.mHeld.front().mCommit <= committed)
+            {
+                for (Outgoing& message : player.mHeld.front().mMessages)
+                    mEndpoint->send(connection, std::move(message.mData), message.mDelivery);
+                player.mHeld.pop_front();
+            }
+        }
+    }
+
+    std::uint64_t NetServer::commitWithWorld(std::vector<Storage::Write> writes)
+    {
+        const ESM::RefNum last = MWBase::Environment::get().getWorldModel()->getLastGeneratedRefNum();
+        std::vector<std::byte> data(8);
+        for (int i = 0; i < 4; ++i)
+        {
+            data[i] = static_cast<std::byte>((last.mIndex >> (8 * i)) & 0xff);
+            data[4 + i] = static_cast<std::byte>((static_cast<std::uint32_t>(last.mContentFile) >> (8 * i)) & 0xff);
+        }
+        writes.push_back(Storage::Write{ "world", "last generated reference", std::move(data) });
+        return mStorage.commit(std::move(writes));
+    }
+
+    std::optional<Storage::Write> NetServer::saveIfChanged(Player& player)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || !player.mWelcomed)
+            return std::nullopt;
+        std::vector<std::byte> data
+            = encodeCharacter(captureCharacter(body), MWBase::Environment::get().getWorld()->getContentFiles());
+        if (data == player.mSavedCharacter)
+            return std::nullopt;
+        player.mSavedCharacter = data;
+        return Storage::Write{ "character", Misc::StringUtils::lowerCase(player.mName), std::move(data) };
+    }
+
+    void NetServer::endTick()
+    {
+        const bool checkpoint
+            = ++mTicksSinceCheckpoint >= static_cast<std::uint32_t>(mSettings.mCheckpointSeconds * mSettings.mTickRate);
+        if (checkpoint)
+            mTicksSinceCheckpoint = 0;
+
+        std::vector<Storage::Write> writes;
+        std::vector<Player*> waiting;
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mSaveBeforeTelling && !checkpoint)
+                continue;
+            try
+            {
+                if (std::optional<Storage::Write> write = saveIfChanged(player))
+                    writes.push_back(std::move(*write));
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Storage: cannot save " << player.mName << ": " << e.what();
+            }
+            if (player.mSaveBeforeTelling)
+                waiting.push_back(&player);
+            player.mSaveBeforeTelling = false;
+        }
+        if (checkpoint)
+        {
+            for (auto& [key, lingering] : mLingering)
+            {
+                try
+                {
+                    if (std::optional<Storage::Write> write = saveIfChanged(lingering.mPlayer))
+                        writes.push_back(std::move(*write));
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Storage: cannot save " << lingering.mPlayer.mName << ": " << e.what();
+                }
+            }
+        }
+        const std::uint64_t commit = writes.empty() ? 0 : commitWithWorld(std::move(writes));
+
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (player.mThisTick.empty())
+                continue;
+            const bool waits = std::find(waiting.begin(), waiting.end(), &player) != waiting.end();
+            player.mHeld.push_back(HeldMessages{ waits ? commit : 0, std::move(player.mThisTick) });
+            player.mThisTick.clear();
+        }
+        flushHeld();
+    }
+
+    void NetServer::saveAll()
+    {
+        std::vector<Storage::Write> writes;
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (std::optional<Storage::Write> write = saveIfChanged(player))
+                writes.push_back(std::move(*write));
+        }
+        for (auto& [key, lingering] : mLingering)
+        {
+            if (std::optional<Storage::Write> write = saveIfChanged(lingering.mPlayer))
+                writes.push_back(std::move(*write));
+        }
+        const std::size_t count = writes.size();
+        if (!writes.empty())
+            commitWithWorld(std::move(writes));
+        mStorage.flush();
+        Log(Debug::Info) << "Storage: saved " << count << " characters at shutdown";
+    }
+
+    void NetServer::reportStorage()
+    {
+        const Storage::Statistics now = mStorage.statistics();
+        const std::uint64_t commits = now.mCommits - mReportedStorage.mCommits;
+        if (commits > 0)
+            Log(Debug::Info) << "storage: " << commits << " transactions, "
+                             << (now.mBytes - mReportedStorage.mBytes) / 1024.0 << " KiB, mean "
+                             << (now.mTotalMs - mReportedStorage.mTotalMs) / commits << " ms, max so far "
+                             << now.mMaxMs << " ms";
+        mReportedStorage = now;
     }
 
     void NetServer::receive()
     {
         if (!mEndpoint)
             return;
+        flushHeld();
         mEvents.clear();
         mEndpoint->poll(mEvents);
         for (Net::Event& event : mEvents)
@@ -286,6 +443,7 @@ namespace OMWServer
                     break;
             }
         }
+        completeLoads();
     }
 
     void NetServer::handleMessage(Net::ConnectionId connection, const std::vector<std::byte>& data)
@@ -308,7 +466,7 @@ namespace OMWServer
 
         if (const auto* hello = std::get_if<Protocol::Hello>(&message))
         {
-            if (player.mJoined)
+            if (player.mJoined || player.mLoading)
                 return;
             handleHello(connection, player, *hello);
         }
@@ -376,7 +534,8 @@ namespace OMWServer
         const std::string key = Misc::StringUtils::lowerCase(name);
         for (const auto& [otherConnection, other] : mPlayers)
         {
-            if (otherConnection != connection && other.mJoined && Misc::StringUtils::lowerCase(other.mName) == key)
+            if (otherConnection != connection && (other.mJoined || other.mLoading)
+                && Misc::StringUtils::lowerCase(other.mName) == key)
             {
                 reject(connection, "a player named " + name + " is already playing");
                 return;
@@ -399,39 +558,84 @@ namespace OMWServer
             player.mSentActiveSpells.reset();
             player.mKnownCells.clear();
             player.mOpenContainer.reset();
+            player.mThisTick.clear();
+            player.mHeld.clear();
             player.mReturning = true;
             Log(Debug::Info) << "Network: " << player.mName << " is back in time to take over the body (connection "
                              << connection << ")";
             return;
         }
 
+        // Read on the storage thread
+        player.mName = std::move(name);
+        player.mLoading = true;
+        mStorage.requestLoad(connection, "character", key);
+    }
+
+    void NetServer::completeLoads()
+    {
+        std::vector<Storage::Loaded> loaded;
+        mStorage.takeLoaded(loaded);
+        for (Storage::Loaded& answer : loaded)
+        {
+            const auto found = mPlayers.find(static_cast<Net::ConnectionId>(answer.mTicket));
+            if (found == mPlayers.end() || !found->second.mLoading
+                || Misc::StringUtils::lowerCase(found->second.mName) != answer.mKey)
+                continue; // gone meanwhile
+            Player& player = found->second;
+            player.mLoading = false;
+            if (answer.mFailed)
+            {
+                reject(found->first, "the server could not read your character");
+                continue;
+            }
+            std::optional<StoredCharacter> stored;
+            if (answer.mData)
+            {
+                try
+                {
+                    stored = decodeCharacter(*answer.mData, MWBase::Environment::get().getWorld()->getContentFiles());
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Storage: cannot read " << player.mName << "'s character: " << e.what();
+                    reject(found->first, "the server could not read your character");
+                    continue;
+                }
+                player.mSavedCharacter = std::move(*answer.mData);
+            }
+            admit(found->first, player, std::move(stored));
+        }
+    }
+
+    void NetServer::admit(Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored)
+    {
         try
         {
-            if (const auto kept = mKept.find(key); kept != mKept.end())
+            if (stored)
             {
                 // Returning: where and as it left
-                player.mBody = mBodies.requestReturn(
-                    name, kept->second.mRecord, kept->second.mPosition, kept->second.mInterior);
-                player.mRestoreState = kept->second.mState;
+                player.mBody
+                    = mBodies.requestReturn(player.mName, stored->mRecord, stored->position(), stored->mInterior);
+                player.mRestoreState = stored->mState;
                 player.mReturning = true;
-                mKept.erase(kept);
+                Log(Debug::Info) << "Network: " << player.mName << " has a stored character";
             }
             else
             {
                 const std::string& location = mSettings.mSpawnTowns.empty()
                     ? mSettings.mSpawnLocation
                     : mSettings.mSpawnTowns[mNewCharacters++ % mSettings.mSpawnTowns.size()];
-                player.mBody = mBodies.requestSpawn(name, location);
+                player.mBody = mBodies.requestSpawn(player.mName, location);
             }
         }
         catch (const std::exception& e)
         {
-            Log(Debug::Error) << "Network: could not place " << name << ": " << e.what();
+            Log(Debug::Error) << "Network: could not place " << player.mName << ": " << e.what();
             reject(connection, "the server could not place your character");
             return;
         }
         player.mId = mNextPlayerId++;
-        player.mName = std::move(name);
         player.mJoined = true;
         Log(Debug::Info) << "Network: " << player.mName << " accepted as player " << player.mId << " (connection "
                          << connection << "), placing the body";
@@ -735,7 +939,8 @@ namespace OMWServer
     void NetServer::reject(Net::ConnectionId connection, const std::string& reason)
     {
         Log(Debug::Warning) << "Network: rejected connection " << connection << ": " << reason;
-        send(connection, Protocol::Reject{ reason }, Net::Delivery::Reliable);
+        mEndpoint->send(connection, Protocol::encode(Protocol::ServerMessage(Protocol::Reject{ reason })),
+            Net::Delivery::Reliable);
         mEndpoint->close(connection, reason);
         disconnect(connection, reason);
     }
@@ -768,17 +973,16 @@ namespace OMWServer
 
     void NetServer::leaveWorld(const Player& player, const std::string& reason)
     {
-        // Keep the character for when the player returns
-        if (const MWWorld::Ptr body = mBodies.find(player.mBody); !body.isEmpty() && player.mWelcomed)
+        // Saved in savegame form; a load queued after this commit sees it
+        try
         {
-            KeptCharacter kept;
-            kept.mRecord = *body.get<ESM::NPC>()->mBase;
-            kept.mState = std::make_shared<ESM::NpcState>();
-            body.getClass().writeAdditionalState(body, *kept.mState);
-            kept.mPosition = body.getRefData().getPosition();
-            if (!body.getCell()->isExterior())
-                kept.mInterior = body.getCell()->getCell()->getId();
-            mKept[Misc::StringUtils::lowerCase(player.mName)] = std::move(kept);
+            Player saving = player;
+            if (std::optional<Storage::Write> write = saveIfChanged(saving))
+                commitWithWorld({ std::move(*write) });
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Storage: cannot save " << player.mName << ": " << e.what();
         }
         mBodies.remove(player.mBody);
         if (!player.mWelcomed)
@@ -867,6 +1071,7 @@ namespace OMWServer
             if (items.size() > Protocol::maxInventoryItems)
                 items.resize(Protocol::maxInventoryItems);
             send(connection, Protocol::InventoryState{ items }, Net::Delivery::Reliable);
+            player.mSaveBeforeTelling = true; // saved before the player hears of it
             player.mSentInventory = std::move(items);
             player.mInventorySent = true;
         }

@@ -6,6 +6,8 @@ set(OPENMW_SERVER_SOURCES
     cellownership.cpp
     remoteplayers.cpp
     netserver.cpp
+    storage.cpp
+    characterstore.cpp
     containers.cpp
     presentation.cpp
     doortest.cpp
@@ -22,6 +24,8 @@ set(OPENMW_SERVER_HEADERS
     cellownership.hpp
     remoteplayers.hpp
     netserver.hpp
+    storage.hpp
+    characterstore.hpp
     containers.hpp
     presentation.hpp
     doortest.hpp

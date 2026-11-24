@@ -123,6 +123,7 @@ namespace OMWServer
         std::vector<std::string> mStartItems; // given to each joining player
         std::string mStartClass; // empty keeps the player record's stats
         float mLingerSeconds = 10; // how long a disconnected player's body stays
+        std::filesystem::path mDatabase; // empty for multiplayer.sqlite3 in the user data
         std::vector<std::string> mSpawnTowns; // new characters start in each in turn
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
@@ -206,6 +207,7 @@ namespace OMWServer
         std::optional<TestWalker> mWalker;
         RemotePlayers mRemotePlayers;
         std::vector<TestWalker> mRemoteWalkers;
+        std::unique_ptr<Storage> mStorage; // outlives the server, which saves into it
         std::unique_ptr<NetServer> mNetServer;
         std::optional<DoorTest> mDoorTest;
         std::optional<ItemTest> mItemTest;

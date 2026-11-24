@@ -15,6 +15,7 @@
 #include <components/fallback/fallback.hpp>
 #include <components/fallback/validate.hpp>
 #include <components/files/configurationmanager.hpp>
+#include <components/files/conversion.hpp>
 #include <components/misc/osgpluginchecker.hpp>
 #include <components/platform/platform.hpp>
 #include <components/settings/settings.hpp>
@@ -51,6 +52,8 @@ namespace
             "headless check: a test body at this town takes the nearest item")(
             "spawn-towns", bpo::value<std::string>()->default_value(""),
             "comma-separated towns: new characters start in each in turn instead of at --spawn")(
+            "database", bpo::value<std::string>()->default_value(""),
+            "the SQLite file characters are saved in (default: multiplayer.sqlite3 in the user data folder)")(
             "linger", bpo::value<float>()->default_value(10.f),
             "seconds a disconnected player's body stays in the world before the character is kept for later")(
             "start-class", bpo::value<std::string>()->default_value(""),
@@ -145,6 +148,7 @@ namespace
         options.mStartItems = variables["start-item"].as<std::vector<std::string>>();
         options.mStartClass = variables["start-class"].as<std::string>();
         options.mLingerSeconds = variables["linger"].as<float>();
+        options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
         {
             std::stringstream towns(variables["spawn-towns"].as<std::string>());
             std::string town;

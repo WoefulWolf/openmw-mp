@@ -517,7 +517,12 @@ namespace OMWServer
         }
             settings.mContentFiles = mContentFiles;
             settings.mTickRate = static_cast<float>(mOptions.mTickRate);
-            mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers);
+            const std::filesystem::path database = mOptions.mDatabase.empty()
+                ? mCfgMgr.getUserDataPath() / "multiplayer.sqlite3"
+                : mOptions.mDatabase;
+            mStorage = openSqliteStorage(database);
+            Log(Debug::Info) << "Storage: characters are saved in " << database;
+            mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage);
             if (!mNetServer->start())
                 throw std::runtime_error("Could not start networking");
 
@@ -602,6 +607,7 @@ namespace OMWServer
                     mNetServer->sendPresentation(sounds, effects, objectEffects);
                 }
                 mNetServer->syncInventories();
+                mNetServer->endTick();
             }
             mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));
             ++tickNumber;
@@ -610,6 +616,8 @@ namespace OMWServer
             if (now >= nextReport)
             {
                 mTickStats->reportWindow();
+                if (mNetServer)
+                    mNetServer->reportStorage();
                 if (mWalker)
                     mWalker->reportStatus();
                 for (const TestWalker& walker : mRemoteWalkers)
@@ -643,6 +651,11 @@ namespace OMWServer
 
         mTickStats->reportWindow();
         mTickStats->reportSummary();
+        if (mNetServer)
+        {
+            mNetServer->saveAll();
+            mNetServer->reportStorage();
+        }
         if (mWalker)
             Log(Debug::Info) << "walker " << (mWalker->finished() ? "finished" : "did not finish") << " "
                              << mWalker->route().mName << ", unstick teleports " << mWalker->teleports();

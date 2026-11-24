@@ -32,6 +32,8 @@ namespace
 
 int main(int argc, char** argv)
 {
+    // Unbuffered so a test can read output while it runs
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::string address = "127.0.0.1:25565";
     std::string name = "Bot";
     std::string content = "builtin.omwscripts,Morrowind.esm,Tribunal.esm,Bloodmoon.esm";
@@ -201,7 +203,11 @@ int main(int argc, char** argv)
                     std::size_t equipped = 0;
                     for (const Protocol::InventoryItem& item : inv->mItems)
                         equipped += item.mSlot >= 0 ? 1 : 0;
-                    std::printf("%s: inventory has %zu stacks, %zu equipped\n", name.c_str(), inv->mItems.size(), equipped);
+                    std::string contents;
+                    for (const Protocol::InventoryItem& item : inv->mItems)
+                        contents += (contents.empty() ? "" : ", ") + item.mRecord + " x" + std::to_string(item.mCount);
+                    std::printf("%s: inventory has %zu stacks, %zu equipped: %s\n", name.c_str(), inv->mItems.size(),
+                        equipped, contents.c_str());
                     inventoryStacks = inv->mItems.size();
                     if (dropper && !dropped && !inv->mItems.empty())
                     {
