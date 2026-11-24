@@ -43,7 +43,8 @@ namespace OMWServer::Containers
         return items;
     }
 
-    int moveItems(MWWorld::ContainerStore& from, MWWorld::ContainerStore& to, const ESM::RefId& record, int count)
+    int moveItems(MWWorld::ContainerStore& from, MWWorld::ContainerStore& to, const ESM::RefId& record, int count,
+        bool allowAutoEquip)
     {
         std::vector<MWWorld::Ptr> stacks;
         for (MWWorld::ContainerStoreIterator it = from.begin(); it != from.end(); ++it)
@@ -57,7 +58,7 @@ namespace OMWServer::Containers
             if (moved == count)
                 break;
             const int n = std::min(count - moved, stack.getCellRef().getCount());
-            to.add(stack, n, false);
+            to.add(stack, n, allowAutoEquip);
             from.remove(stack, n);
             moved += n;
         }

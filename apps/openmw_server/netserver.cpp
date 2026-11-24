@@ -1185,8 +1185,8 @@ namespace OMWServer
         const ESM::RefId record = ESM::RefId::deserializeText(move.mRecord);
         MWWorld::ContainerStore& containerStore = container.getClass().getContainerStore(container);
         MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
-        const int moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount)
-                                     : Containers::moveItems(bodyStore, containerStore, record, move.mCount);
+        const int moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount, false)
+                                     : Containers::moveItems(bodyStore, containerStore, record, move.mCount, true);
         player.mTouchedCells.insert(container.getCell());
         Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();

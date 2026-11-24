@@ -291,15 +291,15 @@ namespace OMWServer
                          << " stacks, " << static_cast<int>(openDistance) << " units away; taking " << inContainer
                          << " " << record;
 
-        const int taken = Containers::moveItems(containerStore, bodyStore, record, inContainer);
+        const int taken = Containers::moveItems(containerStore, bodyStore, record, inContainer, false);
         const bool takeOk = taken == inContainer && containerStore.count(record) == 0
             && bodyStore.count(record) == onBody + inContainer;
-        const int put = Containers::moveItems(bodyStore, containerStore, record, inContainer);
+        const int put = Containers::moveItems(bodyStore, containerStore, record, inContainer, true);
         const bool putOk = put == inContainer && containerStore.count(record) == inContainer
             && bodyStore.count(record) == onBody;
         // Asking for more than there is moves what there is
-        const int tooMany = Containers::moveItems(containerStore, bodyStore, record, inContainer + 5);
-        Containers::moveItems(bodyStore, containerStore, record, tooMany);
+        const int tooMany = Containers::moveItems(containerStore, bodyStore, record, inContainer + 5, false);
+        Containers::moveItems(bodyStore, containerStore, record, tooMany, true);
         const bool clampOk = tooMany == inContainer && containerStore.count(record) == inContainer;
 
         if (takeOk && putOk && clampOk)
