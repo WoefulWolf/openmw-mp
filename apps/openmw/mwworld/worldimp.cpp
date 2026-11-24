@@ -2937,10 +2937,22 @@ namespace MWWorld
         {
             // Multiplayer: show the cast and a bolt that vanishes where it lands
             MWMechanics::CastSpell cast(actor, Ptr(), false, scriptedSpell);
+            // The player's touch spell shows the health bar of what it touches, as a swing does.
+            const auto showTouched = [&](const ESM::EffectList& effects) {
+                if (actor != MWMechanics::getPlayer()
+                    || std::none_of(effects.mList.begin(), effects.mList.end(),
+                        [](const ESM::IndexedENAMstruct& effect) { return effect.mData.mRange == ESM::RT_Touch; }))
+                    return;
+                const float reach = mStore.get<ESM::GameSetting>().find("fCombatDistance")->mValue.getFloat();
+                const MWWorld::Ptr touched = MWMechanics::getHitContact(actor, reach).first;
+                if (!touched.isEmpty())
+                    MWBase::Environment::get().getWindowManager()->setEnemy(touched);
+            };
             const ESM::RefId& spellId = stats.getSpells().getSelectedSpell();
             if (const ESM::Spell* spell = spellId.empty() ? nullptr : mStore.get<ESM::Spell>().search(spellId))
             {
                 cast.playSpellCastingEffects(spell);
+                showTouched(spell->mEffects);
                 launchMagicBolt(spell->mId, actor, osg::Vec3f(0, 1, 0), ESM::RefNum(), std::nullopt);
                 return;
             }
@@ -2953,6 +2965,7 @@ namespace MWWorld
             if (enchantment == nullptr)
                 return;
             cast.playSpellCastingEffects(enchantment);
+            showTouched(enchantment->mEffects);
             mWorldModel.registerPtr(item);
             launchMagicBolt(item.getCellRef().getRefId(), actor, osg::Vec3f(0, 1, 0), item.getCellRef().getRefNum(),
                 std::nullopt);

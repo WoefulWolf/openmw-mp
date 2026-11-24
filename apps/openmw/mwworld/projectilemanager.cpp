@@ -638,6 +638,8 @@ namespace MWWorld
             if (MWMechanics::areLocalHitsEnabled())
                 MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
                     projectileState.mAttackStrength, projectileState.mAttackWindUp);
+            else if (caster == MWMechanics::getPlayer() && !target.isEmpty() && target.getClass().isActor())
+                MWBase::Environment::get().getWindowManager()->setEnemy(target);
             projectileState.mToDelete = true;
         }
 
@@ -678,6 +680,8 @@ namespace MWWorld
             if (MWMechanics::areLocalHitsEnabled())
                 MWBase::Environment::get().getLuaManager()->magicProjectileHit(
                     magicBoltState.mSpellId, caster, magicBoltState.mItem, target, hitPos, hitNormal);
+            else if (caster == MWMechanics::getPlayer() && !target.isEmpty() && target.getClass().isActor())
+                MWBase::Environment::get().getWindowManager()->setEnemy(target);
 
             magicBoltState.mToDelete = true;
         }
