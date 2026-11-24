@@ -100,8 +100,12 @@ namespace OMWMp
             float mPitch = 0;
             std::string mSpell;
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
+            bool mAnimated = false; // animated since it came into view
         };
         std::map<std::uint64_t, ActorStatus> mActorStatus;
+        // For actors in cells not loaded yet, by server RefNum
+        std::map<std::uint64_t, Multiplayer::Protocol::ActorEquipment> mPendingEquipment;
+        void applyPendingEquipment();
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;

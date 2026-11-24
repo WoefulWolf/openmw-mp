@@ -598,6 +598,8 @@ namespace OMWServer
             if (mNetServer)
             {
                 TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
+                // Saving reads Lua script state, so pause the background Lua GC until the tick ends
+                mLuaWorker->finishGc();
                 mNetServer->sendSnapshots(tickNumber);
                 {
                     std::vector<Presentation::Sound> sounds;
@@ -608,6 +610,7 @@ namespace OMWServer
                 }
                 mNetServer->syncInventories();
                 mNetServer->endTick();
+                mLuaWorker->gc();
             }
             mTickStats->endTick(active.size(), activeActorCount(), active != before, std::max(lateness, Clock::duration::zero()));
             ++tickNumber;
@@ -653,6 +656,7 @@ namespace OMWServer
         mTickStats->reportSummary();
         if (mNetServer)
         {
+            mLuaWorker->finishGc();
             mNetServer->saveAll();
             mNetServer->reportStorage();
         }

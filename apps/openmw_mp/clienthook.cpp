@@ -503,7 +503,15 @@ namespace OMWMp
     {
         // Match each slot to the server's, adding missing items to our copy of the inventory
         const MWWorld::Ptr actor = localObject(equipment.mActor);
-        if (actor.isEmpty() || !actor.getClass().hasInventoryStore(actor))
+        if (actor.isEmpty() || !actor.isInCell()
+            || !MWBase::Environment::get().getWorldScene()->isCellActive(*actor.getCell()))
+        {
+            // Not loaded here yet: dress it when it is
+            mPendingEquipment[key(equipment.mActor)] = equipment;
+            return;
+        }
+        mPendingEquipment.erase(key(equipment.mActor));
+        if (!actor.getClass().hasInventoryStore(actor))
             return;
         MWWorld::InventoryStore& inventory = actor.getClass().getInventoryStore(actor);
         const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
@@ -1137,8 +1145,20 @@ namespace OMWMp
     {
         using A = Protocol::ActorState;
         const bool dead = (status.mFlags & A::sDead) != 0;
-        mirrorHealth(actor, status.mHealth, dead);
         MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+        const bool firstSight = !status.mAnimated;
+        status.mAnimated = true;
+        if (firstSight && dead && !stats.isDead())
+        {
+            // Already dead when first seen: a corpse, as vanilla places one, not a replayed death.
+            // Re-adding the controller starts it at the end of the death animation.
+            mirrorHealth(actor, status.mHealth, true);
+            stats.setDeathAnimationFinished(true);
+            MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+            mechanics.remove(actor, true);
+            mechanics.add(actor);
+        }
+        mirrorHealth(actor, status.mHealth, dead);
         MWMechanics::Movement& movement = actor.getClass().getMovementSettings(actor);
         if (dead)
         {
@@ -1198,8 +1218,25 @@ namespace OMWMp
         mPuppets.erase(found);
     }
 
+    void ClientHook::applyPendingEquipment()
+    {
+        if (mPendingEquipment.empty())
+            return;
+        std::vector<Protocol::ActorEquipment> pending;
+        for (const auto& [key, equipment] : mPendingEquipment)
+        {
+            const MWWorld::Ptr actor = localObject(equipment.mActor);
+            if (!actor.isEmpty() && actor.isInCell()
+                && MWBase::Environment::get().getWorldScene()->isCellActive(*actor.getCell()))
+                pending.push_back(equipment);
+        }
+        for (const Protocol::ActorEquipment& equipment : pending)
+            applyActorEquipment(equipment);
+    }
+
     void ClientHook::drawActors(double renderTime)
     {
+        applyPendingEquipment();
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
         MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
         for (auto it = mActorTracks.begin(); it != mActorTracks.end();)
