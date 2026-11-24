@@ -34,6 +34,7 @@ namespace Multiplayer::Protocol
             WorldEffect = 113,
             ActorEffect = 114,
             PlayerActiveSpells = 115,
+            ActorEquipment = 116,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -285,6 +286,18 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mFile);
                 w.write(m.mVolume);
                 w.write(m.mPitch);
+            }
+
+            void operator()(const ActorEquipment& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ActorEquipment));
+                writeRefNum(w, m.mActor);
+                w.write(static_cast<std::uint16_t>(m.mItems.size()));
+                for (const InventoryItem& item : m.mItems)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mSlot);
+                }
             }
 
             void operator()(const PlayerActiveSpells& m) const
@@ -669,6 +682,20 @@ namespace Multiplayer::Protocol
                 m.mFile = r.readString(maxPathLength);
                 m.mVolume = r.read<float>();
                 m.mPitch = r.read<float>();
+                result = std::move(m);
+                break;
+            }
+            case Type::ActorEquipment:
+            {
+                ActorEquipment m;
+                m.mActor = readRefNum(r);
+                m.mItems.resize(r.readCount(maxEquipmentSlots));
+                for (InventoryItem& item : m.mItems)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = 1;
+                    item.mSlot = r.read<std::int8_t>();
+                }
                 result = std::move(m);
                 break;
             }

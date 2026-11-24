@@ -287,6 +287,8 @@ namespace OMWMp
             applyActorEffect(*actorEffect);
         else if (const auto* active = std::get_if<Protocol::PlayerActiveSpells>(&message))
             applyActiveSpells(*active);
+        else if (const auto* actorEquipment = std::get_if<Protocol::ActorEquipment>(&message))
+            applyActorEquipment(*actorEquipment);
         else if (const auto* effect = std::get_if<Protocol::WorldEffect>(&message))
         {
             if (!effect->mModel.empty())
@@ -494,6 +496,53 @@ namespace OMWMp
         }
         if (!added.mSpells.empty())
             spells.readState(added);
+    }
+
+    void ClientHook::applyActorEquipment(const Protocol::ActorEquipment& equipment)
+    {
+        // Match each slot to the server's, adding missing items to our copy of the inventory
+        const MWWorld::Ptr actor = localObject(equipment.mActor);
+        if (actor.isEmpty() || !actor.getClass().hasInventoryStore(actor))
+            return;
+        MWWorld::InventoryStore& inventory = actor.getClass().getInventoryStore(actor);
+        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        std::array<ESM::RefId, MWWorld::InventoryStore::Slots> wanted;
+        for (const Protocol::InventoryItem& item : equipment.mItems)
+        {
+            if (item.mSlot >= 0 && item.mSlot < MWWorld::InventoryStore::Slots)
+                wanted[item.mSlot] = ESM::RefId::deserializeText(item.mRecord);
+        }
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            const MWWorld::ContainerStoreIterator current = inventory.getSlot(slot);
+            const ESM::RefId currentId = current == inventory.end() ? ESM::RefId() : current->getCellRef().getRefId();
+            if (currentId == wanted[slot])
+                continue;
+            if (wanted[slot].empty())
+            {
+                inventory.unequipSlot(slot, false);
+                continue;
+            }
+            if (records.find(wanted[slot]) == 0)
+                continue;
+            MWWorld::ContainerStoreIterator item = inventory.begin();
+            for (; item != inventory.end(); ++item)
+            {
+                if (item->getCellRef().getRefId() == wanted[slot])
+                    break;
+            }
+            if (item == inventory.end())
+                item = static_cast<MWWorld::ContainerStore&>(inventory).add(wanted[slot], 1, false);
+            try
+            {
+                inventory.equip(slot, item);
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Warning) << "Multiplayer: could not dress " << actor.getCellRef().getRefId() << " in "
+                                    << wanted[slot] << ": " << e.what();
+            }
+        }
     }
 
     void ClientHook::reportSelectedMagic()

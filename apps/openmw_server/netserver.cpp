@@ -159,6 +159,24 @@ namespace OMWServer
             return items;
         }
 
+        std::vector<Protocol::InventoryItem> equipmentOf(const MWWorld::Ptr& actor)
+        {
+            std::vector<Protocol::InventoryItem> items;
+            MWWorld::InventoryStore& store = actor.getClass().getInventoryStore(actor);
+            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+            {
+                const MWWorld::ContainerStoreIterator equipped = store.getSlot(slot);
+                if (equipped != store.end())
+                    items.push_back({ equipped->getCellRef().getRefId().serializeText(), 1, static_cast<std::int8_t>(slot) });
+            }
+            return items;
+        }
+
+        std::uint64_t refKey(const ESM::RefNum& refNum)
+        {
+            return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(refNum.mContentFile)) << 32) | refNum.mIndex;
+        }
+
         Protocol::CharacterStats characterOf(const MWWorld::Ptr& actor)
         {
             const MWMechanics::NpcStats& stats = actor.getClass().getNpcStats(actor);
@@ -738,6 +756,7 @@ namespace OMWServer
             player.mInventorySent = true;
         }
         syncCharacters();
+        syncActorEquipment();
     }
 
     void NetServer::sendPresentation(const std::vector<Presentation::Sound>& sounds,
@@ -828,6 +847,35 @@ namespace OMWServer
             toEveryoneNear(effect.mPosition, ESM::RefId(),
                 Protocol::WorldEffect{ effect.mModel, effect.mTexture, toWire(effect.mPosition), effect.mScale,
                     static_cast<std::uint8_t>(effect.mMagic), static_cast<std::uint8_t>(effect.mAmbientLight) });
+        }
+    }
+
+    void NetServer::syncActorEquipment()
+    {
+        // A few times a second
+        if (++mTicksSinceEquipmentCheck < 10)
+            return;
+        mTicksSinceEquipmentCheck = 0;
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>([&](const MWWorld::Ptr& actor) {
+                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+                if (!refNum.hasContentFile() || actor.mRef->isDeleted())
+                    return true;
+                std::vector<Protocol::InventoryItem> equipment = equipmentOf(actor);
+                auto [known, inserted] = mActorEquipment.try_emplace(refKey(refNum), equipment);
+                if (inserted || sameInventory(known->second, equipment))
+                    return true;
+                known->second = equipment;
+                const Protocol::ActorEquipment message{ toWireRefNum(refNum), std::move(equipment) };
+                for (const auto& [connection, player] : mPlayers)
+                {
+                    const MWWorld::Ptr body = player.mWelcomed ? mBodies.find(player.mBody) : MWWorld::Ptr();
+                    if (!body.isEmpty() && inView(*cell, body, mBodies.gridCenter(player.mBody)))
+                        send(connection, message, Net::Delivery::Reliable);
+                }
+                return true;
+            });
         }
     }
 
@@ -1082,6 +1130,7 @@ namespace OMWServer
             std::set<const void*> inViewNow;
             Protocol::ObjectsRemoved removedInNewCells;
             std::vector<Protocol::ObjectPlaced> placedInNewCells;
+            std::vector<Protocol::ActorEquipment> equipmentInNewCells;
             for (MWWorld::CellStore* cell : activeCells)
             {
                 if (!inView(*cell, body, center))
@@ -1099,6 +1148,14 @@ namespace OMWServer
                             else if (!refNum.hasContentFile() && !ptr.mRef->isDeleted() && ptr.getRefData().isEnabled()
                                 && ptr.getClass().isItem(ptr))
                                 placedInNewCells.push_back(placedMessage(ptr));
+                            // Levelled items roll differently on the client
+                            if (refNum.hasContentFile() && ptr.getType() == ESM::NPC::sRecordId && !ptr.mRef->isDeleted())
+                            {
+                                std::vector<Protocol::InventoryItem> equipment = equipmentOf(ptr);
+                                mActorEquipment[refKey(refNum)] = equipment;
+                                equipmentInNewCells.push_back(
+                                    Protocol::ActorEquipment{ toWireRefNum(refNum), std::move(equipment) });
+                            }
                             return true;
                         },
                         true);
@@ -1112,6 +1169,8 @@ namespace OMWServer
                 send(connection, removedInNewCells, Net::Delivery::Reliable);
             for (const Protocol::ObjectPlaced& placed : placedInNewCells)
                 send(connection, placed, Net::Delivery::Reliable);
+            for (const Protocol::ActorEquipment& equipment : equipmentInNewCells)
+                send(connection, equipment, Net::Delivery::Reliable);
             player.mKnownCells = std::move(inViewNow);
             send(connection, snapshot, Net::Delivery::Unreliable);
         }

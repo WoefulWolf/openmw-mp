@@ -67,6 +67,7 @@ namespace OMWMp
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
         void reportSelectedMagic();
         void applyActiveSpells(const Multiplayer::Protocol::PlayerActiveSpells& active);
+        void applyActorEquipment(const Multiplayer::Protocol::ActorEquipment& equipment);
         void reportContainerMoves();
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);

@@ -143,6 +143,15 @@ namespace
             = std::get<Protocol::WorldEffect>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(effect))));
         check(decodedEffect.mModel == "meshes/e/blood.nif" && decodedEffect.mPosition.mZ == 3, "effect round trip");
 
+        Protocol::ActorEquipment actorEquipment;
+        actorEquipment.mActor = { 77, 0 };
+        actorEquipment.mItems.push_back({ "common_shirt_01", 1, 8 });
+        const auto decodedActorEquipment = std::get<Protocol::ActorEquipment>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(actorEquipment))));
+        check(decodedActorEquipment.mActor.mIndex == 77 && decodedActorEquipment.mItems.size() == 1
+                && decodedActorEquipment.mItems[0].mSlot == 8,
+            "actor equipment round trip");
+
         Protocol::PlayerEquipment equipment;
         equipment.mPlayerId = 2;
         equipment.mItems.push_back({ "iron saber", 1, 16 });

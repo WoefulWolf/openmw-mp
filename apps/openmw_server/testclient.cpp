@@ -122,6 +122,7 @@ int main(int argc, char** argv)
     std::size_t ownRecoils = 0, ownKnockdowns = 0;
     std::map<std::uint32_t, std::uint8_t> othersPresses;
     std::size_t othersPressesSeen = 0;
+    std::size_t npcEquipment = 0;
     std::uint8_t lastReactions = 0;
     std::size_t soundsHeard = 0, effectsSeen = 0;
     std::size_t targetRun = 0, targetAttack = 0, targetHit = 0, targetDrawn = 0, targetSeen = 0;
@@ -287,6 +288,8 @@ int main(int argc, char** argv)
                     }
                     std::printf("%s: in effect:%s\n", name.c_str(), list.empty() ? " nothing" : list.c_str());
                 }
+                else if (std::get_if<Protocol::ActorEquipment>(&message))
+                    ++npcEquipment;
                 else if (const auto* l = std::get_if<Protocol::PlayerLeft>(&message))
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))
@@ -476,7 +479,7 @@ int main(int argc, char** argv)
 
     const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);
     const double rate = static_cast<double>(snapshots) / seconds;
-    std::printf("%s: saw other players press attack %zu times\n", name.c_str(), othersPressesSeen);
+    std::printf("%s: saw other players press attack %zu times; told what %zu NPCs wear\n", name.c_str(), othersPressesSeen, npcEquipment);
     std::printf("%s: SUMMARY joined %s, moved %.0f units, %zu snapshots (%.1f a second), %zu late acks, "
                 "%zu of %u jumps lifted the body\n",
         name.c_str(), joined ? "yes" : "no", moved, snapshots, rate, staleAcks, jumpsSeen, static_cast<unsigned>(jumps));

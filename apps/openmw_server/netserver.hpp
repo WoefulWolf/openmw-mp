@@ -102,6 +102,7 @@ namespace OMWServer
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
+        void syncActorEquipment();
 
     public:
         /// Sounds and effects scripts played this tick, to players in earshot
@@ -121,6 +122,9 @@ namespace OMWServer
         RemotePlayers& mBodies;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;
+        // NPC equipment as last seen, to notice changes
+        std::map<std::uint64_t, std::vector<Multiplayer::Protocol::InventoryItem>> mActorEquipment;
+        std::uint32_t mTicksSinceEquipmentCheck = 0;
         std::uint32_t mNextPlayerId = 1;
         std::vector<Multiplayer::Net::Event> mEvents;
         struct PendingRemoval

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 17;
+    constexpr std::uint16_t protocolVersion = 18;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -351,11 +351,18 @@ namespace Multiplayer::Protocol
         std::uint8_t mAmbientLight = 1;
     };
 
+    /// Sent for each NPC in a cell coming into view, and on change
+    struct ActorEquipment
+    {
+        RefNum mActor; // Server's number
+        std::vector<InventoryItem> mItems;
+    };
+
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
-        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells>;
+        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);
