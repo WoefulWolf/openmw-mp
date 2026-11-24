@@ -58,6 +58,9 @@ namespace MWBase
 
         virtual MWScript::GlobalScripts& getGlobalScripts() = 0;
 
+        /// Multiplayer: replaces getGlobalScripts() with one character's; null clears it
+        virtual void setGlobalScriptsOverride(MWScript::GlobalScripts* scripts) = 0;
+
         virtual const Compiler::Extensions& getExtensions() const = 0;
     };
 }

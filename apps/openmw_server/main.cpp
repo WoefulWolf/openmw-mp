@@ -52,6 +52,8 @@ namespace
             "headless check: a test body at this town takes the nearest item")(
             "spawn-towns", bpo::value<std::string>()->default_value(""),
             "comma-separated towns: new characters start in each in turn instead of at --spawn")(
+            "story-test", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
+            "headless check: NAME:LINE runs the console line as character NAME when it first joins (repeat for more)")(
             "database", bpo::value<std::string>()->default_value(""),
             "the SQLite file characters are saved in (default: multiplayer.sqlite3 in the user data folder)")(
             "linger", bpo::value<float>()->default_value(10.f),
@@ -149,6 +151,12 @@ namespace
         options.mStartClass = variables["start-class"].as<std::string>();
         options.mLingerSeconds = variables["linger"].as<float>();
         options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
+        for (const std::string& test : variables["story-test"].as<std::vector<std::string>>())
+        {
+            const std::size_t colon = test.find(':');
+            if (colon != std::string::npos)
+                options.mStoryTest.emplace_back(test.substr(0, colon), test.substr(colon + 1));
+        }
         {
             std::stringstream towns(variables["spawn-towns"].as<std::string>());
             std::string town;

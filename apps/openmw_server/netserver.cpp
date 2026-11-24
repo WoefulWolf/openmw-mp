@@ -4,6 +4,7 @@
 #include <components/multiplayer/auth/password.hpp>
 #include <thread>
 #include "worldstore.hpp"
+#include "serverconsole.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -240,10 +241,11 @@ namespace OMWServer
         constexpr float activationSlack = 128.f;
     }
 
-    NetServer::NetServer(Settings settings, RemotePlayers& players, Storage& storage)
+    NetServer::NetServer(Settings settings, RemotePlayers& players, Storage& storage, StoryServices stories)
         : mSettings(std::move(settings))
         , mBodies(players)
         , mStorage(storage)
+        , mStories(stories)
     {
         for (std::string& file : mSettings.mContentFiles)
             file = Misc::StringUtils::lowerCase(file);
@@ -405,7 +407,8 @@ namespace OMWServer
         if (body.isEmpty() || !player.mWelcomed)
             return std::nullopt;
         std::vector<std::byte> data
-            = encodeCharacter(captureCharacter(body), MWBase::Environment::get().getWorld()->getContentFiles());
+            = encodeCharacter(captureCharacter(body), MWBase::Environment::get().getWorld()->getContentFiles(),
+                player.mStory.get());
         if (data == player.mSavedCharacter)
             return std::nullopt;
         player.mSavedCharacter = data;
@@ -751,12 +754,13 @@ namespace OMWServer
                     continue;
                 }
                 std::optional<StoredCharacter> stored;
+                auto story = std::make_shared<Story>(mStories.mExtensions, mStories.mTranslations);
                 if (answer.mData)
                 {
                     try
                     {
-                        stored
-                            = decodeCharacter(*answer.mData, MWBase::Environment::get().getWorld()->getContentFiles());
+                        stored = decodeCharacter(
+                            *answer.mData, MWBase::Environment::get().getWorld()->getContentFiles(), story.get());
                     }
                     catch (const std::exception& e)
                     {
@@ -766,7 +770,10 @@ namespace OMWServer
                     }
                     player.mSavedCharacter = std::move(*answer.mData);
                 }
-                admit(found->first, player, std::move(stored));
+                // New, or stored before stories existed: the story starts now
+                if (!story->wasRead())
+                    story->begin();
+                admit(found->first, player, std::move(stored), std::move(story));
                 continue;
             }
             if (!player.mLogin)
@@ -975,8 +982,10 @@ namespace OMWServer
         mStorage.requestLoad(connection, "character", key);
     }
 
-    void NetServer::admit(Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored)
+    void NetServer::admit(Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored,
+        std::shared_ptr<Story> story)
     {
+        player.mStory = std::move(story);
         try
         {
             if (stored)
@@ -1075,6 +1084,21 @@ namespace OMWServer
                         Net::Delivery::Reliable);
             }
             Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
+            if (player.mStory)
+            {
+                for (const auto& [name, line] : mSettings.mStoryTest)
+                {
+                    if (!player.mReturning && !player.mStoryTested && Misc::StringUtils::ciEqual(name, player.mName))
+                    {
+                        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                        const bool ran = runConsoleLine(mStories.mExtensions, line);
+                        Log(Debug::Info) << "Story: " << player.mName << " runs \"" << line << "\""
+                                         << (ran ? "" : " (failed)");
+                    }
+                }
+                player.mStoryTested = true;
+                logStory(player);
+            }
         }
     }
 
@@ -1363,6 +1387,50 @@ namespace OMWServer
                 send(otherConnection, Protocol::PlayerLeft{ player.mId }, Net::Delivery::Reliable);
         }
         Log(Debug::Info) << "Network: " << player.mName << " left (" << reason << ")";
+    }
+
+    void NetServer::runStories()
+    {
+        const auto run = [&](Player& player) {
+            if (!player.mStory || !player.mWelcomed)
+                return;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                return;
+            try
+            {
+                StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                player.mStory->scripts().run();
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Story: " << player.mName << "'s scripts: " << e.what();
+            }
+        };
+        for (auto& [connection, player] : mPlayers)
+            run(player);
+        for (auto& [key, lingering] : mLingering)
+            run(lingering.mPlayer);
+    }
+
+    void NetServer::logStory(const Player& player)
+    {
+        std::string quests;
+        for (const auto& [id, quest] : player.mStory->journal().getQuests())
+            quests += (quests.empty() ? "" : ", ") + id.toDebugString() + " " + std::to_string(quest.getIndex());
+        std::size_t running = 0;
+        std::string runningNames;
+        for (const auto& [id, script] : player.mStory->scripts().getScripts())
+        {
+            if (!script->mRunning)
+                continue;
+            ++running;
+            runningNames += (runningNames.empty() ? "" : ", ") + id.toDebugString();
+        }
+        Log(Debug::Info) << "Story: " << player.mName << " has " << player.mStory->journal().getEntries().size()
+                         << " journal entries, quests: " << (quests.empty() ? "none" : quests) << "; chargenstate "
+                         << player.mStory->globals()[MWWorld::Globals::sCharGenState].getInteger() << "; "
+                         << running << " global scripts running (" << runningNames << ")";
     }
 
     void NetServer::expireLingering()

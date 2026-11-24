@@ -19,6 +19,8 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 
+#include "../mwmechanics/actorutil.hpp"
+
 #include "../mwmechanics/npcstats.hpp"
 
 #include "globalscripts.hpp"
@@ -343,20 +345,20 @@ namespace MWScript
     std::string_view InterpreterContext::getPCName() const
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        return world->getPlayerPtr().get<ESM::NPC>()->mBase->mName;
+        return MWMechanics::getPlayer().get<ESM::NPC>()->mBase->mName;
     }
 
     std::string_view InterpreterContext::getPCRace() const
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const ESM::RefId& race = world->getPlayerPtr().get<ESM::NPC>()->mBase->mRace;
+        const ESM::RefId& race = MWMechanics::getPlayer().get<ESM::NPC>()->mBase->mRace;
         return world->getStore().get<ESM::Race>().find(race)->mName;
     }
 
     std::string_view InterpreterContext::getPCClass() const
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const ESM::RefId& playerClass = world->getPlayerPtr().get<ESM::NPC>()->mBase->mClass;
+        const ESM::RefId& playerClass = MWMechanics::getPlayer().get<ESM::NPC>()->mBase->mClass;
         return world->getStore().get<ESM::Class>().find(playerClass)->mName;
     }
 
@@ -371,7 +373,7 @@ namespace MWScript
         }
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        MWWorld::Ptr player = world->getPlayerPtr();
+        MWWorld::Ptr player = MWMechanics::getPlayer();
         const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
         auto it = ranks.find(factionId);
         int rank = -1;
@@ -403,7 +405,7 @@ namespace MWScript
         }
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        MWWorld::Ptr player = world->getPlayerPtr();
+        MWWorld::Ptr player = MWMechanics::getPlayer();
         const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
         auto it = ranks.find(factionId);
         int rank = -1;
@@ -428,7 +430,7 @@ namespace MWScript
     int InterpreterContext::getPCBounty() const
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        MWWorld::Ptr player = world->getPlayerPtr();
+        MWWorld::Ptr player = MWMechanics::getPlayer();
         return player.getClass().getNpcStats(player).getBounty();
     }
 

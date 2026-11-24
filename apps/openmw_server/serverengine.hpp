@@ -124,6 +124,7 @@ namespace OMWServer
         std::string mStartClass; // empty keeps the player record's stats
         float mLingerSeconds = 10; // how long a disconnected player's body stays
         std::filesystem::path mDatabase; // empty for multiplayer.sqlite3 in the user data
+        std::vector<std::pair<std::string, std::string>> mStoryTest; // character name, console line
         std::vector<std::string> mSpawnTowns; // new characters start in each in turn
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;

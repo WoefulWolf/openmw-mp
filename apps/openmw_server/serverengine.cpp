@@ -416,6 +416,8 @@ namespace OMWServer
                     {
                         executeLocalScripts();
                         mScriptManager->getGlobalScripts().run();
+                        if (mNetServer)
+                            mNetServer->runStories();
                     }
                     mWorld->getWorldScene().markCellAsUnchanged();
                     if (!paused)
@@ -522,7 +524,11 @@ namespace OMWServer
                 : mOptions.mDatabase;
             mStorage = openSqliteStorage(database);
             Log(Debug::Info) << "Storage: characters are saved in " << database;
-            mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage);
+            settings.mStoryTest = mOptions.mStoryTest;
+            mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage,
+                NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
+            // Startup scripts run in each character's story instead, never once for the world
+            mScriptManager->getGlobalScripts().clear();
             if (!mNetServer->start())
                 throw std::runtime_error("Could not start networking");
 

@@ -8,6 +8,8 @@ set(OPENMW_SERVER_SOURCES
     netserver.cpp
     storage.cpp
     accounts.cpp
+    story.cpp
+    serverconsole.cpp
     characterstore.cpp
     savefile.cpp
     worldstore.cpp
@@ -29,6 +31,8 @@ set(OPENMW_SERVER_HEADERS
     netserver.hpp
     storage.hpp
     accounts.hpp
+    story.hpp
+    serverconsole.hpp
     characterstore.hpp
     savefile.hpp
     worldstore.hpp

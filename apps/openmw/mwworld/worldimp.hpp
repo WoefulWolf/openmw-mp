@@ -95,6 +95,12 @@ namespace MWWorld
         GroundcoverStore mGroundcoverStore;
         LocalScripts mLocalScripts;
         MWWorld::Globals mGlobalVariables;
+        MWWorld::Globals* mGlobalsOverride = nullptr; // one character's story
+        MWWorld::Globals& storyGlobals() { return mGlobalsOverride ? *mGlobalsOverride : mGlobalVariables; }
+        const MWWorld::Globals& storyGlobals() const
+        {
+            return mGlobalsOverride ? *mGlobalsOverride : mGlobalVariables;
+        }
         Misc::Rng::Generator mPrng;
         WorldModel mWorldModel;
         std::vector<int> mESMVersions; // the versions of esm files
@@ -271,6 +277,8 @@ namespace MWWorld
 
         void getDoorMarkers(MWWorld::CellStore& cell, std::vector<DoorMarker>& out) override;
         ///< get a list of teleport door markers for a given cell, to be displayed on the local map
+
+        void setGlobalVariablesOverride(MWWorld::Globals* globals) override { mGlobalsOverride = globals; }
 
         void setGlobalInt(GlobalVariableName name, int value) override;
         ///< Set value independently from real type.

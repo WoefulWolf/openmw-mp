@@ -101,6 +101,7 @@ namespace MWWorld
     class RefData;
     class Cell;
     class DateTimeManager;
+    class Globals;
     class Weather;
     class WeatherStore;
     struct Moon;
@@ -180,6 +181,9 @@ namespace MWBase
 
         virtual void getDoorMarkers(MWWorld::CellStore& cell, std::vector<DoorMarker>& out) = 0;
         ///< get a list of teleport door markers for a given cell, to be displayed on the local map
+
+        /// Multiplayer: one character's globals for scripts and dialogue; null clears it
+        virtual void setGlobalVariablesOverride(MWWorld::Globals* globals) = 0;
 
         virtual void setGlobalInt(MWWorld::GlobalVariableName name, int value) = 0;
         ///< Set value independently from real type.

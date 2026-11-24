@@ -58,6 +58,7 @@ namespace MWScript
 
         std::unordered_map<ESM::RefId, CompiledScript> mScripts;
         GlobalScripts mGlobalScripts;
+        GlobalScripts* mGlobalScriptsOverride = nullptr;
         std::unordered_map<ESM::RefId, Compiler::Locals> mOtherLocals;
 
     public:
@@ -80,6 +81,8 @@ namespace MWScript
         ///< Return locals for script \a name.
 
         GlobalScripts& getGlobalScripts() override;
+
+        void setGlobalScriptsOverride(GlobalScripts* scripts) override { mGlobalScriptsOverride = scripts; }
 
         const Compiler::Extensions& getExtensions() const override;
     };

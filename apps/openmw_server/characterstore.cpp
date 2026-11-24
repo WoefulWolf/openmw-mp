@@ -10,6 +10,7 @@
 #include "../openmw/mwworld/livecellref.hpp"
 
 #include "savefile.hpp"
+#include "story.hpp"
 
 namespace OMWServer
 {
@@ -33,7 +34,8 @@ namespace OMWServer
         return character;
     }
 
-    std::vector<std::byte> encodeCharacter(const StoredCharacter& character, const std::vector<std::string>& contentFiles)
+    std::vector<std::byte> encodeCharacter(
+        const StoredCharacter& character, const std::vector<std::string>& contentFiles, const Story* story)
     {
         SaveWriter save(contentFiles);
         ESM::ESMWriter& writer = save.writer();
@@ -46,10 +48,13 @@ namespace OMWServer
             writer.writeHNRefId("CELL", *character.mInterior);
         character.mState->save(writer);
         writer.endRecord(recordCharacter);
+        if (story)
+            story->write(writer);
         return save.finish();
     }
 
-    StoredCharacter decodeCharacter(std::span<const std::byte> data, const std::vector<std::string>& contentFiles)
+    StoredCharacter decodeCharacter(
+        std::span<const std::byte> data, const std::vector<std::string>& contentFiles, Story* story)
     {
         SaveReader save(data, contentFiles);
         ESM::ESMReader& reader = save.reader();
@@ -75,7 +80,7 @@ namespace OMWServer
                 character.mState->mRef.loadId(reader, true);
                 character.mState->load(reader);
             }
-            else
+            else if (!story || !story->readRecord(reader, name.toInt()))
                 reader.skipRecord();
         }
         if (!haveRecord || !character.mState)

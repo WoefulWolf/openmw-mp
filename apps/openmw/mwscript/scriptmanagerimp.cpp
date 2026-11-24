@@ -202,7 +202,7 @@ namespace MWScript
 
     GlobalScripts& ScriptManager::getGlobalScripts()
     {
-        return mGlobalScripts;
+        return mGlobalScriptsOverride ? *mGlobalScriptsOverride : mGlobalScripts;
     }
 
     const Compiler::Extensions& ScriptManager::getExtensions() const

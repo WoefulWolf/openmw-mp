@@ -16,6 +16,9 @@ namespace MWMechanics
 {
     MWWorld::Ptr getPlayer();
 
+    /// Multiplayer: getPlayer() returns this actor, followed by RefNum; empty Ptr clears it
+    void setPlayerContext(const MWWorld::Ptr& actor);
+
     /// The local player or a remote player
     bool isPlayerControlled(const MWWorld::Ptr& actor);
     bool isPlayerInCombat();

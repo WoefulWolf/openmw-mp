@@ -17,6 +17,8 @@
 
 namespace OMWServer
 {
+    class Story;
+
     /// NPC record and savegame NPC state, kept between visits
     struct StoredCharacter
     {
@@ -29,11 +31,13 @@ namespace OMWServer
 
     StoredCharacter captureCharacter(const MWWorld::Ptr& body);
 
-    /// A small save file: header, NPC record, then the character's state
-    std::vector<std::byte> encodeCharacter(const StoredCharacter& character, const std::vector<std::string>& contentFiles);
+    /// A small save file: NPC record, character state, then the story if given
+    std::vector<std::byte> encodeCharacter(
+        const StoredCharacter& character, const std::vector<std::string>& contentFiles, const Story* story);
 
-    /// Throws if the data is not a stored character this build can read.
-    StoredCharacter decodeCharacter(std::span<const std::byte> data, const std::vector<std::string>& contentFiles);
+    /// Throws if this build can't read the data. Fills story if given.
+    StoredCharacter decodeCharacter(
+        std::span<const std::byte> data, const std::vector<std::string>& contentFiles, Story* story);
 }
 
 #endif

@@ -10,6 +10,9 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/player.hpp"
+#include "../mwworld/worldmodel.hpp"
+
+#include <optional>
 
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/magiceffects.hpp"
@@ -18,9 +21,28 @@
 
 namespace MWMechanics
 {
+    namespace
+    {
+        std::optional<ESM::RefNum> sPlayerContext;
+    }
+
     MWWorld::Ptr getPlayer()
     {
+        if (sPlayerContext)
+        {
+            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(*sPlayerContext);
+            if (!actor.isEmpty())
+                return actor;
+        }
         return MWBase::Environment::get().getWorld()->getPlayerPtr();
+    }
+
+    void setPlayerContext(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty())
+            sPlayerContext.reset();
+        else
+            sPlayerContext = actor.getCellRef().getRefNum();
     }
 
     bool isPlayerInCombat()

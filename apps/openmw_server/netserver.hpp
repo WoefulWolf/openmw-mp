@@ -26,6 +26,7 @@
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
 #include "storage.hpp"
+#include "story.hpp"
 
 namespace OMWServer
 {
@@ -41,11 +42,20 @@ namespace OMWServer
             std::vector<std::string> mStartItems; // record ids
             float mLingerSeconds = 10; // how long a disconnected player's body stays
             float mCheckpointSeconds = 5; // how often characters are saved
+            // Character name and a console line it runs on first join; its story is logged on every join
+            std::vector<std::pair<std::string, std::string>> mStoryTest;
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };
 
-        NetServer(Settings settings, RemotePlayers& players, Storage& storage);
+        struct StoryServices
+        {
+            MWBase::Environment& mEnvironment;
+            const Compiler::Extensions& mExtensions;
+            Translation::Storage& mTranslations;
+        };
+
+        NetServer(Settings settings, RemotePlayers& players, Storage& storage, StoryServices stories);
         ~NetServer();
 
         /// False if the port is unavailable (logged)
@@ -71,6 +81,9 @@ namespace OMWServer
 
         /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
         void respawnDead();
+
+        /// Global scripts, once per character. Call where the engine runs them
+        void runStories();
 
         /// Lingering bodies leave once their time is up; the character is kept
         void expireLingering();
@@ -154,6 +167,8 @@ namespace OMWServer
             std::deque<HeldMessages> mHeld; // earlier ticks, waiting for the disk
             bool mSaveBeforeTelling = false; // this tick reports a gain or loss
             std::vector<std::byte> mSavedCharacter;
+            std::shared_ptr<Story> mStory; // shared because Player is copied
+            bool mStoryTested = false;
             std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
             bool mWelcomed = false; // the body is placed and the client knows it
         };
@@ -163,7 +178,9 @@ namespace OMWServer
             const Multiplayer::Protocol::Hello& hello);
         void completeLoads();
         void finishLogin(Multiplayer::Net::ConnectionId connection, Player& player);
-        void admit(Multiplayer::Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored);
+        void admit(Multiplayer::Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored,
+            std::shared_ptr<Story> story);
+        void logStory(const Player& player);
         std::optional<Storage::Write> saveIfChanged(Player& player);
         // Also saves the last generated refnum, so a restarted world doesn't reuse saved items' numbers
         std::uint64_t commitWithWorld(std::vector<Storage::Write> writes);
@@ -198,6 +215,7 @@ namespace OMWServer
         Settings mSettings;
         RemotePlayers& mBodies;
         Storage& mStorage;
+        StoryServices mStories;
         std::uint32_t mTicksSinceCheckpoint = 0;
         // Replies to list-or-delete logins, sent once on disk; then the connection closes
         struct Closing

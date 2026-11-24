@@ -582,28 +582,28 @@ namespace MWWorld
     void World::setGlobalInt(GlobalVariableName name, int value)
     {
         mTimeManager->updateGlobalInt(name, value);
-        mGlobalVariables[name].setInteger(value);
+        storyGlobals()[name].setInteger(value);
     }
 
     void World::setGlobalFloat(GlobalVariableName name, float value)
     {
         mTimeManager->updateGlobalFloat(name, value);
-        mGlobalVariables[name].setFloat(value);
+        storyGlobals()[name].setFloat(value);
     }
 
     int World::getGlobalInt(GlobalVariableName name) const
     {
-        return mGlobalVariables[name].getInteger();
+        return storyGlobals()[name].getInteger();
     }
 
     float World::getGlobalFloat(GlobalVariableName name) const
     {
-        return mGlobalVariables[name].getFloat();
+        return storyGlobals()[name].getFloat();
     }
 
     char World::getGlobalVariableType(GlobalVariableName name) const
     {
-        return mGlobalVariables.getType(name);
+        return storyGlobals().getType(name);
     }
 
     std::string_view World::getCellName(const MWWorld::CellStore* cell) const
@@ -655,7 +655,7 @@ namespace MWWorld
         // the player is always in an active cell.
         if (name == "Player")
         {
-            return mPlayer->getPlayer();
+            return MWMechanics::getPlayer();
         }
 
         for (CellStore* cellstore : mWorldScene->getActiveCells())
