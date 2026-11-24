@@ -529,7 +529,8 @@ namespace OMWMp
                 continue;
             if (wanted[slot].empty())
             {
-                inventory.unequipSlot(slot, false);
+                // Unequipping fires the event that redraws the NPC without the item
+                inventory.unequipSlot(slot);
                 continue;
             }
             if (records.find(wanted[slot]) == 0)
