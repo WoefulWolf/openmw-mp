@@ -38,6 +38,7 @@
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
@@ -372,10 +373,56 @@ namespace OMWServer
             return;
         }
         std::string name = hello.mName.empty() ? "Player" : hello.mName;
+        const std::string key = Misc::StringUtils::lowerCase(name);
+        for (const auto& [otherConnection, other] : mPlayers)
+        {
+            if (otherConnection != connection && other.mJoined && Misc::StringUtils::lowerCase(other.mName) == key)
+            {
+                reject(connection, "a player named " + name + " is already playing");
+                return;
+            }
+        }
+
+        // Back before the body left: take it over.
+        if (const auto lingering = mLingering.find(key); lingering != mLingering.end())
+        {
+            player = lingering->second.mPlayer;
+            mLingering.erase(lingering);
+            // This connection knows nothing yet.
+            player.mInput = Protocol::Input();
+            player.mJumpsDone = 0;
+            player.mAttacksDone = 0;
+            player.mWelcomed = false;
+            player.mInventorySent = false;
+            player.mSentInventory.clear();
+            player.mSentCharacter.reset();
+            player.mSentActiveSpells.reset();
+            player.mKnownCells.clear();
+            player.mOpenContainer.reset();
+            player.mReturning = true;
+            Log(Debug::Info) << "Network: " << player.mName << " is back in time to take over the body (connection "
+                             << connection << ")";
+            return;
+        }
 
         try
         {
-            player.mBody = mBodies.requestSpawn(name, mSettings.mSpawnLocation);
+            if (const auto kept = mKept.find(key); kept != mKept.end())
+            {
+                // Returning: where and as it left
+                player.mBody = mBodies.requestReturn(
+                    name, kept->second.mRecord, kept->second.mPosition, kept->second.mInterior);
+                player.mRestoreState = kept->second.mState;
+                player.mReturning = true;
+                mKept.erase(kept);
+            }
+            else
+            {
+                const std::string& location = mSettings.mSpawnTowns.empty()
+                    ? mSettings.mSpawnLocation
+                    : mSettings.mSpawnTowns[mNewCharacters++ % mSettings.mSpawnTowns.size()];
+                player.mBody = mBodies.requestSpawn(name, location);
+            }
         }
         catch (const std::exception& e)
         {
@@ -399,14 +446,35 @@ namespace OMWServer
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (body.isEmpty())
                 continue;
+            if (player.mRestoreState)
+            {
+                // Restore the savegame state
+                body.getClass().readAdditionalState(body, *player.mRestoreState);
+                player.mRestoreState.reset();
+                MWWorld::InventoryStore& inventory = body.getClass().getInventoryStore(body);
+                for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+                {
+                    // Re-equip so the animation shows what it wears
+                    if (inventory.getSlot(slot) != inventory.end())
+                    {
+                        inventory.equip(slot, inventory.getSlot(slot));
+                        break;
+                    }
+                }
+                Log(Debug::Info) << "Network: " << player.mName << "'s character is restored";
+            }
             const osg::Vec3f position = body.getRefData().getPosition().asVec3();
             const float yaw = body.getRefData().getPosition().rot[2];
-            send(connection, Protocol::Welcome{ player.mId, mSettings.mTickRate, toWire(position), yaw },
-                Net::Delivery::Reliable);
+            Protocol::Welcome welcome{ player.mId, mSettings.mTickRate, toWire(position), yaw };
+            if (!body.getCell()->isExterior())
+                welcome.mCell = body.getCell()->getCell()->getId().serializeText();
+            send(connection, welcome, Net::Delivery::Reliable);
             player.mWelcomed = true;
             MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
             for (const std::string& item : mSettings.mStartItems)
             {
+                if (player.mReturning)
+                    break;
                 const ESM::RefId id = ESM::RefId::stringRefId(item);
                 if (MWBase::Environment::get().getESMStore()->find(id) == 0)
                     Log(Debug::Warning) << "Network: no item " << item << " to start with";
@@ -681,6 +749,37 @@ namespace OMWServer
         mPlayers.erase(found);
         if (!player.mJoined)
             return;
+        if (!player.mWelcomed || mSettings.mLingerSeconds <= 0)
+        {
+            leaveWorld(player, reason);
+            return;
+        }
+        // The body lingers so leaving isn't an escape
+        if (const MWWorld::Ptr body = mBodies.find(player.mBody); !body.isEmpty())
+        {
+            MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
+            movement.mPosition[0] = movement.mPosition[1] = movement.mPosition[2] = 0;
+            body.getClass().getCreatureStats(body).setAttackingOrSpell(false);
+        }
+        mLingering[Misc::StringUtils::lowerCase(player.mName)] = Lingering{ player, std::chrono::steady_clock::now() };
+        Log(Debug::Info) << "Network: " << player.mName << " disconnected (" << reason << "); the body stays "
+                         << mSettings.mLingerSeconds << " s";
+    }
+
+    void NetServer::leaveWorld(const Player& player, const std::string& reason)
+    {
+        // Keep the character for when the player returns
+        if (const MWWorld::Ptr body = mBodies.find(player.mBody); !body.isEmpty() && player.mWelcomed)
+        {
+            KeptCharacter kept;
+            kept.mRecord = *body.get<ESM::NPC>()->mBase;
+            kept.mState = std::make_shared<ESM::NpcState>();
+            body.getClass().writeAdditionalState(body, *kept.mState);
+            kept.mPosition = body.getRefData().getPosition();
+            if (!body.getCell()->isExterior())
+                kept.mInterior = body.getCell()->getCell()->getId();
+            mKept[Misc::StringUtils::lowerCase(player.mName)] = std::move(kept);
+        }
         mBodies.remove(player.mBody);
         if (!player.mWelcomed)
             return;
@@ -690,6 +789,22 @@ namespace OMWServer
                 send(otherConnection, Protocol::PlayerLeft{ player.mId }, Net::Delivery::Reliable);
         }
         Log(Debug::Info) << "Network: " << player.mName << " left (" << reason << ")";
+    }
+
+    void NetServer::expireLingering()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = mLingering.begin(); it != mLingering.end();)
+        {
+            if (now - it->second.mSince < std::chrono::duration<float>(mSettings.mLingerSeconds))
+            {
+                ++it;
+                continue;
+            }
+            const Player player = it->second.mPlayer;
+            it = mLingering.erase(it);
+            leaveWorld(player, "gone");
+        }
     }
 
     void NetServer::noticeTeleports()
@@ -1085,13 +1200,10 @@ namespace OMWServer
             snapshot.mReactions = static_cast<std::uint8_t>((bodyStats.getHitRecovery() ? Protocol::Input::sHit : 0)
                 | (bodyStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0));
 
-            for (const auto& [otherConnection, other] : mPlayers)
-            {
-                if (!other.mWelcomed || otherConnection == connection)
-                    continue;
+            const auto addOther = [&](const Player& other) {
                 const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
                 if (otherBody.isEmpty() || !inView(*otherBody.getCell(), body, center))
-                    continue;
+                    return;
                 const MWMechanics::CreatureStats& otherStats = otherBody.getClass().getCreatureStats(otherBody);
                 snapshot.mPlayers.push_back(Protocol::PlayerState{ other.mId,
                     toWire(otherBody.getRefData().getPosition().asVec3()), otherBody.getRefData().getPosition().rot[2],
@@ -1104,7 +1216,14 @@ namespace OMWServer
                     static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody),
                     otherBody.getRefData().getPosition().rot[0], otherStats.getSpells().getSelectedSpell().serializeText(),
                     other.mAttacksDone });
+            };
+            for (const auto& [otherConnection, other] : mPlayers)
+            {
+                if (other.mWelcomed && otherConnection != connection)
+                    addOther(other);
             }
+            for (const auto& [name, lingering] : mLingering)
+                addOther(lingering.mPlayer);
 
             // Content actors only; actors made at runtime don't exist on the client yet
             const auto addActor = [&](const MWWorld::Ptr& actor) {

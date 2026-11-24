@@ -9,6 +9,7 @@
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm/position.hpp>
 #include <components/esm3/cellref.hpp>
+#include <components/esm3/loadnpc.hpp>
 
 #include "../openmw/mwworld/ptr.hpp"
 
@@ -23,6 +24,10 @@ namespace OMWServer
 
         /// At a named exterior location, as for --start. Throws if unknown.
         Id requestSpawn(const std::string& name, const std::string& location);
+
+        /// Places a returning character where it left, built from its own record
+        Id requestReturn(const std::string& name, const ESM::NPC& record, const ESM::Position& position,
+            const std::optional<ESM::RefId>& interior);
 
         bool isPlaced(Id id) const;
 
@@ -50,9 +55,11 @@ namespace OMWServer
             ESM::Position mSpawnPosition;
             std::optional<ESM::ExteriorCellLocation> mGridCenter; // outside
             std::optional<ESM::RefId> mInterior; // inside
+            std::optional<ESM::NPC> mRecord; // a returning character's own
         };
 
         void place(Body& body);
+        MWWorld::CellStore& spawnCell(const Body& body) const;
         void publishGrids();
         const Body* get(Id id) const;
 

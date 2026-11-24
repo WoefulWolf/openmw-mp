@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 18;
+    constexpr std::uint16_t protocolVersion = 19;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -136,6 +136,7 @@ namespace Multiplayer::Protocol
         float mTickRate = 30;
         Vec3 mPosition;
         float mYaw = 0;
+        std::string mCell; // Serialized interior cell id, empty outside
     };
 
     struct Reject

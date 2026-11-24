@@ -159,8 +159,9 @@ namespace OMWMp
         position.rot[2] = mWelcome.mYaw;
         const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
             position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId);
-        MWBase::Environment::get().getWorld()->changeToCell(
-            ESM::RefId::esm3ExteriorCell(location.mX, location.mY), position, true, false);
+        const ESM::RefId cell = mWelcome.mCell.empty() ? ESM::RefId::esm3ExteriorCell(location.mX, location.mY)
+                                                       : ESM::RefId::deserializeText(mWelcome.mCell);
+        MWBase::Environment::get().getWorld()->changeToCell(cell, position, true, false);
 
         // The server runs the AI; actors follow its snapshots
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();

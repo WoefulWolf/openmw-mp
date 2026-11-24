@@ -164,6 +164,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mTickRate);
                 writeVec3(w, m.mPosition);
                 w.write(m.mYaw);
+                w.writeString(m.mCell);
             }
 
             void operator()(const Reject& m) const
@@ -547,6 +548,7 @@ namespace Multiplayer::Protocol
                 m.mTickRate = r.read<float>();
                 m.mPosition = readVec3(r);
                 m.mYaw = r.read<float>();
+                m.mCell = r.readString(maxCellIdLength);
                 result = m;
                 break;
             }

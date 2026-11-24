@@ -122,6 +122,8 @@ namespace OMWServer
         std::string mContainerTest; // town, empty for none
         std::vector<std::string> mStartItems; // given to each joining player
         std::string mStartClass; // empty keeps the player record's stats
+        float mLingerSeconds = 10; // how long a disconnected player's body stays
+        std::vector<std::string> mSpawnTowns; // new characters start in each in turn
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;
     };

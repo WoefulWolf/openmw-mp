@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,10 @@ namespace
             "headless check: a test body at this town goes through the nearest load door and back")(
             "item-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town takes the nearest item")(
+            "spawn-towns", bpo::value<std::string>()->default_value(""),
+            "comma-separated towns: new characters start in each in turn instead of at --spawn")(
+            "linger", bpo::value<float>()->default_value(10.f),
+            "seconds a disconnected player's body stays in the world before the character is kept for later")(
             "start-class", bpo::value<std::string>()->default_value(""),
             "class of each joining player's character (level 1, stats as the engine calculates them); "
             "empty for the default player record")(
@@ -139,6 +144,16 @@ namespace
         options.mContainerTest = variables["container-test"].as<std::string>();
         options.mStartItems = variables["start-item"].as<std::vector<std::string>>();
         options.mStartClass = variables["start-class"].as<std::string>();
+        options.mLingerSeconds = variables["linger"].as<float>();
+        {
+            std::stringstream towns(variables["spawn-towns"].as<std::string>());
+            std::string town;
+            while (std::getline(towns, town, ','))
+            {
+                if (!town.empty())
+                    options.mSpawnTowns.push_back(town);
+            }
+        }
         if (options.mPort < 0 || options.mPort > 65535)
         {
             Log(Debug::Error) << "port must be between 0 and 65535";

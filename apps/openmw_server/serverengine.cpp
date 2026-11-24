@@ -9,6 +9,7 @@
 #include <components/compiler/extensions0.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <stdexcept>
+#include <string_view>
 
 #include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadnpc.hpp>
@@ -37,6 +38,7 @@
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwscript/scriptmanagerimp.hpp"
 #include "../openmw/mwrender/animation.hpp"
+#include "../openmw/mwworld/worldmodel.hpp"
 #include "../openmw/mwsound/soundmanagerimp.hpp"
 #include "../openmw/mwstate/statemanagerimp.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
@@ -388,6 +390,7 @@ namespace OMWServer
                         mNetServer->noticeRemovals();
                         mNetServer->applyInputs();
                 mNetServer->respawnDead();
+                        mNetServer->expireLingering();
                     }
                     if (mWalker)
                         mWalker->update(dt);
@@ -503,6 +506,8 @@ namespace OMWServer
             settings.mPort = static_cast<std::uint16_t>(mOptions.mPort);
             settings.mSpawnLocation = mOptions.mSpawnLocation;
         settings.mStartItems = mOptions.mStartItems;
+        settings.mLingerSeconds = mOptions.mLingerSeconds;
+        settings.mSpawnTowns = mOptions.mSpawnTowns;
         if (!mOptions.mStartClass.empty())
         {
             const ESM::RefId classId = ESM::RefId::stringRefId(mOptions.mStartClass);
@@ -515,6 +520,17 @@ namespace OMWServer
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers);
             if (!mNetServer->start())
                 throw std::runtime_error("Could not start networking");
+
+            // The respawn temple search reads every exterior cell's references once, 90 ms in a
+            // tick. Do it now.
+            const auto markersStart = std::chrono::steady_clock::now();
+            std::vector<MWWorld::Ptr> markers;
+            for (const std::string_view id : { "templemarker", "divinemarker" })
+                MWBase::Environment::get().getWorldModel()->getExteriorPtrs(ESM::RefId::stringRefId(id), markers);
+            Log(Debug::Info) << "startup: " << markers.size() << " temple and shrine markers found in "
+                             << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - markersStart)
+                                    .count()
+                             << " ms";
         }
 
         // The first tick sets up weather, time and scripts (50 to 90 ms); run it before

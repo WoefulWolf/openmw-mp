@@ -130,6 +130,7 @@ namespace MWWorld
         std::vector<DeferredCellLoad> mDeferredLoads;
 
         void loadDeferredCell();
+        void unloadUnneededCell();
 
         // Multiplayer: remote players' 3x3 grids and interiors, kept active too
         std::vector<ESM::ExteriorCellLocation> mRemoteGridCenters;

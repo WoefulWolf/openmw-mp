@@ -11,6 +11,8 @@
 #include <vector>
 
 #include <components/esm3/cellref.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/esm3/npcstate.hpp>
 #include <components/multiplayer/net/transport.hpp>
 #include <components/multiplayer/protocol/messages.hpp>
 
@@ -29,7 +31,9 @@ namespace OMWServer
         {
             std::uint16_t mPort = 25565;
             std::string mSpawnLocation = "Seyda Neen";
+            std::vector<std::string> mSpawnTowns; // new characters start in each in turn
             std::vector<std::string> mStartItems; // record ids
+            float mLingerSeconds = 10; // how long a disconnected player's body stays
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };
@@ -61,6 +65,9 @@ namespace OMWServer
         /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
         void respawnDead();
 
+        /// Lingering bodies leave once their time is up; the character is kept
+        void expireLingering();
+
         /// Call at the end of a tick
         void sendSnapshots(std::uint32_t tick);
 
@@ -79,6 +86,8 @@ namespace OMWServer
             std::optional<ESM::RefNum> mOpenContainer; // open on the client
             std::uint8_t mAttacksDone = 0; // attack presses applied
             std::optional<std::string> mSentActiveSpells; // summary of the active spells last sent
+            bool mReturning = false; // played before: no starting items
+            std::shared_ptr<const ESM::NpcState> mRestoreState; // for the new body
             std::optional<Multiplayer::Protocol::CharacterStats> mSentCharacter;
             std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
@@ -102,6 +111,7 @@ namespace OMWServer
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
+        void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
 
     public:
@@ -122,6 +132,23 @@ namespace OMWServer
         RemotePlayers& mBodies;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;
+        // By lower-case name
+        struct Lingering
+        {
+            Player mPlayer;
+            std::chrono::steady_clock::time_point mSince;
+        };
+        std::map<std::string, Lingering> mLingering;
+        // Characters whose players left, by lower-case name
+        struct KeptCharacter
+        {
+            ESM::NPC mRecord;
+            std::shared_ptr<ESM::NpcState> mState; // not copyable
+            ESM::Position mPosition;
+            std::optional<ESM::RefId> mInterior;
+        };
+        std::map<std::string, KeptCharacter> mKept;
+        std::size_t mNewCharacters = 0; // picks the next spawn town
         // NPC equipment as last seen, to notice changes
         std::map<std::uint64_t, std::vector<Multiplayer::Protocol::InventoryItem>> mActorEquipment;
         std::uint32_t mTicksSinceEquipmentCheck = 0;

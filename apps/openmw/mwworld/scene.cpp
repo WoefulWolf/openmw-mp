@@ -360,6 +360,8 @@ namespace MWWorld
         }
         else if (!mDeferredLoads.empty())
             loadDeferredCell();
+        if (mIncrementalLoading)
+            unloadUnneededCell();
 
         mPreloader->updateCache(mRendering.getReferenceTime());
         preloadCells(duration);
@@ -543,6 +545,18 @@ namespace MWWorld
             mDeferredLoads.clear();
     }
 
+    void Scene::unloadUnneededCell()
+    {
+        for (CellStore* cell : mActiveCells)
+        {
+            if (isInLocalGrid(*cell) || isInRemoteGrid(*cell))
+                continue;
+            auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+            unloadCell(cell, navigatorUpdateGuard.get());
+            return;
+        }
+    }
+
     void Scene::loadDeferredCell()
     {
         const auto now = std::chrono::steady_clock::now();
@@ -609,14 +623,17 @@ namespace MWWorld
         mRemoteGridCenters = std::move(gridCenters);
         mRemoteInteriors = std::move(interiors);
 
-        auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
-        for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
+        // Unload one cell per update too, so leaving a grid never unloads it in one frame
+        if (!mIncrementalLoading)
         {
-            CellStore* cell = *iter++;
-            if (!isInLocalGrid(*cell) && !isInRemoteGrid(*cell))
-                unloadCell(cell, navigatorUpdateGuard.get());
+            auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
+            for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
+            {
+                CellStore* cell = *iter++;
+                if (!isInLocalGrid(*cell) && !isInRemoteGrid(*cell))
+                    unloadCell(cell, navigatorUpdateGuard.get());
+            }
         }
-        navigatorUpdateGuard.reset();
         std::erase_if(mDeferredLoads,
             [&](const DeferredCellLoad& load) { return !isInLocalGrid(*load.mCell) && !isInRemoteGrid(*load.mCell); });
 

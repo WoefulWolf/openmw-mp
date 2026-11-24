@@ -43,16 +43,41 @@ namespace OMWServer
         return mBodies.back().mId;
     }
 
+    RemotePlayers::Id RemotePlayers::requestReturn(const std::string& name, const ESM::NPC& record,
+        const ESM::Position& position, const std::optional<ESM::RefId>& interior)
+    {
+        Body body;
+        body.mId = mNextId++;
+        body.mName = name;
+        body.mSpawnPosition = position;
+        body.mRecord = record;
+        if (interior)
+            body.mInterior = interior;
+        else
+            body.mGridCenter = ESM::positionToExteriorCellLocation(
+                position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId);
+        mBodies.push_back(std::move(body));
+        publishGrids();
+        Log(Debug::Info) << "Remote player " << name << " is returning";
+        return mBodies.back().mId;
+    }
+
+    MWWorld::CellStore& RemotePlayers::spawnCell(const Body& body) const
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        return body.mInterior ? worldModel.getCell(*body.mInterior) : worldModel.getExterior(*body.mGridCenter);
+    }
+
     void RemotePlayers::place(Body& body)
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         MWWorld::ESMStore& store = world.getStore();
-        ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
+        ESM::NPC record = body.mRecord ? *body.mRecord : *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
         record.mName = body.mName;
         // Own record: ESMStore::insert with the player's id overwrites the player, and Lua treats
         // that id as the player, so actor scripts never run and hits never land.
         record.mId = ESM::RefId();
-        if (!mStartClass.empty())
+        if (!mStartClass.empty() && !body.mRecord)
         {
             record.mClass = mStartClass;
             record.mFlags |= ESM::NPC::Autocalc;
@@ -61,13 +86,13 @@ namespace OMWServer
         }
         const ESM::NPC* created = store.insert(record);
 
-        MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);
+        MWWorld::CellStore& cell = spawnCell(body);
         MWWorld::ManualRef ref(store, created->mId);
         const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), &cell, body.mSpawnPosition);
         world.addRemotePlayer(placed);
         body.mRefNum = placed.getCellRef().getRefNum();
-        Log(Debug::Info) << "Remote player " << body.mName << " placed in (" << body.mGridCenter->mX << ", "
-                         << body.mGridCenter->mY << ")";
+        body.mRecord.reset();
+        Log(Debug::Info) << "Remote player " << body.mName << " placed in " << cell.getCell()->getId();
     }
 
     const RemotePlayers::Body* RemotePlayers::get(Id id) const
@@ -130,8 +155,7 @@ namespace OMWServer
         {
             if (!body.mRefNum)
             {
-                MWWorld::CellStore& cell = MWBase::Environment::get().getWorldModel()->getExterior(*body.mGridCenter);
-                if (scene.isCellActive(cell))
+                if (scene.isCellActive(spawnCell(body)))
                     place(body);
                 continue;
             }
