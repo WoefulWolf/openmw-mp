@@ -13,7 +13,10 @@
 #include <components/esm3/actoridconverter.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <limits>
+
 #include <components/esm3/loadench.hpp>
+#include <components/esm3/loadweap.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/projectilestate.hpp>
@@ -43,6 +46,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -596,6 +600,46 @@ namespace MWWorld
         }
     }
 
+    namespace
+    {
+        // Multiplayer: show the health bar of what the player's shot reached
+        void showEnemy(
+            const MWWorld::Ptr& caster, const MWWorld::Ptr& target, const osg::Vec3f& position, const ESM::EffectList* effects)
+        {
+            if (caster.isEmpty() || caster != MWMechanics::getPlayer())
+                return;
+            MWWorld::Ptr enemy;
+            if (!target.isEmpty() && target.getClass().isActor())
+                enemy = target;
+            else if (effects != nullptr)
+            {
+                int area = 0;
+                for (const ESM::IndexedENAMstruct& effect : effects->mList)
+                    area = std::max(area, effect.mData.mArea);
+                if (area > 0)
+                {
+                    std::vector<MWWorld::Ptr> actors;
+                    MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
+                        position, area * Constants::UnitsPerFoot, actors);
+                    float nearest = std::numeric_limits<float>::max();
+                    for (const MWWorld::Ptr& actor : actors)
+                    {
+                        if (actor == caster || actor.getClass().getCreatureStats(actor).isDead())
+                            continue;
+                        const float distance = (actor.getRefData().getPosition().asVec3() - position).length2();
+                        if (distance < nearest)
+                        {
+                            nearest = distance;
+                            enemy = actor;
+                        }
+                    }
+                }
+            }
+            if (!enemy.isEmpty())
+                MWBase::Environment::get().getWindowManager()->setEnemy(enemy);
+        }
+    }
+
     void ProjectileManager::processHits()
     {
         for (auto& projectileState : mProjectiles)
@@ -638,8 +682,19 @@ namespace MWWorld
             if (MWMechanics::areLocalHitsEnabled())
                 MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
                     projectileState.mAttackStrength, projectileState.mAttackWindUp);
-            else if (caster == MWMechanics::getPlayer() && !target.isEmpty() && target.getClass().isActor())
-                MWBase::Environment::get().getWindowManager()->setEnemy(target);
+            else
+            {
+                // An enchanted arrow's area counts too.
+                const ESM::EffectList* effects = nullptr;
+                const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+                if (const ESM::Weapon* arrow = store.get<ESM::Weapon>().search(projectileState.mIdArrow))
+                {
+                    if (const ESM::Enchantment* enchantment
+                        = arrow->mEnchant.empty() ? nullptr : store.get<ESM::Enchantment>().search(arrow->mEnchant))
+                        effects = &enchantment->mEffects;
+                }
+                showEnemy(caster, target, hitPosition, effects);
+            }
             projectileState.mToDelete = true;
         }
 
@@ -680,8 +735,8 @@ namespace MWWorld
             if (MWMechanics::areLocalHitsEnabled())
                 MWBase::Environment::get().getLuaManager()->magicProjectileHit(
                     magicBoltState.mSpellId, caster, magicBoltState.mItem, target, hitPos, hitNormal);
-            else if (caster == MWMechanics::getPlayer() && !target.isEmpty() && target.getClass().isActor())
-                MWBase::Environment::get().getWindowManager()->setEnemy(target);
+            else
+                showEnemy(caster, target, hitPos, &magicBoltState.mEffects);
 
             magicBoltState.mToDelete = true;
         }

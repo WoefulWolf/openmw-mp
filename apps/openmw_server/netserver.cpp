@@ -1054,7 +1054,8 @@ namespace OMWServer
                         | (otherStats.getHitRecovery() ? Protocol::Input::sHit : 0)
                         | (otherStats.getKnockedDown() ? Protocol::Input::sKnockdown : 0)),
                     static_cast<std::uint8_t>(otherStats.getDrawState()), healthOf(otherBody),
-                    otherBody.getRefData().getPosition().rot[0], otherStats.getSpells().getSelectedSpell().serializeText() });
+                    otherBody.getRefData().getPosition().rot[0], otherStats.getSpells().getSelectedSpell().serializeText(),
+                    other.mAttacksDone });
             }
 
             // Content actors only; actors made at runtime don't exist on the client yet

@@ -217,6 +217,7 @@ namespace Multiplayer::Protocol
                     w.write(p.mPitch);
                     if (p.mStance == 2)
                         w.writeString(p.mSpell);
+                    w.write(p.mAttacks);
                 }
                 w.write(static_cast<std::uint16_t>(m.mActors.size()));
                 for (const ActorState& a : m.mActors)
@@ -584,6 +585,7 @@ namespace Multiplayer::Protocol
                     p.mPitch = r.read<float>();
                     if (p.mStance == 2)
                         p.mSpell = r.readString(maxRecordIdLength);
+                    p.mAttacks = r.read<std::uint8_t>();
                     if (p.mStance > 2)
                         throw DecodeError("stance out of range");
                 }

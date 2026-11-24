@@ -46,6 +46,7 @@ namespace OMWMp
             std::vector<Multiplayer::Protocol::InventoryItem> mEquipment;
             bool mEquipmentChanged = false; // not yet put on the body
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
+            std::optional<std::uint8_t> mAppliedAttacks; // attack press count, as last applied
         };
 
         void poll();

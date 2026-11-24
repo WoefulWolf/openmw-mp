@@ -1070,7 +1070,10 @@ namespace OMWMp
             stats.setDrawState(stance);
         if (!state.mSpell.empty())
             stats.getSpells().setSelectedSpell(ESM::RefId::deserializeText(state.mSpell));
-        stats.setAttackingOrSpell((state.mFlags & Protocol::Input::sAttack) != 0);
+        // Hold an unseen press for a frame so quick clicks still swing, shoot or cast
+        const bool pressed = puppet.mAppliedAttacks && *puppet.mAppliedAttacks != state.mAttacks;
+        puppet.mAppliedAttacks = state.mAttacks;
+        stats.setAttackingOrSpell((state.mFlags & Protocol::Input::sAttack) != 0 || pressed);
         mirrorHealth(body, state.mHealth, (state.mFlags & Protocol::Input::sDead) != 0);
         const std::uint8_t started = state.mFlags & ~puppet.mAppliedFlags;
         if (started & Protocol::Input::sHit)

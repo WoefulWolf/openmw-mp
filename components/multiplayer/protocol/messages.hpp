@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 16;
+    constexpr std::uint16_t protocolVersion = 17;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxContentFiles = 512;
@@ -168,6 +168,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mHealth = 255; // Fraction of base health, 0..255
         float mPitch = 0; // Radians
         std::string mSpell; // With mStance 2: the spell to show
+        std::uint8_t mAttacks = 0; // Input::mAttacks, so a quick click shows too
     };
 
     struct ActorState
