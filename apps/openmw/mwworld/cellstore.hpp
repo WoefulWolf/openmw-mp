@@ -2,6 +2,7 @@
 #define GAME_MWWORLD_CELLSTORE_H
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -317,7 +318,9 @@ namespace MWWorld
 
         void readFog(ESM::ESMReader& reader);
 
-        void writeReferences(ESM::ESMWriter& writer) const;
+        /// @param skip References to leave out
+        void writeReferences(ESM::ESMWriter& writer,
+            const std::function<bool(const LiveCellRefBase&)>& skip = nullptr) const;
 
         struct GetCellStoreCallback
         {

@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -127,6 +128,7 @@ namespace OMWServer
             std::deque<HeldMessages> mHeld; // earlier ticks, waiting for the disk
             bool mSaveBeforeTelling = false; // this tick reports a gain or loss
             std::vector<std::byte> mSavedCharacter;
+            std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
             bool mWelcomed = false; // the body is placed and the client knows it
         };
 
@@ -138,6 +140,9 @@ namespace OMWServer
         std::optional<Storage::Write> saveIfChanged(Player& player);
         // Also saves the last generated refnum, so a restarted world doesn't reuse saved items' numbers
         std::uint64_t commitWithWorld(std::vector<Storage::Write> writes);
+        // Bodies are left out
+        std::optional<Storage::Write> saveCellIfChanged(MWWorld::CellStore& cell);
+        void restoreWorld();
         void flushHeld();
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
         void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
@@ -167,6 +172,12 @@ namespace OMWServer
         RemotePlayers& mBodies;
         Storage& mStorage;
         std::uint32_t mTicksSinceCheckpoint = 0;
+        std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
+        std::uint32_t mTicksSinceCommit = 0;
+        std::set<MWWorld::CellStore*> mActiveCells; // as of the last tick
+        std::deque<MWWorld::CellStore*> mReleasedCells; // saved one per tick
+        std::deque<MWWorld::CellStore*> mCheckpointCells; // active cells still to checkpoint this round
+        std::unordered_map<std::string, std::size_t> mSavedCells; // hash of each cell's last save
         Storage::Statistics mReportedStorage;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         std::map<Multiplayer::Net::ConnectionId, Player> mPlayers;

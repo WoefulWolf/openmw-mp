@@ -36,6 +36,9 @@ namespace OMWServer
         /// Empty if not placed or not in a cell
         MWWorld::Ptr find(Id id) const;
 
+        /// Bodies are saved with their character, not the cell
+        bool isBody(const ESM::RefNum& refNum) const;
+
         std::optional<ESM::RefId> interior(Id id) const;
 
         std::optional<ESM::ExteriorCellLocation> gridCenter(Id id) const;

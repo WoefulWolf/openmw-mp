@@ -1,6 +1,7 @@
 #include "netserver.hpp"
 
 #include "containers.hpp"
+#include "worldstore.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +49,8 @@
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/scene.hpp"
+#include "../openmw/mwworld/globals.hpp"
+#include "../openmw/mwworld/livecellref.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
 #include "remoteplayers.hpp"
@@ -246,6 +249,45 @@ namespace OMWServer
 
     NetServer::~NetServer() = default;
 
+    void NetServer::restoreWorld()
+    {
+        const std::vector<std::string>& contentFiles = MWBase::Environment::get().getWorld()->getContentFiles();
+        if (const auto time = mStorage.loadNow("world", "time"))
+            OMWServer::restoreWorld(*time, contentFiles);
+
+        // Read as the engine reads a save's cells; an active cell (the engine player's) is left alone
+        const auto start = std::chrono::steady_clock::now();
+        std::set<std::string> active;
+        for (const MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            active.insert(cellKey(*cell));
+        std::size_t restored = 0;
+        std::size_t bytes = 0;
+        for (const auto& [key, data] : mStorage.loadAllNow("cell"))
+        {
+            if (active.contains(key))
+            {
+                Log(Debug::Warning) << "Storage: " << key << " is active at startup; its stored state is not read";
+                continue;
+            }
+            try
+            {
+                restoreCell(data, contentFiles);
+                mSavedCells[key]
+                    = std::hash<std::string_view>()(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+                ++restored;
+                bytes += data.size();
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Storage: cannot read cell " << key << ": " << e.what();
+            }
+        }
+        Log(Debug::Info) << "Storage: " << restored << " cells restored (" << bytes / 1024 << " KiB) in "
+                         << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                         << " ms; game time " << MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sDaysPassed)
+                         << " days, hour " << MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sGameHour);
+    }
+
     bool NetServer::start()
     {
         // Don't hand out refnums that stored characters' items still hold
@@ -266,6 +308,7 @@ namespace OMWServer
                     worldModel.setLastGeneratedRefNum(stored);
                 Log(Debug::Info) << "Storage: generated reference numbers continue from " << stored.mIndex;
             }
+            restoreWorld();
         }
         catch (const std::exception& e)
         {
@@ -318,7 +361,25 @@ namespace OMWServer
             data[4 + i] = static_cast<std::byte>((static_cast<std::uint32_t>(last.mContentFile) >> (8 * i)) & 0xff);
         }
         writes.push_back(Storage::Write{ "world", "last generated reference", std::move(data) });
+        writes.push_back(Storage::Write{ "world", "time", encodeWorld(MWBase::Environment::get().getWorld()->getContentFiles()) });
         return mStorage.commit(std::move(writes));
+    }
+
+    std::optional<Storage::Write> NetServer::saveCellIfChanged(MWWorld::CellStore& cell)
+    {
+        // The engine's own player has a cell of its own; skip it
+        if (!cell.hasState() || &cell == MWBase::Environment::get().getWorld()->getPlayerPtr().getCell())
+            return std::nullopt;
+        std::vector<std::byte> data = encodeCell(cell, MWBase::Environment::get().getWorld()->getContentFiles(),
+            [this](const MWWorld::LiveCellRefBase& ref) { return mBodies.isBody(ref.mRef.getRefNum()); });
+        const std::size_t hash
+            = std::hash<std::string_view>()(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+        std::string key = cellKey(cell);
+        const auto saved = mSavedCells.find(key);
+        if (saved != mSavedCells.end() && saved->second == hash)
+            return std::nullopt;
+        mSavedCells[key] = hash;
+        return Storage::Write{ "cell", std::move(key), std::move(data) };
     }
 
     std::optional<Storage::Write> NetServer::saveIfChanged(Player& player)
@@ -342,6 +403,36 @@ namespace OMWServer
             mTicksSinceCheckpoint = 0;
 
         std::vector<Storage::Write> writes;
+        std::set<MWWorld::CellStore*> cells; // to save with this tick's commit
+        const auto saveCell = [&](MWWorld::CellStore* cell) {
+            if (!cells.insert(cell).second)
+                return;
+            try
+            {
+                if (std::optional<Storage::Write> write = saveCellIfChanged(*cell))
+                    writes.push_back(std::move(*write));
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Storage: cannot save " << cellKey(*cell) << ": " << e.what();
+            }
+        };
+
+        // Released cells keep their state in memory and are saved one per tick
+        const MWWorld::Scene::CellStoreCollection& active = MWBase::Environment::get().getWorldScene()->getActiveCells();
+        for (MWWorld::CellStore* cell : mActiveCells)
+        {
+            if (!active.contains(cell))
+                mReleasedCells.push_back(cell);
+        }
+        mActiveCells.clear();
+        mActiveCells.insert(active.begin(), active.end());
+        if (!mReleasedCells.empty())
+        {
+            saveCell(mReleasedCells.front());
+            mReleasedCells.pop_front();
+        }
+
         std::vector<Player*> waiting;
         for (auto& [connection, player] : mPlayers)
         {
@@ -357,8 +448,29 @@ namespace OMWServer
                 Log(Debug::Error) << "Storage: cannot save " << player.mName << ": " << e.what();
             }
             if (player.mSaveBeforeTelling)
+            {
+                // Gain and source cell in one transaction, so a crash can't duplicate or lose items
+                if (const MWWorld::Ptr body = mBodies.find(player.mBody); !body.isEmpty())
+                    player.mTouchedCells.insert(body.getCell());
+                for (MWWorld::CellStore* cell : player.mTouchedCells)
+                    saveCell(cell);
+                player.mTouchedCells.clear();
                 waiting.push_back(&player);
+            }
             player.mSaveBeforeTelling = false;
+        }
+        // A share of the active cells per tick (a quarter millisecond each to encode)
+        if (mCheckpointCells.empty())
+            mCheckpointCells.assign(active.begin(), active.end());
+        const std::size_t ticksPerCheckpoint
+            = std::max<std::size_t>(1, static_cast<std::size_t>(mSettings.mCheckpointSeconds * mSettings.mTickRate));
+        for (std::size_t share = std::max<std::size_t>(1, (active.size() + ticksPerCheckpoint - 1) / ticksPerCheckpoint);
+             share > 0 && !mCheckpointCells.empty(); --share)
+        {
+            MWWorld::CellStore* cell = mCheckpointCells.front();
+            mCheckpointCells.pop_front();
+            if (active.contains(cell))
+                saveCell(cell);
         }
         if (checkpoint)
         {
@@ -375,7 +487,18 @@ namespace OMWServer
                 }
             }
         }
-        const std::uint64_t commit = writes.empty() ? 0 : commitWithWorld(std::move(writes));
+        // Gains commit at once; checkpoints alone wait up to a second
+        for (Storage::Write& write : writes)
+            mPendingWrites.push_back(std::move(write));
+        ++mTicksSinceCommit;
+        std::uint64_t commit = 0;
+        if (!mPendingWrites.empty()
+            && (!waiting.empty() || mTicksSinceCommit >= static_cast<std::uint32_t>(mSettings.mTickRate)))
+        {
+            commit = commitWithWorld(std::move(mPendingWrites));
+            mPendingWrites.clear();
+            mTicksSinceCommit = 0;
+        }
 
         for (auto& [connection, player] : mPlayers)
         {
@@ -390,7 +513,9 @@ namespace OMWServer
 
     void NetServer::saveAll()
     {
-        std::vector<Storage::Write> writes;
+        std::vector<Storage::Write> writes = std::move(mPendingWrites);
+        mPendingWrites.clear();
+        const std::size_t pending = writes.size();
         for (auto& [connection, player] : mPlayers)
         {
             if (std::optional<Storage::Write> write = saveIfChanged(player))
@@ -401,11 +526,20 @@ namespace OMWServer
             if (std::optional<Storage::Write> write = saveIfChanged(lingering.mPlayer))
                 writes.push_back(std::move(*write));
         }
-        const std::size_t count = writes.size();
-        if (!writes.empty())
-            commitWithWorld(std::move(writes));
+        const std::size_t characters = writes.size() - pending;
+        std::set<MWWorld::CellStore*> cells(mReleasedCells.begin(), mReleasedCells.end());
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            cells.insert(cell);
+        mReleasedCells.clear();
+        for (MWWorld::CellStore* cell : cells)
+        {
+            if (std::optional<Storage::Write> write = saveCellIfChanged(*cell))
+                writes.push_back(std::move(*write));
+        }
+        const std::size_t cellCount = writes.size() - characters - pending;
+        commitWithWorld(std::move(writes));
         mStorage.flush();
-        Log(Debug::Info) << "Storage: saved " << count << " characters at shutdown";
+        Log(Debug::Info) << "Storage: saved " << characters << " characters and " << cellCount << " cells at shutdown";
     }
 
     void NetServer::reportStorage()
@@ -748,6 +882,7 @@ namespace OMWServer
             return;
         }
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
+        player.mTouchedCells.insert(target.getCell());
         if (target.getType() == ESM::Book::sRecordId)
         {
             // Reading needs a screen: take it instead
@@ -819,6 +954,7 @@ namespace OMWServer
         MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
         const int moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount)
                                      : Containers::moveItems(bodyStore, containerStore, record, move.mCount);
+        player.mTouchedCells.insert(container.getCell());
         Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
         // The inventory sync covers the player's side
@@ -921,6 +1057,7 @@ namespace OMWServer
         placement.rot[2] = drop.mYaw;
         MWWorld::ManualRef ref(world.getStore(), id, drop.mCount);
         const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), cell, placement);
+        player.mTouchedCells.insert(placed.getCell());
         placed.getCellRef().setOwner(ESM::RefId());
         store.remove(id, drop.mCount);
         Log(Debug::Info) << "Network: " << player.mName << " drops " << drop.mCount << " " << id;

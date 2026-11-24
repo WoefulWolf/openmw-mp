@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace OMWServer
@@ -58,6 +59,9 @@ namespace OMWServer
 
         /// Blocking, for startup only. Throws if the database can't be read.
         virtual std::optional<std::vector<std::byte>> loadNow(const std::string& kind, const std::string& key) = 0;
+
+        /// Blocking, for startup only. Throws on failure.
+        virtual std::vector<std::pair<std::string, std::vector<std::byte>>> loadAllNow(const std::string& kind) = 0;
 
         virtual Statistics statistics() const = 0;
     };

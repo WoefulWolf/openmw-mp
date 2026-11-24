@@ -69,6 +69,7 @@ namespace OMWServer
                 , mPut(prepare(*mDb, "INSERT OR REPLACE INTO records (kind, key, data) VALUES (?1, ?2, ?3)"))
                 , mErase(prepare(*mDb, "DELETE FROM records WHERE kind = ?1 AND key = ?2"))
                 , mGet(prepare(*mDb, "SELECT data FROM records WHERE kind = ?1 AND key = ?2"))
+                , mGetAll(prepare(*mDb, "SELECT key, data FROM records WHERE kind = ?1 ORDER BY key"))
             {
                 mThread = std::thread([this] { run(); });
             }
@@ -137,6 +138,32 @@ namespace OMWServer
                     return std::move(loaded.mData);
                 }
                 throw std::logic_error("the storage thread gave no answer");
+            }
+
+            std::vector<std::pair<std::string, std::vector<std::byte>>> loadAllNow(const std::string& kind) override
+            {
+                // The worker can't take a job while we hold the lock
+                std::unique_lock lock(mMutex);
+                mIdle.wait(lock, [this] { return mJobs.empty() && !mBusy; });
+                std::vector<std::pair<std::string, std::vector<std::byte>>> result;
+                bindText(*mDb, *mGetAll, 1, kind);
+                while (true)
+                {
+                    const int step = sqlite3_step(mGetAll.get());
+                    if (step == SQLITE_DONE)
+                        break;
+                    if (step != SQLITE_ROW)
+                    {
+                        sqlite3_reset(mGetAll.get());
+                        throw std::runtime_error(std::string("cannot read records: ") + sqlite3_errmsg(mDb.get()));
+                    }
+                    const auto* key = reinterpret_cast<const char*>(sqlite3_column_text(mGetAll.get(), 0));
+                    const auto* data = static_cast<const std::byte*>(sqlite3_column_blob(mGetAll.get(), 1));
+                    const int size = sqlite3_column_bytes(mGetAll.get(), 1);
+                    result.emplace_back(std::string(key ? key : ""), std::vector<std::byte>(data, data + size));
+                }
+                sqlite3_reset(mGetAll.get());
+                return result;
             }
 
             Statistics statistics() const override
@@ -269,6 +296,7 @@ namespace OMWServer
             Statement mPut;
             Statement mErase;
             Statement mGet;
+            Statement mGetAll;
 
             mutable std::mutex mMutex;
             std::condition_variable mWake;

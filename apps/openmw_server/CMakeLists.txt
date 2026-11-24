@@ -8,6 +8,8 @@ set(OPENMW_SERVER_SOURCES
     netserver.cpp
     storage.cpp
     characterstore.cpp
+    savefile.cpp
+    worldstore.cpp
     containers.cpp
     presentation.cpp
     doortest.cpp
@@ -26,6 +28,8 @@ set(OPENMW_SERVER_HEADERS
     netserver.hpp
     storage.hpp
     characterstore.hpp
+    savefile.hpp
+    worldstore.hpp
     containers.hpp
     presentation.hpp
     doortest.hpp

@@ -124,6 +124,12 @@ namespace OMWServer
         publishGrids();
     }
 
+    bool RemotePlayers::isBody(const ESM::RefNum& refNum) const
+    {
+        return std::any_of(
+            mBodies.begin(), mBodies.end(), [&](const Body& body) { return body.mRefNum == refNum; });
+    }
+
     MWWorld::Ptr RemotePlayers::find(Id id) const
     {
         const Body* body = get(id);
