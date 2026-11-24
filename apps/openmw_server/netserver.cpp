@@ -504,13 +504,13 @@ namespace OMWServer
                 }
             }
         }
-        // Gains commit at once; checkpoints alone wait up to a second
+        // Cell checkpoint saves alone wait up to a second, so the disk syncs about once a second
         for (Storage::Write& write : writes)
             mPendingWrites.push_back(std::move(write));
         ++mTicksSinceCommit;
         std::uint64_t commit = 0;
         if (!mPendingWrites.empty()
-            && (!waiting.empty() || mTicksSinceCommit >= static_cast<std::uint32_t>(mSettings.mTickRate)))
+            && (!waiting.empty() || checkpoint || mTicksSinceCommit >= static_cast<std::uint32_t>(mSettings.mTickRate)))
         {
             commit = commitWithWorld(std::move(mPendingWrites));
             mPendingWrites.clear();

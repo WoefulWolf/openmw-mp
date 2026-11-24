@@ -45,6 +45,10 @@ int main(int argc, char** argv)
     double jumpEvery = 0; // seconds between jumps, 0 for none
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
+    bool observer = false; // stand still and only report what it is told
+    float turn = 0; // --turn: heading change in radians a second
+    bool trace = false; // --trace: print the position four times a second
+    bool juggler = false; // stand still, drop unequipped items and pick up others' drops
     bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
@@ -79,6 +83,14 @@ int main(int argc, char** argv)
             dropper = value == "1";
         else if (key == "--pick")
             picker = value == "1";
+        else if (key == "--turn")
+            turn = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--trace")
+            trace = value == "1";
+        else if (key == "--observe")
+            observer = value == "1";
+        else if (key == "--juggle")
+            juggler = picker = value == "1";
         else if (key == "--fight")
             fighter = value == "1";
         else if (key == "--equip")
@@ -105,6 +117,7 @@ int main(int argc, char** argv)
     const auto start = Clock::now();
     auto nextInput = start;
     auto nextReport = start + std::chrono::seconds(2);
+    auto nextTrace = start;
     Net::ConnectionId connection = 0;
     bool joined = false;
     Protocol::Welcome welcome;
@@ -167,6 +180,22 @@ int main(int argc, char** argv)
     };
     bool used = false;
     std::size_t inventoryStacks = 0;
+    std::vector<Protocol::InventoryItem> told; // the inventory as the server last told it
+    std::optional<Clock::time_point> dropSent; // --juggle: waiting for the server to answer a drop
+    Clock::time_point nextDrop = start;
+    std::size_t juggles = 0;
+    const auto describe = [](const std::vector<Protocol::InventoryItem>& items) {
+        std::string contents;
+        for (const Protocol::InventoryItem& item : items)
+            contents += (contents.empty() ? "" : ", ") + item.mRecord + " x" + std::to_string(item.mCount);
+        return contents.empty() ? std::string("nothing") : contents;
+    };
+    // Last told state, for a test that kills the server: nothing told may be lost
+    const auto reportLast = [&] {
+        if (joined)
+            std::printf("%s: LAST at (%.1f, %.1f, %.1f) tick %u, told inventory: %s\n", name.c_str(),
+                last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ, last.mTick, describe(told).c_str());
+    };
     std::vector<Net::Event> events;
 
     while (Clock::now() - start < std::chrono::duration<double>(seconds))
@@ -191,6 +220,7 @@ int main(int argc, char** argv)
             else if (event.mType == Net::Event::Type::Disconnected)
             {
                 std::printf("%s: disconnected: %s\n", name.c_str(), event.mReason.c_str());
+                reportLast();
                 return joined ? 0 : 1;
             }
             else
@@ -229,6 +259,8 @@ int main(int argc, char** argv)
                     std::printf("%s: inventory has %zu stacks, %zu equipped: %s\n", name.c_str(), inv->mItems.size(),
                         equipped, contents.c_str());
                     inventoryStacks = inv->mItems.size();
+                    told = inv->mItems;
+                    dropSent.reset();
                     if (dropper && !dropped && !inv->mItems.empty())
                     {
                         Protocol::Drop drop;
@@ -431,12 +463,32 @@ int main(int argc, char** argv)
         }
 
         const auto now = Clock::now();
+        if (juggler && joined && now >= nextDrop && (!dropSent || now - *dropSent > std::chrono::seconds(3)))
+        {
+            // Drop one unequipped thing; the partner picks it up and drops it back
+            for (const Protocol::InventoryItem& item : told)
+            {
+                if (item.mSlot >= 0)
+                    continue;
+                Protocol::Drop drop;
+                drop.mRecord = item.mRecord;
+                drop.mCount = 1;
+                drop.mPosition = last.mPosition;
+                drop.mLocalObject = { static_cast<std::uint32_t>(++juggles), -1 };
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
+                dropSent = now;
+                nextDrop = now + std::chrono::milliseconds(700);
+                break;
+            }
+        }
         if (joined && now >= nextInput)
         {
             Protocol::Input input;
             input.mSequence = ++sequence;
+            if (turn != 0)
+                yaw = std::remainder(yaw + turn * 0.033f, 6.2831853f);
             input.mYaw = yaw;
-            input.mForward = (dropper || picker) ? 0.f : 1.f;
+            input.mForward = (dropper || picker || observer) ? 0.f : 1.f;
             input.mFlags = Protocol::Input::sRun;
             if (jumpEvery > 0 && now >= nextJump && !jumpStarted)
             {
@@ -488,6 +540,11 @@ int main(int argc, char** argv)
             endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
             nextInput += std::chrono::milliseconds(33);
         }
+        if (trace && joined && now >= nextTrace)
+        {
+            std::printf("%s: POS %u %.1f %.1f\n", name.c_str(), last.mTick, last.mPosition.mX, last.mPosition.mY);
+            nextTrace = now + std::chrono::milliseconds(250);
+        }
         if (joined && now >= nextReport)
         {
             const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);
@@ -503,6 +560,9 @@ int main(int argc, char** argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
+    reportLast();
+    if (juggler)
+        std::printf("%s: juggled %zu drops\n", name.c_str(), juggles);
     const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);
     const double rate = static_cast<double>(snapshots) / seconds;
     std::printf("%s: saw other players press attack %zu times; told what %zu NPCs wear\n", name.c_str(), othersPressesSeen, npcEquipment);
