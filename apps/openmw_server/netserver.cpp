@@ -1048,6 +1048,7 @@ namespace OMWServer
             player.mSentCharacter.reset();
             player.mSentActiveSpells.reset();
             player.mKnownCells.clear();
+            player.mKnownSpawns.clear();
             player.mOpenContainer.reset();
             player.mThisTick.clear();
             player.mHeld.clear();
@@ -2066,7 +2067,7 @@ namespace OMWServer
         {
             cell->forEachType<ESM::NPC>([&](const MWWorld::Ptr& actor) {
                 const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-                if (!refNum.hasContentFile() || actor.mRef->isDeleted())
+                if (!refNum.isSet() || mBodies.isBody(refNum) || actor.mRef->isDeleted())
                     return true;
                 std::vector<Protocol::InventoryItem> equipment = equipmentOf(actor);
                 auto [known, inserted] = mActorEquipment.try_emplace(refKey(refNum), equipment);
@@ -2457,9 +2458,14 @@ namespace OMWServer
                 addOther(lingering.mPlayer);
 
             // Content actors only; actors made at runtime don't exist on the client yet
+            std::vector<MWWorld::Ptr> spawnedInView; // actors made at runtime, for introducing
             const auto addActor = [&](const MWWorld::Ptr& actor) {
                 const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-                if (refNum.hasContentFile() && actor.getRefData().isEnabled() && visibleFor(player, actor)
+                const bool spawned = !refNum.hasContentFile() && refNum.isSet() && !mBodies.isBody(refNum)
+                    && !actor.mRef->isDeleted();
+                if (spawned && actor.getRefData().isEnabled() && visibleFor(player, actor))
+                    spawnedInView.push_back(actor);
+                if ((refNum.hasContentFile() || spawned) && actor.getRefData().isEnabled() && visibleFor(player, actor)
                     && snapshot.mActors.size() < Protocol::maxSnapshotActors)
                     snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
@@ -2499,7 +2505,8 @@ namespace OMWServer
                                 && ptr.getClass().isItem(ptr))
                                 placedInNewCells.push_back(placedMessage(ptr));
                             // Levelled items roll differently on the client
-                            if (refNum.hasContentFile() && ptr.getType() == ESM::NPC::sRecordId && !ptr.mRef->isDeleted())
+                            if (refNum.isSet() && !mBodies.isBody(refNum) && ptr.getType() == ESM::NPC::sRecordId
+                                && !ptr.mRef->isDeleted())
                             {
                                 std::vector<Protocol::InventoryItem> equipment = equipmentOf(ptr);
                                 mActorEquipment[refKey(refNum)] = equipment;
@@ -2515,6 +2522,34 @@ namespace OMWServer
                 cell->forEachType<ESM::Door>(addDoor);
             }
 
+            // Runtime actors: introduced when first in view (the client makes its own copy), removed when gone
+            for (const MWWorld::Ptr& actor : spawnedInView)
+            {
+                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+                if (!player.mKnownSpawns.insert(refKey(refNum)).second)
+                    continue;
+                placedInNewCells.push_back(placedMessage(actor));
+                if (actor.getType() == ESM::NPC::sRecordId)
+                {
+                    std::vector<Protocol::InventoryItem> equipment = equipmentOf(actor);
+                    mActorEquipment[refKey(refNum)] = equipment;
+                    equipmentInNewCells.push_back(Protocol::ActorEquipment{ toWireRefNum(refNum), std::move(equipment) });
+                }
+            }
+            for (auto known = player.mKnownSpawns.begin(); known != player.mKnownSpawns.end();)
+            {
+                const ESM::RefNum refNum{ static_cast<std::uint32_t>(*known & 0xffffffffu),
+                    static_cast<std::int32_t>(*known >> 32) };
+                const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+                if (actor.isEmpty() || actor.mRef->isDeleted() || !actor.getRefData().isEnabled())
+                {
+                    if (removedInNewCells.mObjects.size() < Protocol::maxRemovedObjects)
+                        removedInNewCells.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
+                    known = player.mKnownSpawns.erase(known);
+                }
+                else
+                    ++known;
+            }
             if (!removedInNewCells.mObjects.empty())
                 send(connection, removedInNewCells, Net::Delivery::Reliable);
             for (const Protocol::ObjectPlaced& placed : placedInNewCells)

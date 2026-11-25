@@ -20,8 +20,9 @@ namespace OMWMp
     {
     public:
         using Send = std::function<void(const Multiplayer::Protocol::ClientMessage&)>;
+        using ServerRef = std::function<Multiplayer::Protocol::RefNum(const MWWorld::Ptr&)>;
 
-        explicit RemoteDialogueManager(Send send);
+        RemoteDialogueManager(Send send, ServerRef serverRef);
 
         void apply(const Multiplayer::Protocol::DialogueReply& reply);
 
@@ -60,6 +61,7 @@ namespace OMWMp
         void reset();
 
         Send mSend;
+        ServerRef mServerRef;
         bool mActive = false;
         Multiplayer::Protocol::RefNum mSpeaker;
         ResponseCallback* mCallback = nullptr; // the window's

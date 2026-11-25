@@ -12,8 +12,9 @@ namespace OMWMp
 {
     namespace Protocol = Multiplayer::Protocol;
 
-    RemoteDialogueManager::RemoteDialogueManager(Send send)
+    RemoteDialogueManager::RemoteDialogueManager(Send send, ServerRef serverRef)
         : mSend(std::move(send))
+        , mServerRef(std::move(serverRef))
     {
     }
 
@@ -35,8 +36,7 @@ namespace OMWMp
     bool RemoteDialogueManager::startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback)
     {
         reset();
-        const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-        mSpeaker = { refNum.mIndex, refNum.mContentFile };
+        mSpeaker = mServerRef(actor);
         mActive = true;
         mCallback = callback;
         mSend(Protocol::Talk{ mSpeaker });

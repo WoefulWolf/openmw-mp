@@ -160,6 +160,7 @@ namespace OMWServer
             osg::Vec3f mLastExterior; // for finding the nearest temple
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
+            std::set<std::uint64_t> mKnownSpawns; // runtime actors the client has
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;

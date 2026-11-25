@@ -1,5 +1,6 @@
 #include "clienthook.hpp"
 #include "remotedialogue.hpp"
+#include "../openmw/mwclass/creaturelevlist.hpp"
 
 #include <sstream>
 
@@ -175,15 +176,28 @@ namespace OMWMp
         if (MWBase::Environment::get().getWorld()->getScriptsEnabled())
             MWBase::Environment::get().getWorld()->toggleScripts();
 
+        // Levelled creatures come from the server, not rolled again here
+        MWClass::CreatureLevList::setSpawning(false);
+
         // The server runs the AI; actors follow its snapshots
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
         if (mechanics.isAIActive())
             mechanics.toggleAI();
 
-        mDialogue = std::make_unique<RemoteDialogueManager>([this](const Protocol::ClientMessage& message) {
-            if (mEndpoint && !mDisconnected)
-                mEndpoint->send(mConnection, Protocol::encode(message), Net::Delivery::Reliable);
-        });
+        mDialogue = std::make_unique<RemoteDialogueManager>(
+            [this](const Protocol::ClientMessage& message) {
+                if (mEndpoint && !mDisconnected)
+                    mEndpoint->send(mConnection, Protocol::encode(message), Net::Delivery::Reliable);
+            },
+            [this](const MWWorld::Ptr& actor) {
+                // The content's RefNum, or the server's for a copy we placed
+                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+                Protocol::RefNum server{ refNum.mIndex, refNum.mContentFile };
+                if (const auto known = mLocalToServer.find(key(server)); known != mLocalToServer.end())
+                    server = { static_cast<std::uint32_t>(known->second & 0xffffffffu),
+                        static_cast<std::int32_t>(known->second >> 32) };
+                return server;
+            });
         // The environment is only handed out const; hooks may swap the dialogue manager
         const_cast<MWBase::Environment&>(MWBase::Environment::get()).setDialogueManager(*mDialogue);
 
@@ -922,7 +936,10 @@ namespace OMWMp
     {
         const bool container = isLootable(object);
         // A content actor, not another player: talk, as vanilla activation does
-        if (object.getClass().isActor() && !container && object.getCellRef().getRefNum().hasContentFile())
+        const ESM::RefNum objectRefNum = object.getCellRef().getRefNum();
+        if (object.getClass().isActor() && !container
+            && (objectRefNum.hasContentFile()
+                || mLocalToServer.contains(key(Protocol::RefNum{ objectRefNum.mIndex, objectRefNum.mContentFile }))))
         {
             MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Dialogue, object);
             return true;
@@ -1369,9 +1386,8 @@ namespace OMWMp
                 it = mActorTracks.erase(it); // out of view
                 continue;
             }
-            const ESM::RefNum refNum{ static_cast<std::uint32_t>(it->first & 0xffffffffu),
-                static_cast<std::int32_t>(it->first >> 32) };
-            const MWWorld::Ptr actor = worldModel.getPtr(refNum);
+            const MWWorld::Ptr actor = localObject(Protocol::RefNum{
+                static_cast<std::uint32_t>(it->first & 0xffffffffu), static_cast<std::int32_t>(it->first >> 32) });
             const std::optional<Track::Sample> sample = it->second.at(renderTime);
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {

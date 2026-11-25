@@ -35,6 +35,9 @@ namespace MWClass
         MWWorld::Ptr copyToCellImpl(const MWWorld::ConstPtr& ptr, MWWorld::CellStore& cell) const override;
 
         void adjustPosition(const MWWorld::Ptr& ptr, bool force) const override;
+
+        /// Multiplayer: off, levelled lists spawn nothing; the server's creature shows
+        static void setSpawning(bool enabled);
     };
 }
 

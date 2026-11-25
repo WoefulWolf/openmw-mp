@@ -482,8 +482,8 @@ int main(int argc, char** argv)
                     std::printf("%s: told %zu objects are gone\n", name.c_str(), gone->mObjects.size());
                 else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
                 {
-                    std::printf("%s: sees %s placed (%s)\n", name.c_str(), placed->mRecord.c_str(),
-                        placed->mYours ? "its own" : "someone else's");
+                    std::printf("%s: sees %s placed as %u (%s)\n", name.c_str(), placed->mRecord.c_str(),
+                        placed->mRefNum.mIndex, placed->mYours ? "its own" : "someone else's");
                     if (picker && !placed->mYours)
                     {
                         endpoint->send(connection,
@@ -855,6 +855,10 @@ int main(int argc, char** argv)
     {
         if (talker && talkTarget && actorKey(a.mRefNum) == actorKey(*talkTarget))
             std::printf("%s: SPEAKER finally at (%.0f, %.0f)\n", name.c_str(), a.mPosition.mX, a.mPosition.mY);
+        if (a.mRefNum.mContentFile < 0)
+            std::printf("%s: SPAWNED actor %u at (%.0f, %.0f, %.0f), health %u of 255%s\n", name.c_str(),
+                a.mRefNum.mIndex, a.mPosition.mX, a.mPosition.mY, a.mPosition.mZ, a.mHealth,
+                (a.mFlags & Protocol::ActorState::sDead) ? " (dead)" : "");
     }
     if (juggler)
         std::printf("%s: juggled %zu drops\n", name.c_str(), juggles);
