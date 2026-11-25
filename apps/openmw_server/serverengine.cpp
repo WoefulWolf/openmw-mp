@@ -541,6 +541,11 @@ namespace OMWServer
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
             // Startup scripts run in each character's story instead, never once for the world
             mScriptManager->getGlobalScripts().clear();
+            // The client fills in the player's own key binding
+            MWScript::setActionBindingHook([](std::string_view action) {
+                return std::string(1, Multiplayer::Protocol::actionKeyMarker) + std::string(action)
+                    + std::string(1, Multiplayer::Protocol::actionKeyMarker);
+            });
             if (!mNetServer->start())
                 throw std::runtime_error("Could not start networking");
 

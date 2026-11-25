@@ -23,6 +23,7 @@
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/inputmanager.hpp"
 #include "../openmw/mwbase/luamanager.hpp"
 #include "../openmw/mwbase/mechanicsmanager.hpp"
 #include "../openmw/mwbase/soundmanager.hpp"
@@ -61,6 +62,8 @@ namespace OMWMp
         // ones are blended out over ~100 ms, and past the snap threshold applied at once.
         constexpr float selfCorrectionDeadZone = 16.f;
         constexpr float selfCorrectionSnap = 512.f;
+        // Further is another place (door, script): followed as a teleport
+        constexpr float selfCorrectionTeleport = 4096.f;
         constexpr float correctionRate = 10.f; // per second
         constexpr double interpolationDelay = 0.1; // seconds, three ticks at 30 Hz
         constexpr double trackTimeout = 2.0; // seconds without a sample before dropping the track
@@ -116,6 +119,40 @@ namespace OMWMp
                 stat.setCurrent(wanted);
                 stats.setHealth(stat);
             }
+        }
+
+        // Puts this player's key in place of each marked action, like vanilla's ^Action
+        std::string withOwnKeys(const std::string& text)
+        {
+            std::string result;
+            std::size_t at = 0;
+            MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
+            while (at < text.size())
+            {
+                const std::size_t open = text.find(Protocol::actionKeyMarker, at);
+                const std::size_t close
+                    = open == std::string::npos ? std::string::npos : text.find(Protocol::actionKeyMarker, open + 1);
+                if (close == std::string::npos)
+                {
+                    result += text.substr(at);
+                    break;
+                }
+                result += text.substr(at, open - at);
+                const std::string_view action(text.data() + open + 1, close - open - 1);
+                std::string key = "None";
+                for (const int candidate : input->getActionKeySorting())
+                {
+                    if (input->getActionDescription(candidate) == action)
+                    {
+                        key = input->joystickLastUsed() ? input->getActionControllerBindingName(candidate)
+                                                        : input->getActionKeyBindingName(candidate);
+                        break;
+                    }
+                }
+                result += key;
+                at = close + 1;
+            }
+            return result;
         }
 
         MWWorld::CellStore* activeExteriorCellAt(const osg::Vec3f& position)
@@ -307,7 +344,7 @@ namespace OMWMp
         }
         if (const auto* notice = std::get_if<Protocol::Notice>(&message))
         {
-            MWBase::Environment::get().getWindowManager()->messageBox(notice->mText);
+            MWBase::Environment::get().getWindowManager()->messageBox(withOwnKeys(notice->mText));
             return;
         }
         if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
@@ -1102,8 +1139,14 @@ namespace OMWMp
         if (*mTeleports == snapshot.mTeleports)
             return false;
         mTeleports = snapshot.mTeleports;
+        goTo(snapshot);
+        return true;
+    }
 
+    void ClientHook::goTo(const Protocol::Snapshot& snapshot)
+    {
         // The server moved the body (door, script)
+        mFarSnapshots = 0;
         ESM::Position position;
         position.pos[0] = snapshot.mPosition.mX;
         position.pos[1] = snapshot.mPosition.mY;
@@ -1126,7 +1169,6 @@ namespace OMWMp
         mPendingCorrection = osg::Vec3f();
         mFirstSequenceAfterTeleport = mSequence + 1;
         Log(Debug::Info) << "Multiplayer: the server moved the player to " << cell;
-        return true;
     }
 
     void ClientHook::applyDoors(const Protocol::Snapshot& snapshot)
@@ -1183,6 +1225,18 @@ namespace OMWMp
             return;
         }
         mPendingCorrection = osg::Vec3f();
+        if (error.length() > selfCorrectionTeleport)
+        {
+            // Somewhere else entirely, so a teleport should be on its way. If not, go there as one:
+            // moving the player this far would leave it in the wrong cell.
+            if (++mFarSnapshots < 30)
+                return;
+            mFarSnapshots = 0;
+            goTo(snapshot);
+            Log(Debug::Warning) << "Multiplayer: the server has the player elsewhere; moved there";
+            return;
+        }
+        mFarSnapshots = 0;
         world.moveObjectBy(player, error, false);
         for (auto& [sequence, position] : mPredicted)
             position += error;
@@ -1212,12 +1266,26 @@ namespace OMWMp
             return;
         }
 
+        // In the player's interior, or the exterior cell they stand in
+        const MWWorld::Ptr player = world.getPlayerPtr();
+        MWWorld::CellStore* cell
+            = player.getCell()->isExterior() ? activeExteriorCellAt(sample->mPosition) : player.getCell();
+        if (!body.isEmpty() && body.isInCell() && body.getCell() != cell)
+        {
+            if (cell == nullptr)
+            {
+                // Outside the cells shown here
+                world.removeRemotePlayer(body);
+                world.deleteObject(body);
+                puppet.mRefNum.reset();
+                return;
+            }
+            // Made while this player was between places
+            body = world.moveObject(body, cell, sample->mPosition);
+        }
+
         if (body.isEmpty() || !body.isInCell())
         {
-            // Came into view: give them a body here
-            const MWWorld::Ptr player = world.getPlayerPtr();
-            MWWorld::CellStore* cell = player.getCell()->isExterior() ? activeExteriorCellAt(sample->mPosition)
-                                                                       : player.getCell();
             if (cell == nullptr)
                 return;
             MWWorld::ESMStore& store = world.getStore();

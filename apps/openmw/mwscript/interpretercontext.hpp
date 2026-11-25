@@ -45,6 +45,9 @@ namespace MWScript
     void setPhaseHook(PhaseHook* hook);
     PhaseHook* getPhaseHook();
 
+    /// Multiplayer: names an action's key from the player's own bindings; empty clears it
+    void setActionBindingHook(std::function<std::string(std::string_view)> hook);
+
     class Locals;
 
     class MissingImplicitRefError : public std::runtime_error

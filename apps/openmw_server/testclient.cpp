@@ -610,6 +610,11 @@ int main(int argc, char** argv)
                 {
                     if (s->mAckedInput + 10 < sequence)
                         ++staleAcks;
+                    // Far away without a teleport flag: a client would snap
+                    if (snapshots > 0 && s->mTeleports == last.mTeleports
+                        && std::hypot(s->mPosition.mX - last.mPosition.mX, s->mPosition.mY - last.mPosition.mY) > 4096.f)
+                        std::printf("%s: JUMP without a teleport, to (%.0f, %.0f)\n", name.c_str(), s->mPosition.mX,
+                            s->mPosition.mY);
                     last = *s;
                     ++snapshots;
                     if (watchActor != 0

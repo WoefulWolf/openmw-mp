@@ -64,12 +64,14 @@ namespace OMWMp
         void ingestSnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
         void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
         bool followTeleport(const Multiplayer::Protocol::Snapshot& snapshot);
+        void goTo(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
         void applyPhase();
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
         std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
+        int mFarSnapshots = 0; // in a row with the player somewhere else entirely
         int mFramesSincePhase = 0;
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();

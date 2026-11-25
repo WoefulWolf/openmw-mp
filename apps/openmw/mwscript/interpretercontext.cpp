@@ -71,6 +71,16 @@ namespace MWScript
         return sPhaseHook;
     }
 
+    namespace
+    {
+        std::function<std::string(std::string_view)> sActionBindingHook;
+    }
+
+    void setActionBindingHook(std::function<std::string(std::string_view)> hook)
+    {
+        sActionBindingHook = std::move(hook);
+    }
+
     const Locals& InterpreterContext::getMemberLocals(bool global, ESM::RefId& id) const
     {
         if (global)
@@ -285,6 +295,8 @@ namespace MWScript
 
     std::string InterpreterContext::getActionBinding(std::string_view targetAction) const
     {
+        if (sActionBindingHook)
+            return sActionBindingHook(targetAction);
         MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
         const auto& actions = input->getActionKeySorting();
         for (const int action : actions)

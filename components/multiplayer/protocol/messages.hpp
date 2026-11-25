@@ -24,6 +24,9 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxDialogueChoices = 32;
     constexpr std::size_t maxJournalBytes = 4 * 1024 * 1024;
     constexpr std::size_t maxPhaseObjects = 65535;
+
+    /// Brackets an action's description in notice text; the client shows the player's key for it
+    constexpr char actionKeyMarker = '\x1f';
     constexpr std::size_t maxContentFiles = 512;
     constexpr std::size_t maxContentFileName = 260;
     constexpr std::size_t maxReasonLength = 256;

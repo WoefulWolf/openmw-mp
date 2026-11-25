@@ -2662,6 +2662,8 @@ namespace OMWServer
     {
         if (!mEndpoint || mPlayers.empty())
             return;
+        // Scripts may have moved a body since the server phase; flag it as a teleport
+        noticeTeleports();
         const MWWorld::Scene::CellStoreCollection& activeCells
             = MWBase::Environment::get().getWorldScene()->getActiveCells();
 
