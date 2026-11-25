@@ -168,6 +168,9 @@ namespace OMWServer
             bool mSaveBeforeTelling = false; // this tick reports a gain or loss
             std::vector<std::byte> mSavedCharacter;
             std::shared_ptr<Story> mStory; // shared because Player is copied
+            std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
+            std::vector<std::string> mNotices; // sent at the end of the tick
+            std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             bool mStoryTested = false;
             std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
             bool mWelcomed = false; // the body is placed and the client knows it
@@ -191,10 +194,16 @@ namespace OMWServer
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
         void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
         void handleSelectMagic(Player& player, const Multiplayer::Protocol::SelectMagic& select);
+        void handleTalk(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Talk& talk);
+        void handleDialogue(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::DialogueAction& action);
+        // Empty unless alive and in reach
+        MWWorld::Ptr speakerFor(const Player& player, const ESM::RefNum& refNum, float reachFactor);
         void openContainer(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container);
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
+        void syncStories();
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
 

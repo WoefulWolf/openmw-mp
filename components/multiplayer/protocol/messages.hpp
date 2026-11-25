@@ -12,11 +12,17 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 20;
+    constexpr std::uint16_t protocolVersion = 21;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
     constexpr std::size_t maxCharactersPerAccount = 8;
+    constexpr std::size_t maxDialogueResponses = 32;
+    constexpr std::size_t maxDialogueText = 16384;
+    constexpr std::size_t maxDialogueTopics = 2048;
+    constexpr std::size_t maxTopicLength = 256;
+    constexpr std::size_t maxDialogueChoices = 32;
+    constexpr std::size_t maxJournalBytes = 4 * 1024 * 1024;
     constexpr std::size_t maxContentFiles = 512;
     constexpr std::size_t maxContentFileName = 260;
     constexpr std::size_t maxReasonLength = 256;
@@ -94,6 +100,21 @@ namespace Multiplayer::Protocol
         RefNum mTarget;
     };
 
+    struct Talk
+    {
+        RefNum mActor;
+    };
+
+    struct DialogueAction
+    {
+        static constexpr std::uint8_t sTopic = 0;
+        static constexpr std::uint8_t sChoice = 1;
+        static constexpr std::uint8_t sGoodbye = 2;
+        std::uint8_t mKind = sTopic;
+        std::string mTopic; // sTopic: as listed
+        std::int32_t mChoice = 0;
+    };
+
     struct UseItem
     {
         std::string mRecord; // Serialized record id
@@ -148,6 +169,43 @@ namespace Multiplayer::Protocol
     struct Reject
     {
         std::string mReason;
+    };
+
+    /// Answer to Talk or DialogueAction
+    struct DialogueReply
+    {
+        static constexpr std::uint8_t sStarted = 0;
+        static constexpr std::uint8_t sContinued = 1;
+        static constexpr std::uint8_t sRefused = 2; // The speaker won't talk
+        static constexpr std::uint8_t sEnded = 3; // Goodbye, or the speaker left
+        struct Response
+        {
+            std::string mTitle; // Topic; empty for a greeting or a choice answer
+            std::string mText;
+        };
+        struct Topic
+        {
+            std::string mName;
+            std::uint8_t mFlags = 0; // MWBase::DialogueManager::TopicType bits
+        };
+        RefNum mActor;
+        std::uint8_t mStatus = sContinued;
+        std::vector<Response> mResponses;
+        std::vector<Topic> mTopics;
+        std::vector<std::pair<std::string, std::int32_t>> mChoices;
+        std::uint8_t mGoodbye = 0; // Only goodbye is left
+    };
+
+    /// Shown in a message box, as vanilla does
+    struct Notice
+    {
+        std::string mText;
+    };
+
+    /// The whole journal as vanilla save records, sent when it changes
+    struct JournalState
+    {
+        std::vector<std::byte> mRecords;
     };
 
     /// Sent before Welcome, or alone for a login without a character or with a deletion
@@ -373,10 +431,12 @@ namespace Multiplayer::Protocol
     };
 
     using ClientMessage
-        = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic>;
+        = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
+            DialogueAction>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
-        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo>;
+        WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
+        JournalState>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

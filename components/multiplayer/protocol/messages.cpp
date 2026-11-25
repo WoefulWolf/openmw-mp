@@ -19,6 +19,8 @@ namespace Multiplayer::Protocol
             ContainerMove = 7,
             ContainerClose = 8,
             SelectMagic = 9,
+            Talk = 10,
+            DialogueAction = 11,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -36,6 +38,9 @@ namespace Multiplayer::Protocol
             PlayerActiveSpells = 115,
             ActorEquipment = 116,
             AccountInfo = 117,
+            DialogueReply = 118,
+            Notice = 119,
+            JournalState = 120,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -112,6 +117,20 @@ namespace Multiplayer::Protocol
                 w.write(m.mTarget.mContentFile);
             }
 
+            void operator()(const Talk& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Talk));
+                writeRefNum(w, m.mActor);
+            }
+
+            void operator()(const DialogueAction& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::DialogueAction));
+                w.write(m.mKind);
+                w.writeString(m.mTopic);
+                w.write(m.mChoice);
+            }
+
             void operator()(const UseItem& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::UseItem));
@@ -175,6 +194,44 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Reject));
                 w.writeString(m.mReason);
+            }
+
+            void operator()(const DialogueReply& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::DialogueReply));
+                writeRefNum(w, m.mActor);
+                w.write(m.mStatus);
+                w.write(static_cast<std::uint8_t>(m.mResponses.size()));
+                for (const DialogueReply::Response& response : m.mResponses)
+                {
+                    w.writeString(response.mTitle);
+                    w.writeString(response.mText);
+                }
+                w.write(static_cast<std::uint16_t>(m.mTopics.size()));
+                for (const DialogueReply::Topic& topic : m.mTopics)
+                {
+                    w.writeString(topic.mName);
+                    w.write(topic.mFlags);
+                }
+                w.write(static_cast<std::uint8_t>(m.mChoices.size()));
+                for (const auto& [text, id] : m.mChoices)
+                {
+                    w.writeString(text);
+                    w.write(id);
+                }
+                w.write(m.mGoodbye);
+            }
+
+            void operator()(const Notice& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Notice));
+                w.writeString(m.mText);
+            }
+
+            void operator()(const JournalState& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::JournalState));
+                w.writeBlob(m.mRecords);
             }
 
             void operator()(const AccountInfo& m) const
@@ -496,6 +553,20 @@ namespace Multiplayer::Protocol
                 result = m;
                 break;
             }
+            case Type::Talk:
+                result = Talk{ readRefNum(r) };
+                break;
+            case Type::DialogueAction:
+            {
+                DialogueAction m;
+                m.mKind = r.read<std::uint8_t>();
+                if (m.mKind > DialogueAction::sGoodbye)
+                    throw DecodeError("unknown dialogue action");
+                m.mTopic = r.readString(maxTopicLength);
+                m.mChoice = r.read<std::int32_t>();
+                result = std::move(m);
+                break;
+            }
             case Type::UseItem:
                 result = UseItem{ r.readString(maxRecordIdLength) };
                 break;
@@ -570,6 +641,50 @@ namespace Multiplayer::Protocol
             }
             case Type::Reject:
                 result = Reject{ r.readString(maxReasonLength) };
+                break;
+            case Type::DialogueReply:
+            {
+                DialogueReply m;
+                m.mActor = readRefNum(r);
+                m.mStatus = r.read<std::uint8_t>();
+                const std::size_t responses = r.read<std::uint8_t>();
+                if (responses > maxDialogueResponses)
+                    throw DecodeError("too many responses");
+                for (std::size_t i = 0; i < responses; ++i)
+                {
+                    DialogueReply::Response response;
+                    response.mTitle = r.readString(maxTopicLength);
+                    response.mText = r.readString(maxDialogueText);
+                    m.mResponses.push_back(std::move(response));
+                }
+                const std::size_t topics = r.read<std::uint16_t>();
+                if (topics > maxDialogueTopics)
+                    throw DecodeError("too many topics");
+                for (std::size_t i = 0; i < topics; ++i)
+                {
+                    DialogueReply::Topic topic;
+                    topic.mName = r.readString(maxTopicLength);
+                    topic.mFlags = r.read<std::uint8_t>();
+                    m.mTopics.push_back(std::move(topic));
+                }
+                const std::size_t choices = r.read<std::uint8_t>();
+                if (choices > maxDialogueChoices)
+                    throw DecodeError("too many choices");
+                for (std::size_t i = 0; i < choices; ++i)
+                {
+                    std::string text = r.readString(maxDialogueText);
+                    const std::int32_t id = r.read<std::int32_t>();
+                    m.mChoices.emplace_back(std::move(text), id);
+                }
+                m.mGoodbye = r.read<std::uint8_t>();
+                result = std::move(m);
+                break;
+            }
+            case Type::Notice:
+                result = Notice{ r.readString(maxReasonLength) };
+                break;
+            case Type::JournalState:
+                result = JournalState{ r.readBlob(maxJournalBytes) };
                 break;
             case Type::AccountInfo:
             {

@@ -57,11 +57,15 @@ namespace OMWServer
     void NullWindowManager::messageBox(std::string_view message, MWGui::ShowInDialogueMode)
     {
         Log(Debug::Info) << "message: " << message;
+        if (sMessageSink)
+            sMessageSink->emplace_back(message);
     }
 
     void NullWindowManager::scheduleMessageBox(std::string message, MWGui::ShowInDialogueMode)
     {
         Log(Debug::Info) << "message: " << message;
+        if (sMessageSink)
+            sMessageSink->push_back(message);
     }
 
     void NullWindowManager::staticMessageBox(std::string_view message)

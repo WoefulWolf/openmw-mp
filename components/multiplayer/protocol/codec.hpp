@@ -44,6 +44,12 @@ namespace Multiplayer::Protocol
             mBytes.insert(mBytes.end(), bytes, bytes + value.size());
         }
 
+        void writeBlob(const std::vector<std::byte>& value)
+        {
+            write(static_cast<std::uint32_t>(value.size()));
+            mBytes.insert(mBytes.end(), value.begin(), value.end());
+        }
+
         const std::vector<std::byte>& bytes() const { return mBytes; }
         std::vector<std::byte> take() { return std::move(mBytes); }
 
@@ -83,6 +89,17 @@ namespace Multiplayer::Protocol
                 throw DecodeError("string too long");
             need(length);
             std::string value(reinterpret_cast<const char*>(mBytes.data() + mOffset), length);
+            mOffset += length;
+            return value;
+        }
+
+        std::vector<std::byte> readBlob(std::size_t maxLength)
+        {
+            const auto length = read<std::uint32_t>();
+            if (length > maxLength)
+                throw DecodeError("blob too long");
+            need(length);
+            std::vector<std::byte> value(mBytes.begin() + mOffset, mBytes.begin() + mOffset + length);
             mOffset += length;
             return value;
         }

@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <sstream>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -46,6 +47,7 @@ int main(int argc, char** argv)
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
     bool observer = false; // stand still and only report what it is told
+    bool talker = false; // --talk: talk to the nearest willing actor, ask a few topics, say goodbye
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
     bool juggler = false; // stand still, drop unequipped items and pick up others' drops
@@ -87,6 +89,8 @@ int main(int argc, char** argv)
             turn = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--trace")
             trace = value == "1";
+        else if (key == "--talk")
+            talker = value == "1";
         else if (key == "--observe")
             observer = value == "1";
         else if (key == "--juggle")
@@ -184,6 +188,16 @@ int main(int argc, char** argv)
     std::optional<Clock::time_point> dropSent; // --juggle: waiting for the server to answer a drop
     Clock::time_point nextDrop = start;
     std::size_t juggles = 0;
+    // --talk: who to talk to, who wouldn't, and how far it's got
+    std::optional<Protocol::RefNum> talkTarget;
+    std::set<std::uint64_t> wouldNotTalk;
+    bool talkSent = false;
+    int asked = 0;
+    int answered = 0;
+    std::size_t responsesHeard = 0;
+    const auto sendDialogue = [&](const Protocol::DialogueAction& action) {
+        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+    };
     const auto describe = [](const std::vector<Protocol::InventoryItem>& items) {
         std::string contents;
         for (const Protocol::InventoryItem& item : items)
@@ -232,6 +246,57 @@ int main(int argc, char** argv)
                     joined = true;
                     std::printf("%s: joined as player %u at (%.0f, %.0f, %.0f)\n", name.c_str(), w->mPlayerId,
                         w->mPosition.mX, w->mPosition.mY, w->mPosition.mZ);
+                }
+                else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
+                    std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
+                    std::printf("%s: journal: %zu bytes\n", name.c_str(), journal->mRecords.size());
+                else if (const auto* reply = std::get_if<Protocol::DialogueReply>(&message))
+                {
+                    static const char* const statuses[] = { "greets", "answers", "will not talk", "ends the conversation" };
+                    std::printf("%s: speaker %u %s\n", name.c_str(), reply->mActor.mIndex,
+                        reply->mStatus < 4 ? statuses[reply->mStatus] : "?");
+                    for (const Protocol::DialogueReply::Response& response : reply->mResponses)
+                    {
+                        ++responsesHeard;
+                        std::printf("%s:   [%s] %.160s\n", name.c_str(), response.mTitle.c_str(), response.mText.c_str());
+                    }
+                    if (reply->mStatus == Protocol::DialogueReply::sRefused)
+                    {
+                        wouldNotTalk.insert(actorKey(reply->mActor));
+                        talkTarget.reset();
+                        talkSent = false;
+                    }
+                    else if (reply->mStatus != Protocol::DialogueReply::sEnded)
+                    {
+                        std::string topics;
+                        for (std::size_t i = 0; i < reply->mTopics.size() && i < 8; ++i)
+                            topics += (topics.empty() ? "" : ", ") + reply->mTopics[i].mName;
+                        std::printf("%s:   %zu topics (%s%s), %zu choices%s\n", name.c_str(), reply->mTopics.size(),
+                            topics.c_str(), reply->mTopics.size() > 8 ? ", ..." : "", reply->mChoices.size(),
+                            reply->mGoodbye ? ", goodbye only" : "");
+                        Protocol::DialogueAction next;
+                        if (!reply->mChoices.empty())
+                        {
+                            next.mKind = Protocol::DialogueAction::sChoice;
+                            next.mChoice = reply->mChoices.front().second;
+                            std::printf("%s: answers \"%s\"\n", name.c_str(), reply->mChoices.front().first.c_str());
+                            ++answered;
+                        }
+                        else if (!reply->mGoodbye && asked < 3 && asked < static_cast<int>(reply->mTopics.size()))
+                        {
+                            next.mKind = Protocol::DialogueAction::sTopic;
+                            next.mTopic = reply->mTopics[asked].mName;
+                            std::printf("%s: asks about %s\n", name.c_str(), next.mTopic.c_str());
+                            ++asked;
+                        }
+                        else
+                        {
+                            next.mKind = Protocol::DialogueAction::sGoodbye;
+                            std::printf("%s: says goodbye\n", name.c_str());
+                        }
+                        sendDialogue(next);
+                    }
                 }
                 else if (const auto* info = std::get_if<Protocol::AccountInfo>(&message))
                 {
@@ -383,6 +448,20 @@ int main(int argc, char** argv)
                         }
                         equip.clear();
                     }
+                    if (talker && !talkTarget)
+                    {
+                        float best = 1e9f;
+                        for (const Protocol::ActorState& a : s->mActors)
+                        {
+                            const float d = std::hypot(a.mPosition.mX - s->mPosition.mX, a.mPosition.mY - s->mPosition.mY);
+                            if ((a.mFlags & Protocol::ActorState::sDead) == 0 && !wouldNotTalk.contains(actorKey(a.mRefNum))
+                                && d < best)
+                            {
+                                best = d;
+                                talkTarget = a.mRefNum;
+                            }
+                        }
+                    }
                     if (fighter)
                     {
                         if (ownHealthStart < 0)
@@ -501,6 +580,27 @@ int main(int argc, char** argv)
             input.mJumps = jumps;
             input.mTeleports = last.mTeleports; // follows wherever the server moves the body
             input.mAttacks = attacks;
+            if (talker)
+            {
+                input.mForward = 0;
+                for (const Protocol::ActorState& a : last.mActors)
+                {
+                    if (!talkTarget || actorKey(a.mRefNum) != actorKey(*talkTarget))
+                        continue;
+                    const float dx = a.mPosition.mX - last.mPosition.mX;
+                    const float dy = a.mPosition.mY - last.mPosition.mY;
+                    input.mYaw = std::atan2(dx, dy);
+                    if (std::hypot(dx, dy) > 110.f)
+                        input.mForward = 1;
+                    else if (!talkSent)
+                    {
+                        endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Talk{ a.mRefNum })),
+                            Net::Delivery::Reliable);
+                        std::printf("%s: talks to speaker %u\n", name.c_str(), a.mRefNum.mIndex);
+                        talkSent = true;
+                    }
+                }
+            }
             if (fighter)
             {
                 input.mForward = 0;
@@ -561,6 +661,9 @@ int main(int argc, char** argv)
     }
 
     reportLast();
+    if (talker)
+        std::printf("%s: TALK heard %zu responses, asked %d topics, answered %d choices\n", name.c_str(),
+            responsesHeard, asked, answered);
     if (juggler)
         std::printf("%s: juggled %zu drops\n", name.c_str(), juggles);
     const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);

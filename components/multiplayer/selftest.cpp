@@ -48,6 +48,36 @@ namespace
                 && decodedLogin.mDeleteCharacter == "Alice",
             "login round trip");
 
+        Protocol::DialogueReply reply;
+        reply.mActor = { 12, 0 };
+        reply.mStatus = Protocol::DialogueReply::sStarted;
+        reply.mResponses.push_back({ "", "Welcome, outlander." });
+        reply.mTopics.push_back({ "latest rumors", 1 });
+        reply.mChoices.emplace_back("Yes.", 1);
+        const auto decodedReply = std::get<Protocol::DialogueReply>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(reply))));
+        check(decodedReply.mActor.mIndex == 12 && decodedReply.mResponses.size() == 1
+                && decodedReply.mResponses[0].mText == "Welcome, outlander." && decodedReply.mTopics.size() == 1
+                && decodedReply.mTopics[0].mFlags == 1 && decodedReply.mChoices.size() == 1
+                && decodedReply.mChoices[0].second == 1,
+            "dialogue reply round trip");
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sChoice;
+        action.mChoice = 3;
+        const auto decodedAction
+            = std::get<Protocol::DialogueAction>(Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(action))));
+        check(decodedAction.mKind == Protocol::DialogueAction::sChoice && decodedAction.mChoice == 3,
+            "dialogue action round trip");
+
+        Protocol::JournalState journal;
+        journal.mRecords = { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 } };
+        const auto decodedJournal
+            = std::get<Protocol::JournalState>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(journal))));
+        check(decodedJournal.mRecords.size() == 3 && decodedJournal.mRecords[2] == std::byte{ 3 }, "journal round trip");
+        const auto decodedNotice = std::get<Protocol::Notice>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(Protocol::Notice{ "#{sJournalEntry}" }))));
+        check(decodedNotice.mText == "#{sJournalEntry}", "notice round trip");
+
         Protocol::AccountInfo account;
         account.mCharacters = { "Alice", "Alys" };
         account.mNotice = "registered";

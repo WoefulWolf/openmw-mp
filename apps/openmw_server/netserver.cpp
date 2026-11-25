@@ -5,13 +5,18 @@
 #include <thread>
 #include "worldstore.hpp"
 #include "serverconsole.hpp"
+#include "savefile.hpp"
+#include "headless/nullwindowmanager.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <list>
 #include <string_view>
 
 #include <components/debug/debuglog.hpp>
+#include <components/loadinglistener/loadinglistener.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadappa.hpp>
 #include <components/esm3/loadarmo.hpp>
@@ -35,6 +40,7 @@
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/dialoguemanager.hpp"
 #include "../openmw/mwbase/luamanager.hpp"
 #include "../openmw/mwbase/mechanicsmanager.hpp"
 #include "../openmw/mwmechanics/drawstate.hpp"
@@ -239,6 +245,28 @@ namespace OMWServer
 
         // Slack over the activation distance for client-server latency
         constexpr float activationSlack = 128.f;
+    }
+
+    namespace
+    {
+        struct NoticeCapture
+        {
+            explicit NoticeCapture(std::vector<std::string>& sink) { NullWindowManager::setMessageSink(&sink); }
+            ~NoticeCapture() { NullWindowManager::setMessageSink(nullptr); }
+        };
+
+        // Changes when an entry, stage or heard topic is added
+        std::uint64_t journalSummary(const MWDialogue::Journal& journal)
+        {
+            std::uint64_t summary = journal.getEntries().size();
+            for (const auto& [id, quest] : journal.getQuests())
+                summary = summary * 1000003 + std::hash<std::string>()(id.serializeText()) + quest.getIndex() * 2
+                    + (quest.isFinished() ? 1 : 0);
+            for (const auto& [id, topic] : journal.getTopics())
+                summary = summary * 1000003 + std::hash<std::string>()(id.serializeText())
+                    + static_cast<std::uint64_t>(std::distance(topic.begin(), topic.end()));
+            return summary;
+        }
     }
 
     NetServer::NetServer(Settings settings, RemotePlayers& players, Storage& storage, StoryServices stories)
@@ -648,6 +676,16 @@ namespace OMWServer
         }
         else if (std::get_if<Protocol::ContainerClose>(&message))
             player.mOpenContainer.reset();
+        else if (const auto* talk = std::get_if<Protocol::Talk>(&message))
+        {
+            if (player.mWelcomed)
+                handleTalk(connection, player, *talk);
+        }
+        else if (const auto* action = std::get_if<Protocol::DialogueAction>(&message))
+        {
+            if (player.mWelcomed)
+                handleDialogue(connection, player, *action);
+        }
         else if (const auto* select = std::get_if<Protocol::SelectMagic>(&message))
         {
             if (player.mWelcomed)
@@ -1090,6 +1128,7 @@ namespace OMWServer
                 {
                     if (!player.mReturning && !player.mStoryTested && Misc::StringUtils::ciEqual(name, player.mName))
                     {
+                        NoticeCapture notices(player.mNotices);
                         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                         const bool ran = runConsoleLine(mStories.mExtensions, line);
                         Log(Debug::Info) << "Story: " << player.mName << " runs \"" << line << "\""
@@ -1216,6 +1255,135 @@ namespace OMWServer
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
         // The inventory sync covers the player's side
         sendContainerToViewers(container);
+    }
+
+    namespace
+    {
+        // One conversation step's text, as the dialogue window would show it
+        struct DialogueCollector final : public MWBase::DialogueManager::ResponseCallback
+        {
+            std::vector<Protocol::DialogueReply::Response> mResponses;
+
+            void addResponse(std::string_view title, std::string_view text) override
+            {
+                if (mResponses.size() < Protocol::maxDialogueResponses)
+                    mResponses.push_back({ std::string(title.substr(0, Protocol::maxTopicLength)),
+                        std::string(text.substr(0, Protocol::maxDialogueText)) });
+            }
+        };
+
+        // For the character whose story is in scope
+        Protocol::DialogueReply dialogueReply(const ESM::RefNum& speaker, std::uint8_t status, DialogueCollector& said)
+        {
+            MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
+            Protocol::DialogueReply reply;
+            reply.mActor = { speaker.mIndex, speaker.mContentFile };
+            reply.mStatus = status;
+            reply.mResponses = std::move(said.mResponses);
+            if (status == Protocol::DialogueReply::sStarted || status == Protocol::DialogueReply::sContinued)
+            {
+                for (const std::string& topic : dialogue.getAvailableTopics())
+                {
+                    if (reply.mTopics.size() >= Protocol::maxDialogueTopics)
+                        break;
+                    reply.mTopics.push_back({ topic.substr(0, Protocol::maxTopicLength),
+                        static_cast<std::uint8_t>(dialogue.getTopicFlag(ESM::RefId::stringRefId(topic))) });
+                }
+                for (const auto& [text, id] : dialogue.getChoices())
+                {
+                    if (reply.mChoices.size() >= Protocol::maxDialogueChoices)
+                        break;
+                    reply.mChoices.emplace_back(text.substr(0, Protocol::maxDialogueText), id);
+                }
+                reply.mGoodbye = dialogue.isGoodbye() ? 1 : 0;
+            }
+            return reply;
+        }
+    }
+
+    MWWorld::Ptr NetServer::speakerFor(const Player& player, const ESM::RefNum& refNum, float reachFactor)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr speaker = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+        if (body.isEmpty() || speaker.isEmpty() || !speaker.isInCell() || !speaker.getRefData().isEnabled()
+            || !speaker.getClass().isActor() || mBodies.isBody(refNum)
+            || speaker.getClass().getCreatureStats(speaker).isDead()
+            || body.getClass().getCreatureStats(body).isDead()
+            || speaker.getCell()->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
+            return {};
+        const float reach
+            = (MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack) * reachFactor;
+        if ((speaker.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length() > reach)
+            return {};
+        return speaker;
+    }
+
+    void NetServer::handleTalk(Net::ConnectionId connection, Player& player, const Protocol::Talk& talk)
+    {
+        const ESM::RefNum refNum{ talk.mActor.mIndex, talk.mActor.mContentFile };
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr speaker = speakerFor(player, refNum, 1.f);
+        if (speaker.isEmpty() || !player.mStory)
+        {
+            send(connection, Protocol::DialogueReply{ talk.mActor, Protocol::DialogueReply::sRefused }, Net::Delivery::Reliable);
+            return;
+        }
+        NoticeCapture notices(player.mNotices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
+        if (player.mTalkingTo)
+            dialogue.goodbyeSelected(); // a new conversation ends the one before
+        DialogueCollector said;
+        const bool started = dialogue.startDialogue(speaker, &said);
+        player.mTalkingTo = started ? std::optional(refNum) : std::nullopt;
+        Log(Debug::Info) << "Network: " << player.mName << " talks to " << speaker.getCellRef().getRefId()
+                         << (started ? "" : " (no answer)");
+        send(connection,
+            dialogueReply(refNum, started ? Protocol::DialogueReply::sStarted : Protocol::DialogueReply::sRefused, said),
+            Net::Delivery::Reliable);
+    }
+
+    void NetServer::handleDialogue(Net::ConnectionId connection, Player& player, const Protocol::DialogueAction& action)
+    {
+        if (!player.mTalkingTo || !player.mStory)
+            return;
+        const ESM::RefNum refNum = *player.mTalkingTo;
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        // More reach than to start: the speaker may step about
+        const MWWorld::Ptr speaker = speakerFor(player, refNum, 2.f);
+        NoticeCapture notices(player.mNotices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
+        DialogueCollector said;
+        if (speaker.isEmpty() || action.mKind == Protocol::DialogueAction::sGoodbye)
+        {
+            dialogue.goodbyeSelected();
+            player.mTalkingTo.reset();
+            send(connection, dialogueReply(refNum, Protocol::DialogueReply::sEnded, said), Net::Delivery::Reliable);
+            return;
+        }
+        if (action.mKind == Protocol::DialogueAction::sTopic)
+        {
+            // Only topics available here; the window asks by the listed name
+            const std::list<std::string> topics = dialogue.getAvailableTopics();
+            const auto topic = std::find_if(topics.begin(), topics.end(),
+                [&](const std::string& name) { return Misc::StringUtils::ciEqual(name, action.mTopic); });
+            if (topic == topics.end() || dialogue.isInChoice() || dialogue.isGoodbye())
+                return;
+            Log(Debug::Info) << "Network: " << player.mName << " asks " << speaker.getCellRef().getRefId() << " about "
+                             << *topic;
+            dialogue.keywordSelected(*topic, &said);
+        }
+        else
+        {
+            const auto& choices = dialogue.getChoices();
+            if (std::none_of(choices.begin(), choices.end(), [&](const auto& choice) { return choice.second == action.mChoice; }))
+                return;
+            Log(Debug::Info) << "Network: " << player.mName << " answers " << speaker.getCellRef().getRefId() << " ("
+                             << action.mChoice << ")";
+            dialogue.questionAnswered(action.mChoice, &said);
+        }
+        send(connection, dialogueReply(refNum, Protocol::DialogueReply::sContinued, said), Net::Delivery::Reliable);
     }
 
     void NetServer::handleSelectMagic(Player& player, const Protocol::SelectMagic& select)
@@ -1399,6 +1567,7 @@ namespace OMWServer
                 return;
             try
             {
+                NoticeCapture notices(player.mNotices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                 player.mStory->scripts().run();
             }
@@ -1637,8 +1806,45 @@ namespace OMWServer
         }
     }
 
+    void NetServer::syncStories()
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed || !player.mStory)
+                continue;
+            for (std::string& notice : player.mNotices)
+            {
+                if (notice.size() > Protocol::maxReasonLength)
+                    notice.resize(Protocol::maxReasonLength);
+                send(connection, Protocol::Notice{ std::move(notice) }, Net::Delivery::Reliable);
+            }
+            player.mNotices.clear();
+            // In savegame form
+            const std::uint64_t summary = journalSummary(player.mStory->journal());
+            if (player.mSentJournal == summary)
+                continue;
+            player.mSentJournal = summary;
+            try
+            {
+                SaveWriter journal(MWBase::Environment::get().getWorld()->getContentFiles());
+                Loading::Listener progress;
+                player.mStory->journal().write(journal.writer(), progress);
+                std::vector<std::byte> records = journal.finish();
+                if (records.size() <= Protocol::maxJournalBytes)
+                    send(connection, Protocol::JournalState{ std::move(records) }, Net::Delivery::Reliable);
+                else
+                    Log(Debug::Warning) << "Network: " << player.mName << "'s journal is too large to send";
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Network: cannot send " << player.mName << "'s journal: " << e.what();
+            }
+        }
+    }
+
     void NetServer::syncCharacters()
     {
+        syncStories();
         for (auto& [connection, player] : mPlayers)
         {
             if (!player.mWelcomed)

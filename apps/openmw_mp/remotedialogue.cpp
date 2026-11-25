@@ -1,0 +1,131 @@
+#include "remotedialogue.hpp"
+
+#include <components/debug/debuglog.hpp>
+
+#include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/windowmanager.hpp"
+#include "../openmw/mwgui/dialogue.hpp"
+#include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwworld/cellref.hpp"
+
+namespace OMWMp
+{
+    namespace Protocol = Multiplayer::Protocol;
+
+    RemoteDialogueManager::RemoteDialogueManager(Send send)
+        : mSend(std::move(send))
+    {
+    }
+
+    void RemoteDialogueManager::reset()
+    {
+        mActive = false;
+        mCallback = nullptr;
+        mTopics.clear();
+        mTopicFlags.clear();
+        mChoices.clear();
+        mGoodbye = false;
+    }
+
+    void RemoteDialogueManager::clear()
+    {
+        reset();
+    }
+
+    bool RemoteDialogueManager::startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback)
+    {
+        reset();
+        const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+        mSpeaker = { refNum.mIndex, refNum.mContentFile };
+        mActive = true;
+        mCallback = callback;
+        mSend(Protocol::Talk{ mSpeaker });
+        return true; // greeting follows from the server
+    }
+
+    void RemoteDialogueManager::keywordSelected(std::string_view keyword, ResponseCallback* callback)
+    {
+        if (!mActive)
+            return;
+        mCallback = callback;
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sTopic;
+        action.mTopic = std::string(keyword);
+        mSend(action);
+    }
+
+    void RemoteDialogueManager::questionAnswered(int answer, ResponseCallback* callback)
+    {
+        if (!mActive)
+            return;
+        mCallback = callback;
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sChoice;
+        action.mChoice = answer;
+        mSend(action);
+    }
+
+    void RemoteDialogueManager::goodbyeSelected()
+    {
+        if (!mActive)
+            return;
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sGoodbye;
+        mSend(action);
+        reset(); // the window closes itself
+    }
+
+    int RemoteDialogueManager::getTopicFlag(const ESM::RefId& topic) const
+    {
+        const auto found = mTopicFlags.find(topic);
+        return found == mTopicFlags.end() ? 0 : found->second;
+    }
+
+    bool RemoteDialogueManager::checkServiceRefused(ResponseCallback* callback, ServiceType /*service*/)
+    {
+        // Services need the server; not supported yet
+        if (callback)
+            callback->addResponse({}, "That is not available in multiplayer yet.");
+        return true;
+    }
+
+    void RemoteDialogueManager::persuade(int /*type*/, ResponseCallback* callback)
+    {
+        if (callback)
+            callback->addResponse({}, "Persuasion is not available in multiplayer yet.");
+    }
+
+    void RemoteDialogueManager::apply(const Protocol::DialogueReply& reply)
+    {
+        if (!mActive || reply.mActor.mIndex != mSpeaker.mIndex || reply.mActor.mContentFile != mSpeaker.mContentFile)
+            return; // a conversation we already left
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (reply.mStatus == Protocol::DialogueReply::sRefused || reply.mStatus == Protocol::DialogueReply::sEnded)
+        {
+            for (const Protocol::DialogueReply::Response& response : reply.mResponses)
+                windows.messageBox(response.mText);
+            reset();
+            windows.removeGuiMode(MWGui::GM_Dialogue);
+            return;
+        }
+        mTopics.clear();
+        mTopicFlags.clear();
+        for (const Protocol::DialogueReply::Topic& topic : reply.mTopics)
+        {
+            mTopics.push_back(topic.mName);
+            mTopicFlags[ESM::RefId::stringRefId(topic.mName)] = topic.mFlags;
+        }
+        mChoices.clear();
+        for (const auto& [text, id] : reply.mChoices)
+            mChoices.emplace_back(text, id);
+        mGoodbye = reply.mGoodbye != 0;
+        if (mCallback)
+        {
+            for (const Protocol::DialogueReply::Response& response : reply.mResponses)
+                mCallback->addResponse(response.mTitle, response.mText);
+            // The window read its topics before this reply came
+            if (const auto* window = dynamic_cast<MWGui::ResponseCallback*>(mCallback))
+                window->updateTopics();
+        }
+    }
+}

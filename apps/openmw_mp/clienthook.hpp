@@ -23,6 +23,8 @@
 
 namespace OMWMp
 {
+    class RemoteDialogueManager;
+
     /// Runs the engine as a client. Own movement is predicted with engine physics and
     /// corrected by the server; everything else follows snapshots, with local AI off.
     class ClientHook final : public OMW::FrameHook
@@ -74,6 +76,7 @@ namespace OMWMp
         void playSound(const Multiplayer::Protocol::WorldSound& sound);
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
         void reportSelectedMagic();
+        void applyJournal(const Multiplayer::Protocol::JournalState& state);
         void applyActiveSpells(const Multiplayer::Protocol::PlayerActiveSpells& active);
         void applyActorEquipment(const Multiplayer::Protocol::ActorEquipment& equipment);
         void reportContainerMoves();
@@ -89,6 +92,7 @@ namespace OMWMp
         std::string mAddress;
         std::string mName;
         Login mLogin;
+        std::unique_ptr<RemoteDialogueManager> mDialogue;
         std::vector<std::string> mContentFiles;
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         Multiplayer::Net::ConnectionId mConnection = 0;

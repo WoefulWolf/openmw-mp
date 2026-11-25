@@ -5,6 +5,8 @@ openmw_add_executable(openmw-mp
     main.cpp
     clienthook.cpp
     clienthook.hpp
+    remotedialogue.cpp
+    remotedialogue.hpp
     interpolation.hpp
 )
 target_link_libraries(openmw-mp openmw-lib openmw_multiplayer)

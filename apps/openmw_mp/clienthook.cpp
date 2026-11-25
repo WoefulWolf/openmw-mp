@@ -1,4 +1,11 @@
 #include "clienthook.hpp"
+#include "remotedialogue.hpp"
+
+#include <sstream>
+
+#include "../openmw/mwbase/journal.hpp"
+
+#include <components/esm3/esmreader.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -169,6 +176,13 @@ namespace OMWMp
         if (mechanics.isAIActive())
             mechanics.toggleAI();
 
+        mDialogue = std::make_unique<RemoteDialogueManager>([this](const Protocol::ClientMessage& message) {
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection, Protocol::encode(message), Net::Delivery::Reliable);
+        });
+        // The environment is only handed out const; hooks may swap the dialogue manager
+        const_cast<MWBase::Environment&>(MWBase::Environment::get()).setDialogueManager(*mDialogue);
+
         // The server checks and performs activations
         MWWorld::Player& localPlayer = MWBase::Environment::get().getWorld()->getPlayer();
         localPlayer.setActivationInterceptor([this](const MWWorld::Ptr& object) { return interceptActivation(object); });
@@ -267,6 +281,22 @@ namespace OMWMp
 
     void ClientHook::handle(Protocol::ServerMessage&& message)
     {
+        if (const auto* reply = std::get_if<Protocol::DialogueReply>(&message))
+        {
+            if (mDialogue)
+                mDialogue->apply(*reply);
+            return;
+        }
+        if (const auto* notice = std::get_if<Protocol::Notice>(&message))
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox(notice->mText);
+            return;
+        }
+        if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
+        {
+            applyJournal(*journal);
+            return;
+        }
         if (const auto* snapshot = std::get_if<Protocol::Snapshot>(&message))
         {
             if (snapshot->mTick > mLatestTick)
@@ -572,6 +602,33 @@ namespace OMWMp
         }
     }
 
+    void ClientHook::applyJournal(const Protocol::JournalState& state)
+    {
+        // Vanilla save records; replaces our journal
+        MWBase::Journal& journal = *MWBase::Environment::get().getJournal();
+        try
+        {
+            ESM::ESMReader reader;
+            reader.open(std::make_unique<std::istringstream>(
+                            std::string(reinterpret_cast<const char*>(state.mRecords.data()), state.mRecords.size())),
+                "journal");
+            journal.clear();
+            while (reader.hasMoreRecs())
+            {
+                const ESM::NAME name = reader.getRecName();
+                reader.getRecHeader();
+                if (name.toInt() == ESM::REC_JOUR || name.toInt() == ESM::REC_QUES)
+                    journal.readRecord(reader, name.toInt());
+                else
+                    reader.skipRecord();
+            }
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Error) << "Multiplayer: cannot read the journal the server sent: " << e.what();
+        }
+    }
+
     void ClientHook::reportSelectedMagic()
     {
         // The server does the casting
@@ -823,10 +880,16 @@ namespace OMWMp
     bool ClientHook::interceptActivation(const MWWorld::Ptr& object)
     {
         const bool container = isLootable(object);
+        // A content actor, not another player: talk, as vanilla activation does
+        if (object.getClass().isActor() && !container && object.getCellRef().getRefNum().hasContentFile())
+        {
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Dialogue, object);
+            return true;
+        }
         if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object) && !container)
         {
             MWBase::Environment::get().getWindowManager()->messageBox(
-                "Only doors, items and containers can be used in multiplayer so far.");
+                "Only doors, items, containers and people can be used in multiplayer so far.");
             return true;
         }
         const ESM::RefNum refNum = object.getCellRef().getRefNum();

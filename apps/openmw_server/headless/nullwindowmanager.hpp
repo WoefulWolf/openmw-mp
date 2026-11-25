@@ -15,10 +15,15 @@ namespace OMWServer
     /// No GUI: keeps no windows, never enters a GUI mode, logs the messages a player would see
     class NullWindowManager final : public MWBase::WindowManager
     {
+        static inline std::vector<std::string>* sMessageSink = nullptr;
+
     public:
         NullWindowManager(const Translation::Storage& translations, std::string versionDescription);
 
         void setStore(const MWWorld::ESMStore& store) { mStore = &store; }
+
+        /// Collects a character's message boxes for the server to send. Null to stop.
+        static void setMessageSink(std::vector<std::string>* sink) { sMessageSink = sink; }
 
         void playVideo(std::string_view, bool, bool) override {}
         void setNewGame(bool) override {}
