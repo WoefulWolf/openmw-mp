@@ -115,6 +115,12 @@ namespace Multiplayer::Protocol
         std::int32_t mChoice = 0;
     };
 
+    /// Only on a server started with --test-console
+    struct TestConsole
+    {
+        std::string mLine;
+    };
+
     struct UseItem
     {
         std::string mRecord; // Serialized record id
@@ -432,7 +438,7 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction>;
+            DialogueAction, TestConsole>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,

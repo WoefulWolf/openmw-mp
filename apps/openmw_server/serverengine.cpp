@@ -528,6 +528,7 @@ namespace OMWServer
             mStorage = openSqliteStorage(database);
             Log(Debug::Info) << "Storage: characters are saved in " << database;
             settings.mStoryTest = mOptions.mStoryTest;
+            settings.mTestConsole = mOptions.mTestConsole;
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage,
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
             // Startup scripts run in each character's story instead, never once for the world

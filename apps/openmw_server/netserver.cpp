@@ -681,6 +681,20 @@ namespace OMWServer
         }
         else if (std::get_if<Protocol::ContainerClose>(&message))
             player.mOpenContainer.reset();
+        else if (const auto* line = std::get_if<Protocol::TestConsole>(&message))
+        {
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (!mSettings.mTestConsole || !player.mWelcomed || !player.mStory || body.isEmpty())
+                Log(Debug::Warning) << "Network: " << player.mName << " sent a console line; the server allows none";
+            else
+            {
+                NoticeCapture notices(player.mNotices);
+                StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                const bool ran = runConsoleLine(mStories.mExtensions, line->mLine);
+                Log(Debug::Info) << "Console: " << player.mName << " runs \"" << line->mLine << "\""
+                                 << (ran ? "" : " (failed)");
+            }
+        }
         else if (const auto* talk = std::get_if<Protocol::Talk>(&message))
         {
             if (player.mWelcomed)

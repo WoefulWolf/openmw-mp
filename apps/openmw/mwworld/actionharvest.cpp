@@ -71,12 +71,12 @@ namespace MWWorld
                 std::string msgBox;
                 if (itemCount == 1)
                 {
-                    msgBox = MyGUI::LanguageManager::getInstance().replaceTags("\n#{sNotifyMessage60}");
+                    msgBox = "\n" + std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage60", {}));
                     msgBox = Misc::StringUtils::format(msgBox, itemName);
                 }
                 else
                 {
-                    msgBox = MyGUI::LanguageManager::getInstance().replaceTags("\n#{sNotifyMessage61}");
+                    msgBox = "\n" + std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage61", {}));
                     msgBox = Misc::StringUtils::format(msgBox, itemCount, itemName);
                 }
 

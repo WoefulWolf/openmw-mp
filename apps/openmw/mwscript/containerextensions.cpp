@@ -162,7 +162,7 @@ namespace MWScript
                     addToStore(itemPtr, count, store);
 
                 // Spawn a messagebox (only for items added to player's inventory and if player is talking to someone)
-                if (ptr == MWBase::Environment::get().getWorld()->getPlayerPtr())
+                if (ptr == MWMechanics::getPlayer())
                 {
                     // The two GMST entries below expand to strings informing the player of what, and how many of it has
                     // been added to their inventory
@@ -170,12 +170,12 @@ namespace MWScript
                     std::string_view itemName = itemPtr.getClass().getName(itemPtr);
                     if (count == 1)
                     {
-                        msgBox = MyGUI::LanguageManager::getInstance().replaceTags("#{sNotifyMessage60}");
+                        msgBox = std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage60", {}));
                         msgBox = ::Misc::StringUtils::format(msgBox, itemName);
                     }
                     else
                     {
-                        msgBox = MyGUI::LanguageManager::getInstance().replaceTags("#{sNotifyMessage61}");
+                        msgBox = std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage61", {}));
                         msgBox = ::Misc::StringUtils::format(msgBox, count, itemName);
                     }
                     MWBase::Environment::get().getWindowManager()->messageBox(msgBox, MWGui::ShowInDialogueMode_Only);
@@ -291,12 +291,12 @@ namespace MWScript
 
                     if (numRemoved > 1)
                     {
-                        msgBox = MyGUI::LanguageManager::getInstance().replaceTags("#{sNotifyMessage63}");
+                        msgBox = std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage63", {}));
                         msgBox = ::Misc::StringUtils::format(msgBox, numRemoved, itemName);
                     }
                     else
                     {
-                        msgBox = MyGUI::LanguageManager::getInstance().replaceTags("#{sNotifyMessage62}");
+                        msgBox = std::string(MWBase::Environment::get().getWindowManager()->getGameSettingString("sNotifyMessage62", {}));
                         msgBox = ::Misc::StringUtils::format(msgBox, itemName);
                     }
                     MWBase::Environment::get().getWindowManager()->messageBox(msgBox, MWGui::ShowInDialogueMode_Only);

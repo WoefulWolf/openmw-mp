@@ -48,6 +48,12 @@ int main(int argc, char** argv)
     bool picker = false; // stand still and pick up what others drop
     bool observer = false; // stand still and only report what it is told
     bool talker = false; // --talk: talk to the nearest willing actor, ask a few topics, say goodbye
+    std::string questTopic; // --quest-topic: talk to actors in turn until one offers this topic
+    std::string questChoice; // --quest-choice: then answer the choice that contains this
+    // --talk-order: speaker reference numbers separated by ';'. "@line" sends a console line
+    // instead, which needs a server with --test-console.
+    std::vector<std::string> talkOrder;
+    std::optional<std::chrono::steady_clock::time_point> consoleWait;
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
     bool juggler = false; // stand still, drop unequipped items and pick up others' drops
@@ -91,6 +97,17 @@ int main(int argc, char** argv)
             trace = value == "1";
         else if (key == "--talk")
             talker = value == "1";
+        else if (key == "--quest-topic")
+            questTopic = value;
+        else if (key == "--quest-choice")
+            questChoice = value;
+        else if (key == "--talk-order")
+        {
+            std::stringstream list(value);
+            for (std::string step; std::getline(list, step, ';');)
+                if (!step.empty())
+                    talkOrder.push_back(step);
+        }
         else if (key == "--observe")
             observer = value == "1";
         else if (key == "--juggle")
@@ -197,6 +214,10 @@ int main(int argc, char** argv)
     std::size_t responsesHeard = 0;
     std::optional<Protocol::DialogueAction> pendingAction; // --talk: the next step, after a pause
     bool saidGoodbye = false;
+    bool askedQuest = false; // asked the current speaker the quest topic
+    std::size_t journalBytes = 0; // the journal's size as last sent
+    int orderMisses = 0;
+    bool questDone = false;
     std::optional<Clock::time_point> talkAgainAt; // --talk: cut short or refused; try again
     int conversations = 0;
     Clock::time_point pendingAt = start;
@@ -255,7 +276,16 @@ int main(int argc, char** argv)
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
                 else if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
+                {
                     std::printf("%s: journal: %zu bytes\n", name.c_str(), journal->mRecords.size());
+                    // The story moved on; earlier speakers may have more to say
+                    if (!questTopic.empty() && !questDone && journalBytes != 0 && journal->mRecords.size() != journalBytes)
+                    {
+                        std::printf("%s: QUEST the journal changed; asking around again\n", name.c_str());
+                        wouldNotTalk.clear();
+                    }
+                    journalBytes = journal->mRecords.size();
+                }
                 else if (const auto* reply = std::get_if<Protocol::DialogueReply>(&message))
                 {
                     static const char* const statuses[] = { "greets", "answers", "will not talk", "ends the conversation" };
@@ -284,6 +314,18 @@ int main(int argc, char** argv)
                         talkTarget.reset();
                         talkSent = false;
                     }
+                    else if (!questTopic.empty() && reply->mStatus == Protocol::DialogueReply::sEnded && saidGoodbye)
+                    {
+                        saidGoodbye = false;
+                        askedQuest = false;
+                        talkSent = false;
+                        if (!talkOrder.empty())
+                            talkOrder.erase(talkOrder.begin());
+                        if (questDone)
+                            talker = false; // finished, stand there
+                        else
+                            talkTarget.reset();
+                    }
                     else if (reply->mStatus == Protocol::DialogueReply::sRefused
                         || (reply->mStatus == Protocol::DialogueReply::sEnded && !saidGoodbye))
                     {
@@ -300,7 +342,49 @@ int main(int argc, char** argv)
                             topics.c_str(), reply->mTopics.size() > 8 ? ", ..." : "", reply->mChoices.size(),
                             reply->mGoodbye ? ", goodbye only" : "");
                         Protocol::DialogueAction next;
-                        if (!reply->mChoices.empty())
+                        if (!questTopic.empty() && !questDone)
+                        {
+                            const auto lower = [](std::string text) {
+                                for (char& c : text)
+                                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                return text;
+                            };
+                            const auto offered = std::find_if(reply->mTopics.begin(), reply->mTopics.end(),
+                                [&](const Protocol::DialogueReply::Topic& t) { return lower(t.mName) == lower(questTopic); });
+                            const auto choice = std::find_if(reply->mChoices.begin(), reply->mChoices.end(),
+                                [&](const auto& c) { return c.first.find(questChoice) != std::string::npos; });
+                            if (!reply->mChoices.empty())
+                            {
+                                next.mKind = Protocol::DialogueAction::sChoice;
+                                next.mChoice = (choice != reply->mChoices.end() ? *choice : reply->mChoices.front()).second;
+                                std::printf("%s: QUEST answers \"%s\"\n", name.c_str(),
+                                    (choice != reply->mChoices.end() ? *choice : reply->mChoices.front()).first.c_str());
+                                if (choice != reply->mChoices.end())
+                                    questDone = true;
+                            }
+                            else if (!askedQuest && offered != reply->mTopics.end())
+                            {
+                                next.mKind = Protocol::DialogueAction::sTopic;
+                                next.mTopic = offered->mName;
+                                askedQuest = true;
+                                std::printf("%s: QUEST asks about %s\n", name.c_str(), next.mTopic.c_str());
+                            }
+                            else
+                            {
+                                // Wrong one or nothing to offer: goodbye, on to the next
+                                next.mKind = Protocol::DialogueAction::sGoodbye;
+                                saidGoodbye = true;
+                                wouldNotTalk.insert(actorKey(reply->mActor));
+                                std::printf("%s: QUEST not here; goodbye\n", name.c_str());
+                            }
+                        }
+                        else if (!questTopic.empty())
+                        {
+                            next.mKind = Protocol::DialogueAction::sGoodbye;
+                            saidGoodbye = true;
+                            std::printf("%s: QUEST done; goodbye\n", name.c_str());
+                        }
+                        else if (!reply->mChoices.empty())
                         {
                             next.mKind = Protocol::DialogueAction::sChoice;
                             next.mChoice = reply->mChoices.front().second;
@@ -474,7 +558,25 @@ int main(int argc, char** argv)
                         }
                         equip.clear();
                     }
-                    if (talker && !talkTarget)
+                    if (talker && !talkTarget && !talkOrder.empty())
+                    {
+                        if (talkOrder.front().front() != '@')
+                        {
+                            const auto index = static_cast<std::uint32_t>(std::stoul(talkOrder.front()));
+                            for (const Protocol::ActorState& a : s->mActors)
+                                if (a.mRefNum.mIndex == index && a.mRefNum.mContentFile >= 0)
+                                    talkTarget = a.mRefNum;
+                        }
+                        if (!talkTarget && talkOrder.front().front() != '@' && ++orderMisses == 150)
+                        {
+                            std::string all;
+                            for (const Protocol::ActorState& a : s->mActors)
+                                all += " " + std::to_string(a.mRefNum.mContentFile) + ":" + std::to_string(a.mRefNum.mIndex);
+                            std::printf("%s: QUEST speaker %s is not in view; in view:%s\n", name.c_str(),
+                                talkOrder.front().c_str(), all.c_str());
+                        }
+                    }
+                    else if (talker && !talkTarget)
                     {
                         float best = 1e9f;
                         for (const Protocol::ActorState& a : s->mActors)
@@ -573,6 +675,23 @@ int main(int argc, char** argv)
             talkAgainAt.reset();
             talkSent = false;
             asked = 0;
+        }
+        // Console step of the talk order: send it, then give the server a moment
+        if (joined && talker && !talkTarget && !talkOrder.empty() && talkOrder.front().front() == '@')
+        {
+            if (!consoleWait)
+            {
+                endpoint->send(connection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ talkOrder.front().substr(1) })),
+                    Net::Delivery::Reliable);
+                std::printf("%s: QUEST runs %s\n", name.c_str(), talkOrder.front().substr(1).c_str());
+                consoleWait = now + std::chrono::seconds(2);
+            }
+            else if (now >= *consoleWait)
+            {
+                consoleWait.reset();
+                talkOrder.erase(talkOrder.begin());
+            }
         }
         if (pendingAction && now >= pendingAt)
         {
@@ -698,6 +817,8 @@ int main(int argc, char** argv)
     }
 
     reportLast();
+    if (!questTopic.empty())
+        std::printf("%s: QUEST %s\n", name.c_str(), questDone ? "done" : "not done");
     if (talker)
         std::printf("%s: TALK heard %zu responses in %d conversations, answered %d choices\n", name.c_str(),
             responsesHeard, conversations, answered);

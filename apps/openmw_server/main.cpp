@@ -52,6 +52,8 @@ namespace
             "headless check: a test body at this town takes the nearest item")(
             "spawn-towns", bpo::value<std::string>()->default_value(""),
             "comma-separated towns: new characters start in each in turn instead of at --spawn")(
+            "test-console", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "headless tests: test clients may run console lines as their own characters (never on a public server)")(
             "story-test", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
             "headless check: NAME:LINE runs the console line as character NAME when it first joins (repeat for more)")(
             "database", bpo::value<std::string>()->default_value(""),
@@ -151,6 +153,7 @@ namespace
         options.mStartClass = variables["start-class"].as<std::string>();
         options.mLingerSeconds = variables["linger"].as<float>();
         options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
+        options.mTestConsole = variables["test-console"].as<bool>();
         for (const std::string& test : variables["story-test"].as<std::vector<std::string>>())
         {
             const std::size_t colon = test.find(':');

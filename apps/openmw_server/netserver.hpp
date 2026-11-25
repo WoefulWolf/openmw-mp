@@ -44,6 +44,7 @@ namespace OMWServer
             float mCheckpointSeconds = 5; // how often characters are saved
             // Character name and a console line it runs on first join; its story is logged on every join
             std::vector<std::pair<std::string, std::string>> mStoryTest;
+            bool mTestConsole = false; // lets test clients run console lines
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };

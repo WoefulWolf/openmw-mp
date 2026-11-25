@@ -21,6 +21,7 @@ namespace Multiplayer::Protocol
             SelectMagic = 9,
             Talk = 10,
             DialogueAction = 11,
+            TestConsole = 12,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -115,6 +116,12 @@ namespace Multiplayer::Protocol
                 w.write(static_cast<std::uint8_t>(Type::Activate));
                 w.write(m.mTarget.mIndex);
                 w.write(m.mTarget.mContentFile);
+            }
+
+            void operator()(const TestConsole& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::TestConsole));
+                w.writeString(m.mLine);
             }
 
             void operator()(const Talk& m) const
@@ -555,6 +562,9 @@ namespace Multiplayer::Protocol
             }
             case Type::Talk:
                 result = Talk{ readRefNum(r) };
+                break;
+            case Type::TestConsole:
+                result = TestConsole{ r.readString(maxReasonLength) };
                 break;
             case Type::DialogueAction:
             {
