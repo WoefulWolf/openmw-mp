@@ -1,0 +1,49 @@
+#ifndef OPENMW_SERVER_LOOTRULES_H
+#define OPENMW_SERVER_LOOTRULES_H
+
+#include <cstddef>
+#include <unordered_map>
+#include <unordered_set>
+
+#include <components/esm/refid.hpp>
+#include <components/esm3/refnum.hpp>
+
+namespace MWWorld
+{
+    class ESMStore;
+}
+
+namespace OMWServer
+{
+    /// Unique and quest items, worked out from the loaded content, never a list per mod.
+    /// Unique: one source, never levelled. Quest item: unique and named by a script or dialogue.
+    class LootRules
+    {
+    public:
+        /// The item's placement, or the container or actor holding it
+        struct Source
+        {
+            ESM::RefNum mObject;
+            int mCount = 1;
+            bool mInside = false;
+        };
+
+        /// Reads every cell's references, once at start
+        void classify(const MWWorld::ESMStore& store);
+
+        const Source* uniqueSource(const ESM::RefId& item) const;
+        bool isQuestItem(const ESM::RefId& item) const { return mQuest.contains(item); }
+
+        /// object is the item's placement or whatever holds it
+        bool isSource(const ESM::RefId& item, const ESM::RefNum& object) const;
+
+        std::size_t uniqueCount() const { return mUnique.size(); }
+        std::size_t questCount() const { return mQuest.size(); }
+
+    private:
+        std::unordered_map<ESM::RefId, Source> mUnique;
+        std::unordered_set<ESM::RefId> mQuest;
+    };
+}
+
+#endif

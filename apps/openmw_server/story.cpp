@@ -41,6 +41,11 @@ namespace OMWServer
         // RefNum, level and locked
         constexpr std::uint32_t recordLock = ESM::fourCC("MPLK");
 
+        constexpr std::uint32_t recordLootedUnique = ESM::fourCC("MPLU");
+
+        // Holder, item and count
+        constexpr std::uint32_t recordQuestCopy = ESM::fourCC("MPQC");
+
         // A nested scope would restore the wrong state
         bool sInScope = false;
     }
@@ -92,6 +97,22 @@ namespace OMWServer
             writer.writeHNT("LOCK", static_cast<std::int32_t>(lock.mLocked ? 1 : 0));
             writer.endRecord(recordLock);
         }
+        for (const ESM::RefId& item : mLootedUniques)
+        {
+            writer.startRecord(recordLootedUnique);
+            writer.writeHNRefId("NAME", item);
+            writer.endRecord(recordLootedUnique);
+        }
+        for (const auto& [where, count] : mQuestCopies)
+        {
+            if (count <= 0)
+                continue;
+            writer.startRecord(recordQuestCopy);
+            writer.writeFormId(where.first, true, "FRMR");
+            writer.writeHNRefId("NAME", where.second);
+            writer.writeHNT("COUN", static_cast<std::int32_t>(count));
+            writer.endRecord(recordQuestCopy);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -138,6 +159,19 @@ namespace OMWServer
                 reader.getHNT(locked, "LOCK");
                 if (reader.applyContentFileMapping(refNum))
                     mLocks[refNum] = Lock{ level, locked != 0 };
+                break;
+            }
+            case recordLootedUnique:
+                mLootedUniques.insert(reader.getHNRefId("NAME"));
+                break;
+            case recordQuestCopy:
+            {
+                ESM::RefNum refNum = reader.getFormId(true, "FRMR");
+                const ESM::RefId item = reader.getHNRefId("NAME");
+                std::int32_t count = 0;
+                reader.getHNT(count, "COUN");
+                if (reader.applyContentFileMapping(refNum))
+                    mQuestCopies[{ refNum, item }] = count;
                 break;
             }
             default:

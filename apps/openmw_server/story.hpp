@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include <components/esm3/refnum.hpp>
@@ -63,7 +65,12 @@ namespace OMWServer
         std::map<ESM::RefNum, bool>& phase() { return mPhase; }
         const std::map<ESM::RefNum, bool>& phase() const { return mPhase; }
 
-        /// Content locks its story changed
+        /// Uniques are looted once per character
+        std::set<ESM::RefId>& lootedUniques() { return mLootedUniques; }
+
+        /// How many of each quest item it took its own copy of, by holder and item
+        std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
+
         using Lock = MWScript::PhaseHook::Lock;
         std::map<ESM::RefNum, Lock>& locks() { return mLocks; }
         const std::map<ESM::RefNum, Lock>& locks() const { return mLocks; }
@@ -76,6 +83,8 @@ namespace OMWServer
         std::map<ESM::RefNum, ObjectLocals> mObjectLocals;
         std::map<ESM::RefNum, bool> mPhase;
         std::map<ESM::RefNum, Lock> mLocks;
+        std::set<ESM::RefId> mLootedUniques;
+        std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
         bool mRead = false;
     };
 

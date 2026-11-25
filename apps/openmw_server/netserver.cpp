@@ -362,6 +362,8 @@ namespace OMWServer
                 Log(Debug::Info) << "Storage: generated reference numbers continue from " << stored.mIndex;
             }
             restoreWorld();
+            // Unique and quest items, from the content, before anyone joins
+            mLoot.classify(*MWBase::Environment::get().getESMStore());
         }
         catch (const std::exception& e)
         {
@@ -1265,7 +1267,7 @@ namespace OMWServer
         else
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
         if (!door)
-            mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30 });
+            mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30, target.getCell(), player.mId });
     }
 
     void NetServer::beginActivationLocks()
@@ -1325,7 +1327,7 @@ namespace OMWServer
             case Containers::Access::Open:
                 break;
         }
-        contents.mItems = Containers::contentsOf(container);
+        contents.mItems = contentsFor(player, container);
         if (contents.mItems.size() > Protocol::maxInventoryItems)
             contents.mItems.resize(Protocol::maxInventoryItems);
         player.mOpenContainer = container.getCellRef().getRefNum();
@@ -1336,13 +1338,14 @@ namespace OMWServer
     {
         Protocol::ContainerContents contents;
         contents.mContainer = toWireRefNum(container.getCellRef().getRefNum());
-        contents.mItems = Containers::contentsOf(container);
-        if (contents.mItems.size() > Protocol::maxInventoryItems)
-            contents.mItems.resize(Protocol::maxInventoryItems);
         for (const auto& [connection, player] : mPlayers)
         {
-            if (player.mOpenContainer == container.getCellRef().getRefNum())
-                send(connection, contents, Net::Delivery::Reliable);
+            if (player.mOpenContainer != container.getCellRef().getRefNum())
+                continue;
+            contents.mItems = contentsFor(player, container);
+            if (contents.mItems.size() > Protocol::maxInventoryItems)
+                contents.mItems.resize(Protocol::maxInventoryItems);
+            send(connection, contents, Net::Delivery::Reliable);
         }
     }
 
@@ -1363,8 +1366,37 @@ namespace OMWServer
         const ESM::RefId record = ESM::RefId::deserializeText(move.mRecord);
         MWWorld::ContainerStore& containerStore = container.getClass().getContainerStore(container);
         MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
-        const int moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount, false)
-                                     : Containers::moveItems(bodyStore, containerStore, record, move.mCount, true);
+        int moved = 0;
+        const LootRules::Source* source = mLoot.uniqueSource(record);
+        if (move.mTake && player.mStory && source != nullptr && source->mObject == refNum)
+        {
+            if (mLoot.isQuestItem(record))
+            {
+                // Its own quest copy first (the content's count), then any added since
+                int& copies = player.mStory->questCopies()[{ refNum, record }];
+                int wanted = std::min(move.mCount, containerStore.count(record) - copies);
+                const int own = std::max(0, std::min(wanted, source->mCount - copies));
+                if (own > 0)
+                {
+                    bodyStore.add(record, own, false);
+                    copies += own;
+                    moved += own;
+                    wanted -= own;
+                }
+                if (wanted > 0)
+                    moved += Containers::moveItems(containerStore, bodyStore, record, wanted, false);
+                player.mStory->lootedUniques().insert(record);
+            }
+            else if (!player.mStory->lootedUniques().contains(record))
+            {
+                moved = Containers::moveItems(containerStore, bodyStore, record, move.mCount, false);
+                if (moved > 0)
+                    player.mStory->lootedUniques().insert(record);
+            }
+        }
+        else
+            moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount, false)
+                               : Containers::moveItems(bodyStore, containerStore, record, move.mCount, true);
         player.mTouchedCells.insert(container.getCell());
         Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
@@ -1902,6 +1934,11 @@ namespace OMWServer
         {
             if (const auto found = player.mStory->phase().find(refNum); found != player.mStory->phase().end())
                 return found->second;
+            // Uniques it already looted aren't there for it
+            if (refNum.hasContentFile() && !player.mStory->lootedUniques().empty()
+                && player.mStory->lootedUniques().contains(object.getCellRef().getRefId())
+                && mLoot.isSource(object.getCellRef().getRefId(), refNum))
+                return false;
         }
         if (const auto baseline = mPhaseBaseline.find(refKey(refNum)); baseline != mPhaseBaseline.end())
             return baseline->second.second;
@@ -1999,7 +2036,8 @@ namespace OMWServer
             // Taken items keep their refnum; out of a cell means taken
             if (ptr.isEmpty() || !ptr.isInCell() || ptr.mRef->isDeleted())
             {
-                removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
+                if (!keepForOthers(*it))
+                    removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
                 it = mPendingRemovals.erase(it);
             }
             else if (--it->mTicksLeft <= 0)
@@ -2014,6 +2052,78 @@ namespace OMWServer
             if (player.mWelcomed)
                 send(connection, removed, Net::Delivery::Reliable);
         }
+    }
+
+    bool NetServer::keepForOthers(const PendingRemoval& removal)
+    {
+        Player* taker = nullptr;
+        for (auto& [connection, player] : mPlayers)
+            if (player.mId == removal.mPlayerId && player.mWelcomed && player.mStory)
+                taker = &player;
+        if (taker == nullptr || removal.mCell == nullptr || !removal.mRefNum.hasContentFile())
+            return false;
+        MWWorld::Ptr world;
+        removal.mCell->forEach(
+            [&](const MWWorld::Ptr& ptr) {
+                if (ptr.getCellRef().getRefNum() != removal.mRefNum)
+                    return true;
+                world = ptr;
+                return false;
+            },
+            true);
+        if (world.isEmpty() || !world.mRef->isDeleted())
+            return false;
+        const ESM::RefId record = world.getCellRef().getRefId();
+        const LootRules::Source* source = mLoot.uniqueSource(record);
+        if (source == nullptr || source->mObject != removal.mRefNum)
+            return false;
+        taker->mStory->lootedUniques().insert(record);
+        if (!mLoot.isQuestItem(record))
+            return false;
+
+        // The taker keeps its copy under a new refnum; the world's respawns for everyone else
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        const MWWorld::Ptr taken = worldModel.getPtr(removal.mRefNum);
+        if (!taken.isEmpty() && !taken.isInCell())
+        {
+            taken.getCellRef().unsetRefNum();
+            worldModel.registerPtr(taken);
+        }
+        worldModel.registerPtr(world);
+        MWBase::Environment::get().getWorld()->undeleteObject(world);
+        world.getCellRef().setCount(source->mCount);
+        taker->mStory->phase()[removal.mRefNum] = false;
+        taker->mTouchedCells.insert(removal.mCell);
+        Log(Debug::Info) << "Loot: " << taker->mName << " has its own " << record << "; it stays for the others";
+        return true;
+    }
+
+    std::vector<Protocol::InventoryItem> NetServer::contentsFor(const Player& player, const MWWorld::Ptr& container) const
+    {
+        std::vector<Protocol::InventoryItem> items = Containers::contentsOf(container);
+        if (!player.mStory)
+            return items;
+        const ESM::RefNum holder = container.getCellRef().getRefNum();
+        for (auto it = items.begin(); it != items.end();)
+        {
+            const ESM::RefId record = ESM::RefId::deserializeText(it->mRecord);
+            if (mLoot.isSource(record, holder))
+            {
+                if (mLoot.isQuestItem(record))
+                {
+                    const auto copies = player.mStory->questCopies().find({ holder, record });
+                    if (copies != player.mStory->questCopies().end())
+                        it->mCount -= copies->second;
+                }
+                else if (player.mStory->lootedUniques().contains(record))
+                    it->mCount = 0;
+            }
+            if (it->mCount <= 0)
+                it = items.erase(it);
+            else
+                ++it;
+        }
+        return items;
     }
 
     void NetServer::syncInventories()

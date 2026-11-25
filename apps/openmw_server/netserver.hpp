@@ -23,6 +23,7 @@
 
 #include "accounts.hpp"
 #include "characterstore.hpp"
+#include "lootrules.hpp"
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
 #include "storage.hpp"
@@ -213,6 +214,8 @@ namespace OMWServer
         // Empty unless alive and in reach
         MWWorld::Ptr speakerFor(const Player& player, const ESM::RefNum& refNum, float reachFactor);
         void openContainer(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container);
+        // As this character sees it: its own copies of quest items, uniques it looted gone
+        std::vector<Multiplayer::Protocol::InventoryItem> contentsFor(const Player& player, const MWWorld::Ptr& container) const;
         void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
@@ -306,7 +309,12 @@ namespace OMWServer
         {
             ESM::RefNum mRefNum;
             int mTicksLeft;
+            MWWorld::CellStore* mCell = nullptr; // where it was
+            std::uint32_t mPlayerId = 0; // who is taking it
         };
+        // Notes a unique as taken by this character; true if a quest item comes back for others
+        bool keepForOthers(const PendingRemoval& removal);
+        LootRules mLoot;
         std::vector<PendingRemoval> mPendingRemovals;
     };
 }

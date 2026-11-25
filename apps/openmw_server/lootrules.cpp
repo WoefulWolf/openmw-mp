@@ -1,0 +1,231 @@
+#include "lootrules.hpp"
+
+#include <chrono>
+#include <map>
+#include <string>
+#include <vector>
+
+#include <components/debug/debuglog.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm3/cellref.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadcont.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loaddial.hpp>
+#include <components/esm3/loadinfo.hpp>
+#include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadscpt.hpp>
+#include <components/esm3/readerscache.hpp>
+#include <components/misc/strings/lower.hpp>
+
+#include "../openmw/mwworld/esmstore.hpp"
+
+namespace OMWServer
+{
+    namespace
+    {
+        bool isItemRecord(const MWWorld::ESMStore& store, const ESM::RefId& id)
+        {
+            switch (store.find(id))
+            {
+                case ESM::REC_ALCH:
+                case ESM::REC_APPA:
+                case ESM::REC_ARMO:
+                case ESM::REC_BOOK:
+                case ESM::REC_CLOT:
+                case ESM::REC_INGR:
+                case ESM::REC_LOCK:
+                case ESM::REC_MISC:
+                case ESM::REC_PROB:
+                case ESM::REC_REPA:
+                case ESM::REC_WEAP:
+                    return true;
+                case ESM::REC_LIGH:
+                {
+                    const ESM::Light* light = store.get<ESM::Light>().search(id);
+                    return light != nullptr && (light->mData.mFlags & ESM::Light::Carry) != 0;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        // Names a script mentions: quoted strings and bare words, lower case
+        void collectNames(std::string_view text, std::unordered_set<std::string>& names)
+        {
+            const std::string lower = Misc::StringUtils::lowerCase(text);
+            std::size_t at = 0;
+            while (at < lower.size())
+            {
+                const char c = lower[at];
+                if (c == '"')
+                {
+                    const std::size_t end = lower.find('"', at + 1);
+                    if (end == std::string::npos)
+                        break;
+                    names.insert(lower.substr(at + 1, end - at - 1));
+                    at = end + 1;
+                    continue;
+                }
+                const auto isNameChar = [](char ch) {
+                    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.'
+                        || ch == '\'' || static_cast<unsigned char>(ch) >= 0x80;
+                };
+                if (!isNameChar(c))
+                {
+                    ++at;
+                    continue;
+                }
+                std::size_t end = at;
+                while (end < lower.size() && isNameChar(lower[end]))
+                    ++end;
+                // "->" is not part of a name
+                std::string word = lower.substr(at, end - at);
+                while (!word.empty() && word.back() == '-')
+                    word.pop_back();
+                names.insert(std::move(word));
+                at = end;
+            }
+        }
+    }
+
+    void LootRules::classify(const MWWorld::ESMStore& store)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        mUnique.clear();
+        mQuest.clear();
+
+        // Every content reference by RefNum; a later file's deletion or replacement wins
+        struct Placed
+        {
+            ESM::RefId mRecord;
+            int mCount;
+        };
+        std::map<ESM::RefNum, Placed> placed;
+        ESM::ReadersCache readers;
+        const MWWorld::Store<ESM::Cell>& cells = store.get<ESM::Cell>();
+        for (std::size_t i = 0; i < cells.getSize(); ++i)
+        {
+            const ESM::Cell& cell = *cells.at(i);
+            for (std::size_t context = 0; context < cell.mContextList.size(); ++context)
+            {
+                try
+                {
+                    const ESM::ReadersCache::BusyItem reader
+                        = readers.get(static_cast<std::size_t>(cell.mContextList[context].index));
+                    cell.restore(*reader, static_cast<int>(context));
+                    ESM::CellRef ref;
+                    ESM::MovedCellRef movedRef;
+                    bool deleted = false;
+                    bool moved = false;
+                    while (ESM::Cell::getNextRef(*reader, ref, deleted, movedRef, moved))
+                    {
+                        if (moved)
+                            continue; // read where it was placed
+                        if (deleted)
+                            placed.erase(ref.mRefNum);
+                        else
+                            placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
+                    }
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "Loot: cannot read the references of " << cell.getDescription() << ": "
+                                        << e.what();
+                }
+            }
+        }
+
+        // Sources of each item: its placements, and each placement of a holder
+        std::unordered_map<ESM::RefId, std::vector<ESM::RefNum>> placements; // of every record
+        for (const auto& [refNum, ref] : placed)
+            placements[ref.mRecord].push_back(refNum);
+        std::unordered_map<ESM::RefId, int> sources;
+        std::unordered_map<ESM::RefId, Source> lastSource;
+        for (const auto& [refNum, ref] : placed)
+        {
+            if (!isItemRecord(store, ref.mRecord))
+                continue;
+            ++sources[ref.mRecord];
+            lastSource[ref.mRecord] = Source{ refNum, ref.mCount, false };
+        }
+        const auto addInventory = [&](const ESM::RefId& holder, const ESM::InventoryList& inventory) {
+            const auto holderPlacements = placements.find(holder);
+            if (holderPlacements == placements.end())
+                return; // never placed by the content
+            for (const ESM::ContItem& item : inventory.mList)
+            {
+                if (!isItemRecord(store, item.mItem))
+                    continue; // a levelled list, or something gone
+                sources[item.mItem] += static_cast<int>(holderPlacements->second.size());
+                lastSource[item.mItem] = Source{ holderPlacements->second.front(), std::abs(item.mCount), true };
+            }
+        };
+        for (const ESM::Container& container : store.get<ESM::Container>())
+            addInventory(container.mId, container.mInventory);
+        for (const ESM::NPC& npc : store.get<ESM::NPC>())
+            addInventory(npc.mId, npc.mInventory);
+        for (const ESM::Creature& creature : store.get<ESM::Creature>())
+            addInventory(creature.mId, creature.mInventory);
+
+        // Anything a levelled list can roll is not unique.
+        std::unordered_set<ESM::RefId> levelled;
+        for (const ESM::ItemLevList& list : store.get<ESM::ItemLevList>())
+            for (const ESM::LevelledListBase::LevelItem& entry : list.mList)
+                levelled.insert(entry.mId);
+
+        for (const auto& [item, count] : sources)
+        {
+            if (count == 1 && !levelled.contains(item))
+                {
+                mUnique.emplace(item, lastSource[item]);
+                Log(Debug::Verbose) << "Loot: unique item " << item << " in " << lastSource[item].mObject.mIndex << ":"
+                                    << lastSource[item].mObject.mContentFile;
+            }
+        }
+
+        // Named by a script or dialogue and unique: a quest item
+        std::unordered_set<std::string> names;
+        for (const ESM::Script& script : store.get<ESM::Script>())
+            collectNames(script.mScriptText, names);
+        for (const ESM::Dialogue& dialogue : store.get<ESM::Dialogue>())
+        {
+            for (const ESM::DialInfo& info : dialogue.mInfo)
+            {
+                collectNames(info.mResultScript, names);
+                for (const ESM::DialogueCondition& condition : info.mSelects)
+                {
+                    if (condition.mFunction == ESM::DialogueCondition::Function_Item)
+                        names.insert(Misc::StringUtils::lowerCase(condition.mVariable));
+                }
+            }
+        }
+        for (const auto& [item, source] : mUnique)
+        {
+            if (!names.contains(Misc::StringUtils::lowerCase(item.toString())))
+                continue;
+            mQuest.insert(item);
+            Log(Debug::Verbose) << "Loot: quest item " << item << (source.mInside ? " inside " : " placed as ")
+                                << source.mObject.mIndex << ":" << source.mObject.mContentFile << " x"
+                                << source.mCount;
+        }
+
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        Log(Debug::Info) << "Loot: " << placed.size() << " references read; " << mUnique.size() << " unique items, "
+                         << mQuest.size() << " of them quest items (" << took.count() << " ms)";
+    }
+
+    const LootRules::Source* LootRules::uniqueSource(const ESM::RefId& item) const
+    {
+        const auto found = mUnique.find(item);
+        return found == mUnique.end() ? nullptr : &found->second;
+    }
+
+    bool LootRules::isSource(const ESM::RefId& item, const ESM::RefNum& object) const
+    {
+        const Source* source = uniqueSource(item);
+        return source != nullptr && source->mObject == object;
+    }
+}

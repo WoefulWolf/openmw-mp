@@ -228,9 +228,12 @@ namespace OMWServer
                             if (write.mData)
                             {
                                 bytes += write.mData->size();
-                                if (sqlite3_bind_blob(&statement, 3, write.mData->data(),
-                                        static_cast<int>(write.mData->size()), SQLITE_STATIC)
-                                    != SQLITE_OK)
+                                // sqlite stores a null pointer as NULL, not an empty blob
+                                const int bound = write.mData->empty()
+                                    ? sqlite3_bind_zeroblob(&statement, 3, 0)
+                                    : sqlite3_bind_blob(&statement, 3, write.mData->data(),
+                                          static_cast<int>(write.mData->size()), SQLITE_STATIC);
+                                if (bound != SQLITE_OK)
                                     throw std::runtime_error(std::string("cannot bind data: ") + sqlite3_errmsg(mDb.get()));
                             }
                             step(*mDb, statement);

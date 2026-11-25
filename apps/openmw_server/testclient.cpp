@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 
+#include <components/misc/strings/algorithm.hpp>
 #include <components/multiplayer/net/transport.hpp>
 #include <components/multiplayer/protocol/messages.hpp>
 
@@ -59,6 +60,11 @@ int main(int argc, char** argv)
     bool consoleSent = false;
     std::optional<Protocol::RefNum> activateTarget; // --activate: a content object (index:file) to use 7 s after joining
     bool activateSent = false;
+    std::string takeRecord; // --take: with --activate on a container, take one of this item from it
+    bool takeSent = false;
+    bool putBack = false; // --put-back 1: after taking, put it back, then open the container again
+    std::optional<std::chrono::steady_clock::time_point> putBackAt;
+    std::optional<std::chrono::steady_clock::time_point> reopenAt;
     std::size_t watchSeen = 0;
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
@@ -116,6 +122,10 @@ int main(int argc, char** argv)
         }
         else if (key == "--console")
             consoleLine = value;
+        else if (key == "--take")
+            takeRecord = value;
+        else if (key == "--put-back")
+            putBack = value == "1";
         else if (key == "--activate")
         {
             // index:content file, as the server loaded the content (builtin.omwscripts is file 0)
@@ -293,6 +303,32 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
+                {
+                    std::string items;
+                    for (const Protocol::InventoryItem& item : contents->mItems)
+                        items += " " + item.mRecord + " x" + std::to_string(item.mCount) + ",";
+                    std::printf("%s: CONTAINER %u%s:%s\n", name.c_str(), contents->mContainer.mIndex,
+                        contents->mLocked ? " (locked)" : "", items.empty() ? " empty" : items.c_str());
+                    if (putBack && takeSent && !putBackAt && !reopenAt)
+                        putBackAt = Clock::now() + std::chrono::milliseconds(1500);
+                    if (!takeRecord.empty() && !takeSent && activateTarget
+                        && contents->mContainer.mIndex == activateTarget->mIndex)
+                    {
+                        for (const Protocol::InventoryItem& item : contents->mItems)
+                        {
+                            if (Misc::StringUtils::ciEqual(item.mRecord, takeRecord))
+                            {
+                                endpoint->send(connection,
+                                    Protocol::encode(Protocol::ClientMessage(
+                                        Protocol::ContainerMove{ contents->mContainer, item.mRecord, 1, 1 })),
+                                    Net::Delivery::Reliable);
+                                std::printf("%s: takes %s\n", name.c_str(), item.mRecord.c_str());
+                                takeSent = true;
+                            }
+                        }
+                    }
+                }
                 else if (const auto* phase = std::get_if<Protocol::PhaseState>(&message))
                 {
                     std::string objects;
@@ -724,6 +760,23 @@ int main(int argc, char** argv)
                 consoleWait.reset();
                 talkOrder.erase(talkOrder.begin());
             }
+        }
+        if (putBackAt && now >= *putBackAt && activateTarget)
+        {
+            endpoint->send(connection,
+                Protocol::encode(Protocol::ClientMessage(Protocol::ContainerMove{ *activateTarget, takeRecord, 1, 0 })),
+                Net::Delivery::Reliable);
+            std::printf("%s: puts back %s\n", name.c_str(), takeRecord.c_str());
+            putBackAt.reset();
+            putBack = false;
+            reopenAt = now + std::chrono::milliseconds(1500);
+        }
+        if (reopenAt && now >= *reopenAt && activateTarget)
+        {
+            endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ *activateTarget })),
+                Net::Delivery::Reliable);
+            std::printf("%s: opens it again\n", name.c_str());
+            reopenAt.reset();
         }
         if (joined && activateTarget && !activateSent && now - start > std::chrono::seconds(7))
         {

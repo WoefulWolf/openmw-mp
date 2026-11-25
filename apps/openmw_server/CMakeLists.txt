@@ -14,6 +14,7 @@ set(OPENMW_SERVER_SOURCES
     savefile.cpp
     worldstore.cpp
     containers.cpp
+    lootrules.cpp
     presentation.cpp
     doortest.cpp
     tickstats.cpp
