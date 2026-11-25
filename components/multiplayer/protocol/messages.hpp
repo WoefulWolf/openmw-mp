@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 23;
+    constexpr std::uint16_t protocolVersion = 24;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -230,6 +230,12 @@ namespace Multiplayer::Protocol
             std::uint8_t mLocked = 0;
         };
         std::vector<Lock> mLocks;
+    };
+
+    /// Locks in view that differ from the content, as this player sees them
+    struct LockStates
+    {
+        std::vector<PhaseState::Lock> mLocks;
     };
 
     /// Sent before Welcome, or alone for a login without a character or with a deletion
@@ -460,7 +466,7 @@ namespace Multiplayer::Protocol
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState>;
+        JournalState, PhaseState, LockStates>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

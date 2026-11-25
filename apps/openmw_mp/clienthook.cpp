@@ -370,6 +370,14 @@ namespace OMWMp
             mFramesSincePhase = 10;
             return;
         }
+        if (const auto* locks = std::get_if<Protocol::LockStates>(&message))
+        {
+            // Locks as this player sees them: unlocked by anyone, or by its story
+            for (const Protocol::PhaseState::Lock& lock : locks->mLocks)
+                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0 };
+            mFramesSincePhase = 10;
+            return;
+        }
         if (const auto* snapshot = std::get_if<Protocol::Snapshot>(&message))
         {
             if (snapshot->mTick > mLatestTick)

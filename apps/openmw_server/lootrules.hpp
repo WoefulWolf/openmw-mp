@@ -2,7 +2,9 @@
 #define OPENMW_SERVER_LOOTRULES_H
 
 #include <cstddef>
+#include <map>
 #include <unordered_map>
+#include <utility>
 #include <unordered_set>
 
 #include <components/esm/refid.hpp>
@@ -37,12 +39,16 @@ namespace OMWServer
         /// object is the item's placement or whatever holds it
         bool isSource(const ESM::RefId& item, const ESM::RefNum& object) const;
 
+        /// Level and locked; (0, false) if none
+        std::pair<int, bool> contentLock(const ESM::RefNum& refNum) const;
+
         std::size_t uniqueCount() const { return mUnique.size(); }
         std::size_t questCount() const { return mQuest.size(); }
 
     private:
         std::unordered_map<ESM::RefId, Source> mUnique;
         std::unordered_set<ESM::RefId> mQuest;
+        std::map<ESM::RefNum, std::pair<int, bool>> mContentLocks;
     };
 }
 

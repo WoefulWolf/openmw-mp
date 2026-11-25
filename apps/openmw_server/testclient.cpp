@@ -320,6 +320,14 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* locks = std::get_if<Protocol::LockStates>(&message))
+                {
+                    std::string list;
+                    for (const Protocol::PhaseState::Lock& lock : locks->mLocks)
+                        list += " " + std::to_string(lock.mRefNum.mIndex) + "=" + std::to_string(lock.mLevel)
+                            + (lock.mLocked ? " locked," : " unlocked,");
+                    std::printf("%s: LOCKS%s\n", name.c_str(), list.c_str());
+                }
                 else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
                 {
                     std::string items;

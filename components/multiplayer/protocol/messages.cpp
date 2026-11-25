@@ -43,6 +43,7 @@ namespace Multiplayer::Protocol
             Notice = 119,
             JournalState = 120,
             PhaseState = 121,
+            LockStates = 122,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -245,6 +246,18 @@ namespace Multiplayer::Protocol
                     writeRefNum(w, refNum);
                     w.write(enabled);
                 }
+                w.write(static_cast<std::uint32_t>(m.mLocks.size()));
+                for (const PhaseState::Lock& lock : m.mLocks)
+                {
+                    writeRefNum(w, lock.mRefNum);
+                    w.write(lock.mLevel);
+                    w.write(lock.mLocked);
+                }
+            }
+
+            void operator()(const LockStates& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::LockStates));
                 w.write(static_cast<std::uint32_t>(m.mLocks.size()));
                 for (const PhaseState::Lock& lock : m.mLocks)
                 {
@@ -742,6 +755,24 @@ namespace Multiplayer::Protocol
             case Type::JournalState:
                 result = JournalState{ r.readBlob(maxJournalBytes) };
                 break;
+            case Type::LockStates:
+            {
+                LockStates m;
+                const std::size_t count = r.read<std::uint32_t>();
+                if (count > maxPhaseObjects)
+                    throw DecodeError("too many locks");
+                m.mLocks.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    PhaseState::Lock lock;
+                    lock.mRefNum = readRefNum(r);
+                    lock.mLevel = r.read<std::int32_t>();
+                    lock.mLocked = r.read<std::uint8_t>();
+                    m.mLocks.push_back(lock);
+                }
+                result = std::move(m);
+                break;
+            }
             case Type::AccountInfo:
             {
                 AccountInfo m;

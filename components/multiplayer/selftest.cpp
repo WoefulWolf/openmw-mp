@@ -80,6 +80,14 @@ namespace
                 && decodedPhase.mLocks[0].mLocked == 0,
             "phase round trip");
 
+        Protocol::LockStates locks;
+        locks.mLocks.push_back(Protocol::PhaseState::Lock{ Protocol::RefNum{ 9, 1 }, -45, 0 });
+        const auto decodedLocks
+            = std::get<Protocol::LockStates>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(locks))));
+        check(decodedLocks.mLocks.size() == 1 && decodedLocks.mLocks[0].mRefNum.mIndex == 9
+                && decodedLocks.mLocks[0].mLevel == -45 && decodedLocks.mLocks[0].mLocked == 0,
+            "lock states round trip");
+
         Protocol::JournalState journal;
         journal.mRecords = { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 } };
         const auto decodedJournal

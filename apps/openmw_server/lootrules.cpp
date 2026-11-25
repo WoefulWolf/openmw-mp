@@ -96,6 +96,7 @@ namespace OMWServer
         const auto started = std::chrono::steady_clock::now();
         mUnique.clear();
         mQuest.clear();
+        mContentLocks.clear();
 
         // Every content reference by RefNum; a later file's deletion or replacement wins
         struct Placed
@@ -125,9 +126,16 @@ namespace OMWServer
                         if (moved)
                             continue; // read where it was placed
                         if (deleted)
+                        {
                             placed.erase(ref.mRefNum);
+                            mContentLocks.erase(ref.mRefNum);
+                            continue;
+                        }
+                        placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
+                        if (ref.mLockLevel != 0 || ref.mIsLocked)
+                            mContentLocks[ref.mRefNum] = { ref.mLockLevel, ref.mIsLocked };
                         else
-                            placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
+                            mContentLocks.erase(ref.mRefNum);
                     }
                 }
                 catch (const std::exception& e)
@@ -221,6 +229,12 @@ namespace OMWServer
     {
         const auto found = mUnique.find(item);
         return found == mUnique.end() ? nullptr : &found->second;
+    }
+
+    std::pair<int, bool> LootRules::contentLock(const ESM::RefNum& refNum) const
+    {
+        const auto found = mContentLocks.find(refNum);
+        return found == mContentLocks.end() ? std::pair<int, bool>{ 0, false } : found->second;
     }
 
     bool LootRules::isSource(const ESM::RefId& item, const ESM::RefNum& object) const

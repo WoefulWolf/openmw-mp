@@ -171,6 +171,7 @@ namespace OMWServer
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             std::set<std::uint64_t> mKnownSpawns; // runtime-created objects the client has
             unsigned mSnapshotsSinceItemScan = 0;
+            std::map<std::uint64_t, std::pair<int, bool>> mSentLocks; // where not the content's
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
