@@ -1331,6 +1331,14 @@ namespace OMWServer
             return;
         }
         NoticeCapture notices(player.mNotices);
+        // As vanilla: nobody talks while fighting
+        if (speaker.getClass().getCreatureStats(speaker).getAiSequence().isInCombat())
+        {
+            Protocol::DialogueReply refused{ talk.mActor, Protocol::DialogueReply::sRefused };
+            refused.mResponses.push_back({ "", "#{sActorInCombat}" });
+            send(connection, refused, Net::Delivery::Reliable);
+            return;
+        }
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         if (player.mTalkingTo)
@@ -1998,7 +2006,7 @@ namespace OMWServer
                 controls->mDisableAI = heldIt->second.mAIWasOff;
                 mHeldSpeakers.erase(heldIt);
                 Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId()
-                                 << " is attacked; its conversations end";
+                                 << " is attacked or in a fight; its conversations end";
                 endConversationsWith(held.first);
                 continue;
             }

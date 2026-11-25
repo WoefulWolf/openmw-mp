@@ -196,6 +196,9 @@ int main(int argc, char** argv)
     int answered = 0;
     std::size_t responsesHeard = 0;
     std::optional<Protocol::DialogueAction> pendingAction; // --talk: the next step, after a pause
+    bool saidGoodbye = false;
+    std::optional<Clock::time_point> talkAgainAt; // --talk: cut short or refused; try again
+    int conversations = 0;
     Clock::time_point pendingAt = start;
     const auto sendDialogue = [&](const Protocol::DialogueAction& action) {
         endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
@@ -273,11 +276,20 @@ int main(int argc, char** argv)
                         ++responsesHeard;
                         std::printf("%s:   [%s] %.160s\n", name.c_str(), response.mTitle.c_str(), response.mText.c_str());
                     }
-                    if (reply->mStatus == Protocol::DialogueReply::sRefused)
+                    if (reply->mStatus == Protocol::DialogueReply::sStarted)
+                        ++conversations;
+                    if (reply->mStatus == Protocol::DialogueReply::sRefused && reply->mResponses.empty())
                     {
-                        wouldNotTalk.insert(actorKey(reply->mActor));
+                        wouldNotTalk.insert(actorKey(reply->mActor)); // doesn't talk at all
                         talkTarget.reset();
                         talkSent = false;
+                    }
+                    else if (reply->mStatus == Protocol::DialogueReply::sRefused
+                        || (reply->mStatus == Protocol::DialogueReply::sEnded && !saidGoodbye))
+                    {
+                        // Fighting or broken off: ask again later
+                        talkAgainAt = Clock::now() + std::chrono::seconds(3);
+                        pendingAction.reset();
                     }
                     else if (reply->mStatus != Protocol::DialogueReply::sEnded)
                     {
@@ -305,6 +317,7 @@ int main(int argc, char** argv)
                         else
                         {
                             next.mKind = Protocol::DialogueAction::sGoodbye;
+                            saidGoodbye = true;
                             std::printf("%s: says goodbye\n", name.c_str());
                         }
                         pendingAction = next;
@@ -555,6 +568,12 @@ int main(int argc, char** argv)
         }
 
         const auto now = Clock::now();
+        if (talkAgainAt && now >= *talkAgainAt)
+        {
+            talkAgainAt.reset();
+            talkSent = false;
+            asked = 0;
+        }
         if (pendingAction && now >= pendingAt)
         {
             sendDialogue(*pendingAction);
@@ -680,8 +699,8 @@ int main(int argc, char** argv)
 
     reportLast();
     if (talker)
-        std::printf("%s: TALK heard %zu responses, asked %d topics, answered %d choices\n", name.c_str(),
-            responsesHeard, asked, answered);
+        std::printf("%s: TALK heard %zu responses in %d conversations, answered %d choices\n", name.c_str(),
+            responsesHeard, conversations, answered);
     for (const Protocol::ActorState& a : last.mActors)
     {
         if (talker && talkTarget && actorKey(a.mRefNum) == actorKey(*talkTarget))
