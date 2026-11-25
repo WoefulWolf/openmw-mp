@@ -1628,9 +1628,16 @@ namespace OMWServer
             if (body.isEmpty())
                 continue;
             const osg::Vec3f position = body.getRefData().getPosition().asVec3();
-            if (player.mLastCell != nullptr
-                && (player.mLastCell != body.getCell() || (position - player.mLastPosition).length() > 1024.f))
+            // Crossing between exterior cells isn't a teleport; a door, script or jump over a quarter cell is
+            const auto* lastCell = static_cast<const MWWorld::CellStore*>(player.mLastCell);
+            const MWWorld::CellStore* cell = body.getCell();
+            const bool walkedOutside = lastCell != nullptr && lastCell->isExterior() && cell->isExterior()
+                && lastCell->getCell()->getWorldSpace() == cell->getCell()->getWorldSpace();
+            if (lastCell != nullptr && ((lastCell != cell && !walkedOutside) || (position - player.mLastPosition).length() > 1024.f))
+            {
                 ++player.mTeleports;
+                Log(Debug::Info) << "Network: " << player.mName << " teleported to " << cell->getCell()->getId();
+            }
             player.mLastCell = body.getCell();
             player.mLastPosition = position;
         }
