@@ -50,6 +50,8 @@
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwmechanics/aisequence.hpp"
+#include "../openmw/mwmechanics/steering.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
@@ -1336,6 +1338,7 @@ namespace OMWServer
         DialogueCollector said;
         const bool started = dialogue.startDialogue(speaker, &said);
         player.mTalkingTo = started ? std::optional(refNum) : std::nullopt;
+        player.mTalkSince = ++mConversations;
         Log(Debug::Info) << "Network: " << player.mName << " talks to " << speaker.getCellRef().getRefId()
                          << (started ? "" : " (no answer)");
         send(connection,
@@ -1922,8 +1925,61 @@ namespace OMWServer
         }
     }
 
+    void NetServer::holdSpeakers()
+    {
+        // Each speaker's first talker
+        std::map<std::uint64_t, std::pair<ESM::RefNum, const Player*>> speakers;
+        for (const auto& [connection, player] : mPlayers)
+        {
+            if (!player.mTalkingTo)
+                continue;
+            auto [it, inserted] = speakers.try_emplace(refKey(*player.mTalkingTo), *player.mTalkingTo, &player);
+            if (!inserted && player.mTalkSince < it->second.second->mTalkSince)
+                it->second.second = &player;
+        }
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWBase::LuaManager& lua = *MWBase::Environment::get().getLuaManager();
+        // Nobody talks to these any more
+        for (auto it = mHeldSpeakers.begin(); it != mHeldSpeakers.end();)
+        {
+            if (speakers.contains(it->first))
+            {
+                ++it;
+                continue;
+            }
+            const MWWorld::Ptr speaker = worldModel.getPtr(it->second.first);
+            if (!speaker.isEmpty())
+            {
+                if (MWBase::LuaManager::ActorControls* controls = lua.getActorControls(speaker))
+                    controls->mDisableAI = it->second.second;
+            }
+            it = mHeldSpeakers.erase(it);
+        }
+        for (const auto& [key, held] : speakers)
+        {
+            const MWWorld::Ptr speaker = worldModel.getPtr(held.first);
+            const MWWorld::Ptr talker = mBodies.find(held.second->mBody);
+            if (speaker.isEmpty() || talker.isEmpty() || !speaker.getClass().isActor())
+                continue;
+            MWMechanics::CreatureStats& stats = speaker.getClass().getCreatureStats(speaker);
+            MWBase::LuaManager::ActorControls* controls = lua.getActorControls(speaker);
+            if (controls == nullptr || stats.getAiSequence().isInCombat() || stats.isDead())
+                continue;
+            if (mHeldSpeakers.try_emplace(key, held.first, controls->mDisableAI).second)
+                Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId() << " stops to talk with "
+                                 << held.second->mName;
+            controls->mDisableAI = true;
+            MWMechanics::Movement& movement = speaker.getClass().getMovementSettings(speaker);
+            movement.mPosition[0] = movement.mPosition[1] = 0;
+            // Face the talker, as the engine does for a greeting NPC
+            const osg::Vec3f dir = talker.getRefData().getPosition().asVec3() - speaker.getRefData().getPosition().asVec3();
+            MWMechanics::zTurn(speaker, std::atan2(dir.x(), dir.y()), osg::DegreesToRadians(5.f));
+        }
+    }
+
     void NetServer::applyInputs()
     {
+        holdSpeakers();
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         for (auto& [connection, player] : mPlayers)
         {

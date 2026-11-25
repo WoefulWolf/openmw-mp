@@ -169,6 +169,7 @@ namespace OMWServer
             std::vector<std::byte> mSavedCharacter;
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
+            std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
             std::vector<std::string> mNotices; // sent at the end of the tick
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             bool mStoryTested = false;
@@ -206,6 +207,8 @@ namespace OMWServer
         void syncStories();
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
+        // Speakers face the first player talking to them; released ones get their AI back
+        void holdSpeakers();
 
     public:
         /// Sounds and effects scripts played this tick, to players in earshot
@@ -226,6 +229,9 @@ namespace OMWServer
         Storage& mStorage;
         StoryServices mStories;
         std::uint32_t mTicksSinceCheckpoint = 0;
+        // NPCs held in conversation: whether their AI was off before
+        std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mHeldSpeakers;
+        std::uint64_t mConversations = 0;
         // Replies to list-or-delete logins, sent once on disk; then the connection closes
         struct Closing
         {

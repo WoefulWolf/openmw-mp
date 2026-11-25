@@ -195,6 +195,8 @@ int main(int argc, char** argv)
     int asked = 0;
     int answered = 0;
     std::size_t responsesHeard = 0;
+    std::optional<Protocol::DialogueAction> pendingAction; // --talk: the next step, after a pause
+    Clock::time_point pendingAt = start;
     const auto sendDialogue = [&](const Protocol::DialogueAction& action) {
         endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
     };
@@ -256,6 +258,16 @@ int main(int argc, char** argv)
                     static const char* const statuses[] = { "greets", "answers", "will not talk", "ends the conversation" };
                     std::printf("%s: speaker %u %s\n", name.c_str(), reply->mActor.mIndex,
                         reply->mStatus < 4 ? statuses[reply->mStatus] : "?");
+                    // Where the speaker stands and how far it's turned from facing this player
+                    for (const Protocol::ActorState& a : last.mActors)
+                    {
+                        if (actorKey(a.mRefNum) != actorKey(reply->mActor))
+                            continue;
+                        const float toMe = std::atan2(last.mPosition.mX - a.mPosition.mX, last.mPosition.mY - a.mPosition.mY);
+                        const float off = std::abs(std::remainder(toMe - a.mYaw, 6.2831853f)) * 57.29578f;
+                        std::printf("%s:   SPEAKER at (%.0f, %.0f), turned %.0f degrees from facing me\n", name.c_str(),
+                            a.mPosition.mX, a.mPosition.mY, off);
+                    }
                     for (const Protocol::DialogueReply::Response& response : reply->mResponses)
                     {
                         ++responsesHeard;
@@ -295,7 +307,8 @@ int main(int argc, char** argv)
                             next.mKind = Protocol::DialogueAction::sGoodbye;
                             std::printf("%s: says goodbye\n", name.c_str());
                         }
-                        sendDialogue(next);
+                        pendingAction = next;
+                        pendingAt = Clock::now() + std::chrono::seconds(2);
                     }
                 }
                 else if (const auto* info = std::get_if<Protocol::AccountInfo>(&message))
@@ -542,6 +555,11 @@ int main(int argc, char** argv)
         }
 
         const auto now = Clock::now();
+        if (pendingAction && now >= pendingAt)
+        {
+            sendDialogue(*pendingAction);
+            pendingAction.reset();
+        }
         if (juggler && joined && now >= nextDrop && (!dropSent || now - *dropSent > std::chrono::seconds(3)))
         {
             // Drop one unequipped thing; the partner picks it up and drops it back
@@ -664,6 +682,11 @@ int main(int argc, char** argv)
     if (talker)
         std::printf("%s: TALK heard %zu responses, asked %d topics, answered %d choices\n", name.c_str(),
             responsesHeard, asked, answered);
+    for (const Protocol::ActorState& a : last.mActors)
+    {
+        if (talker && talkTarget && actorKey(a.mRefNum) == actorKey(*talkTarget))
+            std::printf("%s: SPEAKER finally at (%.0f, %.0f)\n", name.c_str(), a.mPosition.mX, a.mPosition.mY);
+    }
     if (juggler)
         std::printf("%s: juggled %zu drops\n", name.c_str(), juggles);
     const float moved = std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY);
