@@ -2,10 +2,16 @@
 #define OPENMW_SERVER_STORY_H
 
 #include <cstdint>
+#include <map>
+#include <vector>
+
+#include <components/esm/formid.hpp>
+#include <components/esm/refid.hpp>
 
 #include "../openmw/mwdialogue/dialoguemanagerimp.hpp"
 #include "../openmw/mwdialogue/journalimp.hpp"
 #include "../openmw/mwscript/globalscripts.hpp"
+#include "../openmw/mwscript/locals.hpp"
 #include "../openmw/mwworld/globals.hpp"
 #include "../openmw/mwworld/ptr.hpp"
 
@@ -22,8 +28,8 @@ namespace ESM
 
 namespace OMWServer
 {
-    /// One character's journal, dialogue, globals and global scripts, using the engine's own classes.
-    /// The calendar stays the world's.
+    /// One character's journal, dialogue, globals, global scripts and object locals, using the
+    /// engine's own classes. The calendar stays the world's and is copied in each time it runs.
     class Story
     {
     public:
@@ -45,15 +51,24 @@ namespace OMWServer
         MWWorld::Globals& globals() { return mGlobals; }
         MWScript::GlobalScripts& scripts() { return mScripts; }
 
+        struct ObjectLocals
+        {
+            ESM::RefId mScript;
+            MWScript::Locals mLocals;
+        };
+        std::map<ESM::RefNum, ObjectLocals>& objectLocals() { return mObjectLocals; }
+
     private:
         MWDialogue::Journal mJournal;
         MWDialogue::DialogueManager mDialogue;
         MWWorld::Globals mGlobals;
         MWScript::GlobalScripts mScripts;
+        std::map<ESM::RefNum, ObjectLocals> mObjectLocals;
         bool mRead = false;
     };
 
-    /// While alive, scripts and dialogue act for this character
+    /// Swaps the character's story into the engine while it lives, so scripts and dialogue act
+    /// for it. Object locals are swapped in as they're touched.
     class StoryScope
     {
     public:
@@ -63,10 +78,15 @@ namespace OMWServer
         StoryScope(const StoryScope&) = delete;
         StoryScope& operator=(const StoryScope&) = delete;
 
+        /// Copied from the world's on first meeting. Scripts reaching objects by name do this.
+        void useLocals(const MWWorld::Ptr& object);
+
     private:
         MWBase::Environment& mEnvironment;
+        Story& mStory;
         MWBase::Journal* mJournal;
         MWBase::DialogueManager* mDialogue;
+        std::vector<ESM::RefNum> mSwapped;
     };
 }
 

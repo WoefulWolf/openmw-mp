@@ -46,6 +46,16 @@ namespace MWScript
         }
     }
 
+    namespace
+    {
+        std::function<void(const MWWorld::Ptr&)> sMemberLocalsHook;
+    }
+
+    void setMemberLocalsHook(std::function<void(const MWWorld::Ptr&)> hook)
+    {
+        sMemberLocalsHook = std::move(hook);
+    }
+
     const Locals& InterpreterContext::getMemberLocals(bool global, ESM::RefId& id) const
     {
         if (global)
@@ -59,6 +69,9 @@ namespace MWScript
             id = ptr.getClass().getScript(ptr);
 
             ptr.getRefData().setLocals(*MWBase::Environment::get().getESMStore()->get<ESM::Script>().find(id));
+
+            if (sMemberLocalsHook)
+                sMemberLocalsHook(ptr);
 
             return ptr.getRefData().getLocals();
         }
@@ -77,6 +90,9 @@ namespace MWScript
             id = ptr.getClass().getScript(ptr);
 
             ptr.getRefData().setLocals(*MWBase::Environment::get().getESMStore()->get<ESM::Script>().find(id));
+
+            if (sMemberLocalsHook)
+                sMemberLocalsHook(ptr);
 
             return ptr.getRefData().getLocals();
         }

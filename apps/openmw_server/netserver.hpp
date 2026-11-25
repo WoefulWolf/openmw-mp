@@ -85,6 +85,10 @@ namespace OMWServer
         /// Global scripts, once per character. Call where the engine runs them
         void runStories();
 
+        /// Runs each local script once per character in view, with that character's locals.
+        /// The activator goes first. Replaces the engine's local script run.
+        void runLocalScripts();
+
         /// Lingering bodies leave once their time is up; the character is kept
         void expireLingering();
 
@@ -240,6 +244,8 @@ namespace OMWServer
         // Closes every talker's window
         void endConversationsWith(const ESM::RefNum& speaker);
         std::uint64_t mConversations = 0;
+        // Refnum -> player id and ticks it still counts
+        std::map<std::uint64_t, std::pair<std::uint32_t, int>> mActivations;
         // Replies to list-or-delete logins, sent once on disk; then the connection closes
         struct Closing
         {

@@ -1,6 +1,7 @@
 #ifndef GAME_SCRIPT_INTERPRETERCONTEXT_H
 #define GAME_SCRIPT_INTERPRETERCONTEXT_H
 
+#include <functional>
 #include <memory>
 #include <stdexcept>
 
@@ -13,6 +14,9 @@
 
 namespace MWScript
 {
+    /// Multiplayer: called before "NPC".variable access, to swap in a character's copy
+    void setMemberLocalsHook(std::function<void(const MWWorld::Ptr&)> hook);
+
     class Locals;
 
     class MissingImplicitRefError : public std::runtime_error

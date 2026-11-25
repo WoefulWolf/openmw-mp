@@ -1,17 +1,27 @@
 #include "story.hpp"
 
+#include <algorithm>
 #include <array>
+#include <stdexcept>
+#include <utility>
 
 #include <components/esm/defs.hpp>
+#include <components/esm/fourcc.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/loadscpt.hpp>
+#include <components/esm3/locals.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/scriptmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwscript/interpretercontext.hpp"
+#include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/worldmodel.hpp"
 
 namespace OMWServer
 {
@@ -21,6 +31,9 @@ namespace OMWServer
         constexpr std::array<MWWorld::GlobalVariableName, 6> calendar{ MWWorld::Globals::sGameHour,
             MWWorld::Globals::sDaysPassed, MWWorld::Globals::sDay, MWWorld::Globals::sMonth, MWWorld::Globals::sYear,
             MWWorld::Globals::sTimeScale };
+
+        // RefNum, script, then the locals as vanilla saves an object's
+        constexpr std::uint32_t recordObjectLocals = ESM::fourCC("MPLC");
 
         // A nested scope would restore the wrong state
         bool sInScope = false;
@@ -47,6 +60,17 @@ namespace OMWServer
         mDialogue.write(writer, progress);
         mGlobals.write(writer, progress);
         mScripts.write(writer, progress);
+        for (const auto& [refNum, object] : mObjectLocals)
+        {
+            ESM::Locals locals;
+            if (!object.mLocals.write(locals, object.mScript))
+                continue;
+            writer.startRecord(recordObjectLocals);
+            writer.writeFormId(refNum, true, "FRMR");
+            writer.writeHNRefId("SCRI", object.mScript);
+            locals.save(writer);
+            writer.endRecord(recordObjectLocals);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -60,6 +84,21 @@ namespace OMWServer
             case ESM::REC_DIAS:
                 mDialogue.readRecord(reader, type);
                 break;
+            case recordObjectLocals:
+            {
+                ESM::RefNum refNum = reader.getFormId(true, "FRMR");
+                const ESM::RefId script = reader.getHNRefId("SCRI");
+                ESM::Locals locals;
+                locals.load(reader);
+                // Drop locals whose content file or script is gone
+                if (!reader.applyContentFileMapping(refNum)
+                    || MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(script) == nullptr)
+                    break;
+                ObjectLocals& object = mObjectLocals[refNum];
+                object.mScript = script;
+                object.mLocals.read(locals, script);
+                break;
+            }
             default:
                 if (!mGlobals.readRecord(reader, type) && !mScripts.readRecord(reader, type))
                     return false;
@@ -70,6 +109,7 @@ namespace OMWServer
 
     StoryScope::StoryScope(MWBase::Environment& environment, Story& story, const MWWorld::Ptr& body)
         : mEnvironment(environment)
+        , mStory(story)
         , mJournal(environment.getJournal())
         , mDialogue(environment.getDialogueManager())
     {
@@ -89,10 +129,45 @@ namespace OMWServer
         mEnvironment.setJournal(story.journal());
         mEnvironment.setDialogueManager(story.dialogue());
         MWMechanics::setPlayerContext(body);
+        MWScript::setMemberLocalsHook([this](const MWWorld::Ptr& object) { useLocals(object); });
+    }
+
+    void StoryScope::useLocals(const MWWorld::Ptr& object)
+    {
+        if (object.isEmpty() || object.mRef->isDeleted())
+            return;
+        const ESM::RefId& script = object.getClass().getScript(object);
+        if (script.empty())
+            return;
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        if (!refNum.isSet() || std::find(mSwapped.begin(), mSwapped.end(), refNum) != mSwapped.end())
+            return;
+        const ESM::Script* record = mEnvironment.getESMStore()->get<ESM::Script>().search(script);
+        if (record == nullptr)
+            return;
+        object.getRefData().setLocals(*record); // The world's, if not yet made
+        Story::ObjectLocals& copy = mStory.objectLocals()[refNum];
+        if (copy.mScript != script)
+        {
+            // First meeting or the script changed: start from the world's
+            copy.mScript = script;
+            copy.mLocals = object.getRefData().getLocals();
+        }
+        std::swap(copy.mLocals, object.getRefData().getLocals());
+        mSwapped.push_back(refNum);
     }
 
     StoryScope::~StoryScope()
     {
+        MWScript::setMemberLocalsHook({});
+        MWWorld::WorldModel& worldModel = *mEnvironment.getWorldModel();
+        for (const ESM::RefNum& refNum : mSwapped)
+        {
+            const MWWorld::Ptr object = worldModel.getPtr(refNum);
+            const auto copy = mStory.objectLocals().find(refNum);
+            if (!object.isEmpty() && copy != mStory.objectLocals().end())
+                std::swap(copy->second.mLocals, object.getRefData().getLocals());
+        }
         MWMechanics::setPlayerContext(MWWorld::Ptr());
         mEnvironment.setDialogueManager(*mDialogue);
         mEnvironment.setJournal(*mJournal);

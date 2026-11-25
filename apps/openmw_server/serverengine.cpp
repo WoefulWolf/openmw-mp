@@ -414,7 +414,10 @@ namespace OMWServer
                 {
                     if (mWorld->getScriptsEnabled())
                     {
-                        executeLocalScripts();
+                        if (mNetServer)
+                            mNetServer->runLocalScripts(); // per character
+                        else
+                            executeLocalScripts();
                         mScriptManager->getGlobalScripts().run();
                         if (mNetServer)
                             mNetServer->runStories();

@@ -54,6 +54,9 @@
 #include "../openmw/mwmechanics/steering.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
+#include "../openmw/mwworld/localscripts.hpp"
+#include "../openmw/mwscript/interpretercontext.hpp"
+#include "../openmw/mwbase/scriptmanager.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
@@ -1171,6 +1174,7 @@ namespace OMWServer
         if (container)
         {
             Log(Debug::Info) << "Network: " << player.mName << " opens " << target.getCellRef().getRefId();
+            mActivations[refKey(target.getCellRef().getRefNum())] = { player.mId, 60 };
             // The engine runs scripts and traps; we open the container window
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
             const auto found = std::find_if(mPlayers.begin(), mPlayers.end(),
@@ -1181,6 +1185,7 @@ namespace OMWServer
         }
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
         player.mTouchedCells.insert(target.getCell());
+        mActivations[refKey(target.getCellRef().getRefNum())] = { player.mId, 60 };
         if (target.getType() == ESM::Book::sRecordId)
         {
             // Reading needs a screen: take it instead
@@ -1340,6 +1345,7 @@ namespace OMWServer
             return;
         }
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        scope.useLocals(speaker);
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         if (player.mTalkingTo)
             dialogue.goodbyeSelected(); // a new conversation ends the one before
@@ -1364,6 +1370,8 @@ namespace OMWServer
         const MWWorld::Ptr speaker = speakerFor(player, refNum, 2.f);
         NoticeCapture notices(player.mNotices);
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        if (!speaker.isEmpty())
+            scope.useLocals(speaker);
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         DialogueCollector said;
         if (speaker.isEmpty() || action.mKind == Protocol::DialogueAction::sGoodbye)
@@ -1546,6 +1554,8 @@ namespace OMWServer
 
     void NetServer::leaveWorld(const Player& player, const std::string& reason)
     {
+        if (player.mStory && player.mWelcomed)
+            logStory(player);
         // Saved in savegame form; a load queued after this commit sees it
         try
         {
@@ -1593,6 +1603,95 @@ namespace OMWServer
             run(lingering.mPlayer);
     }
 
+    void NetServer::runLocalScripts()
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWBase::ScriptManager& scripts = *MWBase::Environment::get().getScriptManager();
+
+        // Gathered first: a script can add or remove others while it runs.
+        std::vector<std::pair<ESM::RefId, ESM::RefNum>> objects;
+        MWWorld::LocalScripts& localScripts = world.getLocalScripts();
+        localScripts.startIteration();
+        std::pair<ESM::RefId, MWWorld::Ptr> script;
+        while (localScripts.getNext(script))
+        {
+            const ESM::RefNum refNum = script.second.getCellRef().getRefNum();
+            if (refNum.isSet())
+                objects.emplace_back(script.first, refNum);
+        }
+
+        std::vector<Player*> characters;
+        for (const auto& [scriptId, refNum] : objects)
+        {
+            const MWWorld::Ptr object = worldModel.getPtr(refNum);
+            if (object.isEmpty() || object.getCell() == nullptr)
+                continue;
+            // Characters in view, the activator first
+            characters.clear();
+            const auto activation = mActivations.find(refKey(refNum));
+            for (auto& [connection, player] : mPlayers)
+            {
+                if (!player.mWelcomed || !player.mStory)
+                    continue;
+                const MWWorld::Ptr body = mBodies.find(player.mBody);
+                if (body.isEmpty() || !inView(*object.getCell(), body, mBodies.gridCenter(player.mBody)))
+                    continue;
+                if (activation != mActivations.end() && activation->second.first == player.mId)
+                    characters.insert(characters.begin(), &player);
+                else
+                    characters.push_back(&player);
+            }
+            if (characters.empty())
+                continue; // nobody's: it waits, as in an inactive cell
+
+            // Every character's run of the script sees a death, not only the first
+            bool died = false;
+            bool murdered = false;
+            if (object.getClass().isActor())
+            {
+                const MWMechanics::CreatureStats& stats = object.getClass().getCreatureStats(object);
+                died = stats.hasDied();
+                murdered = stats.hasBeenMurdered();
+            }
+            for (Player* player : characters)
+            {
+                const MWWorld::Ptr current = worldModel.getPtr(refNum); // a run before may have moved it
+                const MWWorld::Ptr body = mBodies.find(player->mBody);
+                if (current.isEmpty() || body.isEmpty() || current.getClass().getScript(current) != scriptId)
+                    break;
+                if (current.getClass().isActor())
+                {
+                    MWMechanics::CreatureStats& stats = current.getClass().getCreatureStats(current);
+                    if (died)
+                        stats.notifyDied();
+                    if (murdered)
+                        stats.notifyMurder();
+                }
+                try
+                {
+                    NoticeCapture notices(player->mNotices);
+                    StoryScope scope(mStories.mEnvironment, *player->mStory, body);
+                    scope.useLocals(current);
+                    MWScript::InterpreterContext context(&current.getRefData().getLocals(), current);
+                    scripts.run(scriptId, context);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Story: " << player->mName << "'s run of " << scriptId << " on "
+                                      << current.getCellRef().getRefId() << ": " << e.what();
+                }
+            }
+        }
+        for (auto it = mActivations.begin(); it != mActivations.end();)
+        {
+            if (--it->second.second <= 0)
+                it = mActivations.erase(it);
+            else
+                ++it;
+        }
+    }
+
     void NetServer::logStory(const Player& player)
     {
         std::string quests;
@@ -1607,10 +1706,30 @@ namespace OMWServer
             ++running;
             runningNames += (runningNames.empty() ? "" : ", ") + id.toDebugString();
         }
+        // A few NPC locals copies with first values, for checking by eye
+        std::string copies;
+        std::size_t shown = 0;
+        for (const auto& [refNum, object] : player.mStory->objectLocals())
+        {
+            if (object.mLocals.mShorts.empty() && object.mLocals.mLongs.empty() && object.mLocals.mFloats.empty())
+                continue;
+            if (shown++ == 8)
+            {
+                copies += ", ...";
+                break;
+            }
+            std::string values;
+            for (const auto value : object.mLocals.mShorts)
+                values += (values.empty() ? "" : " ") + std::to_string(value);
+            for (const auto value : object.mLocals.mLongs)
+                values += (values.empty() ? "" : " ") + std::to_string(value);
+            copies += (shown == 1 ? ": " : ", ") + object.mScript.toDebugString() + "(" + values + ")";
+        }
         Log(Debug::Info) << "Story: " << player.mName << " has " << player.mStory->journal().getEntries().size()
                          << " journal entries, quests: " << (quests.empty() ? "none" : quests) << "; chargenstate "
                          << player.mStory->globals()[MWWorld::Globals::sCharGenState].getInteger() << "; "
-                         << running << " global scripts running (" << runningNames << ")";
+                         << running << " global scripts running (" << runningNames << "); "
+                         << player.mStory->objectLocals().size() << " NPC script copies" << copies;
     }
 
     void NetServer::expireLingering()
