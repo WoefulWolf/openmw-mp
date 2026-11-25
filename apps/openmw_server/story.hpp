@@ -5,7 +5,7 @@
 #include <map>
 #include <vector>
 
-#include <components/esm/formid.hpp>
+#include <components/esm3/refnum.hpp>
 #include <components/esm/refid.hpp>
 
 #include "../openmw/mwdialogue/dialoguemanagerimp.hpp"

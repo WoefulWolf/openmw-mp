@@ -1,10 +1,14 @@
 #ifndef OPENMW_MWMECHANICS_ACTORUTIL_H
 #define OPENMW_MWMECHANICS_ACTORUTIL_H
 
+#include <memory>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include <osg/Vec3f>
 
+#include <components/esm3/refnum.hpp>
 #include <components/esm/refid.hpp>
 
 namespace MWWorld
@@ -18,6 +22,12 @@ namespace MWMechanics
 
     /// Multiplayer: getPlayer() returns this actor, followed by RefNum; empty Ptr clears it
     void setPlayerContext(const MWWorld::Ptr& actor);
+
+    /// Multiplayer: RefNum pairs in different phases; read by physics threads too
+    using ApartPairs = std::set<std::pair<ESM::RefNum, ESM::RefNum>>;
+    void setApart(std::shared_ptr<const ApartPairs> pairs);
+    bool anyApart();
+    bool areApart(const MWWorld::Ptr& a, const MWWorld::Ptr& b);
 
     /// The local player or a remote player
     bool isPlayerControlled(const MWWorld::Ptr& actor);

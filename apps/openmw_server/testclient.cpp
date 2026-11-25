@@ -55,6 +55,8 @@ int main(int argc, char** argv)
     std::vector<std::string> talkOrder;
     std::optional<std::chrono::steady_clock::time_point> consoleWait;
     std::uint32_t watchActor = 0; // --watch-actor: count the snapshots this content actor is in
+    std::string consoleLine; // --console: run as this character 2 s after joining
+    bool consoleSent = false;
     std::size_t watchSeen = 0;
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
@@ -110,6 +112,8 @@ int main(int argc, char** argv)
                 if (!step.empty())
                     talkOrder.push_back(step);
         }
+        else if (key == "--console")
+            consoleLine = value;
         else if (key == "--watch-actor")
             watchActor = static_cast<std::uint32_t>(std::stoul(value));
         else if (key == "--observe")
@@ -237,8 +241,9 @@ int main(int argc, char** argv)
     // Last told state, for a test that kills the server: nothing told may be lost
     const auto reportLast = [&] {
         if (joined)
-            std::printf("%s: LAST at (%.1f, %.1f, %.1f) tick %u, told inventory: %s\n", name.c_str(),
-                last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ, last.mTick, describe(told).c_str());
+            std::printf("%s: LAST at (%.1f, %.1f, %.1f) tick %u, health %.0f of %.0f, fatigue %.0f of %.0f, told inventory: %s\n",
+                name.c_str(), last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ, last.mTick, last.mStats.mHealth,
+                last.mStats.mHealthBase, last.mStats.mFatigue, last.mStats.mFatigueBase, describe(told).c_str());
     };
     std::vector<Net::Event> events;
 
@@ -707,6 +712,13 @@ int main(int argc, char** argv)
                 consoleWait.reset();
                 talkOrder.erase(talkOrder.begin());
             }
+        }
+        if (joined && !consoleLine.empty() && !consoleSent && now - start > std::chrono::seconds(4))
+        {
+            endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ consoleLine })),
+                Net::Delivery::Reliable);
+            std::printf("%s: runs %s\n", name.c_str(), consoleLine.c_str());
+            consoleSent = true;
         }
         if (pendingAction && now >= pendingAt)
         {

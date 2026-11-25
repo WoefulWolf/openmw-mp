@@ -51,6 +51,8 @@ namespace MWPhysics
             {
                 if (isActor(colObj0Wrap->getCollisionObject()) && isActor(colObj1Wrap->getCollisionObject()))
                     return 0.0;
+                if (areApart(colObj0Wrap->getCollisionObject(), colObj1Wrap->getCollisionObject()))
+                    return 0.0;
                 // ignore overlap if we're moving in the same direction as it would push us out (don't change this to
                 // >=, that would break detection when not moving)
                 if (contact.m_normalWorldOnB.dot(mVelocity) > 0.0)

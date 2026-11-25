@@ -1680,7 +1680,7 @@ namespace MWMechanics
         CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
 
         // Don't add duplicate packages nor add packages to dead actors.
-        if (stats.isDead() || stats.getAiSequence().isInCombat(target))
+        if (stats.isDead() || stats.getAiSequence().isInCombat(target) || areApart(ptr, target))
             return;
 
         // The target is somehow the same as the actor. Early-out.

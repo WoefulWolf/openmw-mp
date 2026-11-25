@@ -262,6 +262,8 @@ namespace OMWServer
         std::vector<Closing> mClosing;
         // Original enabled state of story-toggled objects; saved with the world
         std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mPhaseBaseline;
+        // Body and object pairs kept apart by phase, as last given to the engine
+        std::set<std::pair<ESM::RefNum, ESM::RefNum>> mApart;
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
         std::uint32_t mTicksSinceCommit = 0;
         std::set<MWWorld::CellStore*> mActiveCells; // as of the last tick

@@ -710,7 +710,7 @@ namespace MWMechanics
 
         for (MWWorld::Ptr& target : targets)
         {
-            if (actor == target || target.getClass().getCreatureStats(target).isDead())
+            if (actor == target || target.getClass().getCreatureStats(target).isDead() || areApart(actor, target))
                 continue;
 
             const float dist = getDistanceToBounds(actor, target);

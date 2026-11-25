@@ -50,6 +50,7 @@
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
 #include "../openmw/mwmechanics/steering.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
@@ -1788,6 +1789,34 @@ namespace OMWServer
         if (changed > 0)
             Log(Debug::Info) << "Phases: " << changed << " objects enabled or disabled in the world for the "
                              << stories.size() << " characters in it";
+
+        // A body and what's outside its character's phase pass through and can't fight each other
+        std::set<std::pair<ESM::RefNum, ESM::RefNum>> apart;
+        const auto separate = [&](const Player& player) {
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty() || !player.mStory)
+                return;
+            const ESM::RefNum bodyRefNum = body.getCellRef().getRefNum();
+            for (const auto& [key, entry] : mPhaseBaseline)
+            {
+                const MWWorld::Ptr object = worldModel.getPtr(entry.first);
+                if (object.isEmpty() || !object.isInCell() || !object.getRefData().isEnabled() || visibleFor(player, object))
+                    continue;
+                apart.emplace(bodyRefNum, entry.first);
+                apart.emplace(entry.first, bodyRefNum);
+            }
+        };
+        for (const auto& [connection, player] : mPlayers)
+            if (player.mWelcomed)
+                separate(player);
+        for (const auto& [key, lingering] : mLingering)
+            separate(lingering.mPlayer);
+        if (apart != mApart)
+        {
+            Log(Debug::Info) << "Phases: " << apart.size() / 2 << " bodies and objects are apart";
+            mApart = apart;
+            MWMechanics::setApart(std::make_shared<const MWMechanics::ApartPairs>(std::move(apart)));
+        }
     }
 
     bool NetServer::visibleFor(const Player& player, const MWWorld::Ptr& object) const

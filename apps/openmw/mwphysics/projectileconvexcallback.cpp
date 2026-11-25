@@ -3,6 +3,7 @@
 #include "collisiontype.hpp"
 #include "projectile.hpp"
 #include "projectileconvexcallback.hpp"
+#include "ptrholder.hpp"
 
 namespace MWPhysics
 {
@@ -16,6 +17,10 @@ namespace MWPhysics
 
         // don't hit the projectile
         if (hitObject == mMe)
+            return 1.f;
+
+        // nor what is in another phase
+        if (areApart(mCaster, hitObject))
             return 1.f;
 
         btCollisionWorld::ClosestConvexResultCallback::addSingleResult(result, normalInWorldSpace);

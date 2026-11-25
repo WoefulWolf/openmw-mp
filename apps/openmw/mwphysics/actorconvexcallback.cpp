@@ -6,6 +6,7 @@
 #include <components/misc/convert.hpp>
 
 #include "projectile.hpp"
+#include "ptrholder.hpp"
 
 namespace MWPhysics
 {
@@ -30,6 +31,9 @@ namespace MWPhysics
         btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace)
     {
         if (convexResult.m_hitCollisionObject == mMe)
+            return 1;
+
+        if (areApart(mMe, convexResult.m_hitCollisionObject))
             return 1;
 
         // override data for actor-actor collisions

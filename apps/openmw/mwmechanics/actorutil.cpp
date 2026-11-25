@@ -12,6 +12,8 @@
 #include "../mwworld/player.hpp"
 #include "../mwworld/worldmodel.hpp"
 
+#include <atomic>
+#include <mutex>
 #include <optional>
 
 #include "../mwmechanics/creaturestats.hpp"
@@ -35,6 +37,40 @@ namespace MWMechanics
                 return actor;
         }
         return MWBase::Environment::get().getWorld()->getPlayerPtr();
+    }
+
+    namespace
+    {
+        std::atomic<bool> sAnyApart{ false };
+        std::mutex sApartMutex;
+        std::shared_ptr<const ApartPairs> sApart;
+    }
+
+    void setApart(std::shared_ptr<const ApartPairs> pairs)
+    {
+        const bool any = pairs && !pairs->empty();
+        {
+            std::lock_guard lock(sApartMutex);
+            sApart = std::move(pairs);
+        }
+        sAnyApart.store(any, std::memory_order_release);
+    }
+
+    bool anyApart()
+    {
+        return sAnyApart.load(std::memory_order_acquire);
+    }
+
+    bool areApart(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+    {
+        if (!anyApart() || a.isEmpty() || b.isEmpty())
+            return false;
+        std::shared_ptr<const ApartPairs> pairs;
+        {
+            std::lock_guard lock(sApartMutex);
+            pairs = sApart;
+        }
+        return pairs && pairs->contains({ a.getCellRef().getRefNum(), b.getCellRef().getRefNum() });
     }
 
     void setPlayerContext(const MWWorld::Ptr& actor)

@@ -10,9 +10,15 @@
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 
 #include "../mwworld/ptr.hpp"
+#include "../mwmechanics/actorutil.hpp"
 
 namespace MWPhysics
 {
+    class PtrHolder;
+
+    /// In different phases (see MWMechanics::setApart)
+    inline bool areApart(const btCollisionObject* a, const btCollisionObject* b);
+
     class PtrHolder
     {
     public:
@@ -58,6 +64,20 @@ namespace MWPhysics
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;
     };
+}
+
+namespace MWPhysics
+{
+    inline bool areApart(const btCollisionObject* a, const btCollisionObject* b)
+    {
+        if (!MWMechanics::anyApart() || a == nullptr || b == nullptr)
+            return false;
+        const auto* holderA = static_cast<const PtrHolder*>(a->getUserPointer());
+        const auto* holderB = static_cast<const PtrHolder*>(b->getUserPointer());
+        if (holderA == nullptr || holderB == nullptr)
+            return false;
+        return MWMechanics::areApart(holderA->getPtr(), holderB->getPtr());
+    }
 }
 
 #endif
