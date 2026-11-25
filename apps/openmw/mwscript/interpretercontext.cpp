@@ -56,6 +56,21 @@ namespace MWScript
         sMemberLocalsHook = std::move(hook);
     }
 
+    namespace
+    {
+        PhaseHook* sPhaseHook = nullptr;
+    }
+
+    void setPhaseHook(PhaseHook* hook)
+    {
+        sPhaseHook = hook;
+    }
+
+    PhaseHook* getPhaseHook()
+    {
+        return sPhaseHook;
+    }
+
     const Locals& InterpreterContext::getMemberLocals(bool global, ESM::RefId& id) const
     {
         if (global)

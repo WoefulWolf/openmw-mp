@@ -35,6 +35,9 @@ namespace OMWServer
         // RefNum, script, then the locals as vanilla saves an object's
         constexpr std::uint32_t recordObjectLocals = ESM::fourCC("MPLC");
 
+        // RefNum and enabled
+        constexpr std::uint32_t recordPhase = ESM::fourCC("MPPH");
+
         // A nested scope would restore the wrong state
         bool sInScope = false;
     }
@@ -71,6 +74,13 @@ namespace OMWServer
             locals.save(writer);
             writer.endRecord(recordObjectLocals);
         }
+        for (const auto& [refNum, enabled] : mPhase)
+        {
+            writer.startRecord(recordPhase);
+            writer.writeFormId(refNum, true, "FRMR");
+            writer.writeHNT("ENAB", static_cast<std::int32_t>(enabled ? 1 : 0));
+            writer.endRecord(recordPhase);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -99,6 +109,15 @@ namespace OMWServer
                 object.mLocals.read(locals, script);
                 break;
             }
+            case recordPhase:
+            {
+                ESM::RefNum refNum = reader.getFormId(true, "FRMR");
+                std::int32_t enabled = 1;
+                reader.getHNT(enabled, "ENAB");
+                if (reader.applyContentFileMapping(refNum))
+                    mPhase[refNum] = enabled != 0;
+                break;
+            }
             default:
                 if (!mGlobals.readRecord(reader, type) && !mScripts.readRecord(reader, type))
                     return false;
@@ -110,6 +129,7 @@ namespace OMWServer
     StoryScope::StoryScope(MWBase::Environment& environment, Story& story, const MWWorld::Ptr& body)
         : mEnvironment(environment)
         , mStory(story)
+        , mPhase(story)
         , mJournal(environment.getJournal())
         , mDialogue(environment.getDialogueManager())
     {
@@ -130,6 +150,24 @@ namespace OMWServer
         mEnvironment.setDialogueManager(story.dialogue());
         MWMechanics::setPlayerContext(body);
         MWScript::setMemberLocalsHook([this](const MWWorld::Ptr& object) { useLocals(object); });
+        MWScript::setPhaseHook(&mPhase);
+    }
+
+    bool StoryScope::Phase::setEnabled(const MWWorld::Ptr& object, bool enabled)
+    {
+        // Content objects only; what a story spawns belongs to the world
+        if (object.isEmpty() || !object.isInCell() || !object.getCellRef().getRefNum().hasContentFile())
+            return false;
+        mStory.phase()[object.getCellRef().getRefNum()] = enabled;
+        return true;
+    }
+
+    int StoryScope::Phase::isEnabled(const MWWorld::Ptr& object) const
+    {
+        if (object.isEmpty())
+            return -1;
+        const auto found = mStory.phase().find(object.getCellRef().getRefNum());
+        return found == mStory.phase().end() ? -1 : (found->second ? 1 : 0);
     }
 
     void StoryScope::useLocals(const MWWorld::Ptr& object)
@@ -159,6 +197,7 @@ namespace OMWServer
 
     StoryScope::~StoryScope()
     {
+        MWScript::setPhaseHook(nullptr);
         MWScript::setMemberLocalsHook({});
         MWWorld::WorldModel& worldModel = *mEnvironment.getWorldModel();
         for (const ESM::RefNum& refNum : mSwapped)

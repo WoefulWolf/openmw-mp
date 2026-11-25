@@ -67,6 +67,9 @@ namespace OMWMp
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
+        void applyPhase();
+        std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
+        int mFramesSincePhase = 0;
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();
         void sendDrop(const MWWorld::Ptr& dropped);

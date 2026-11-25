@@ -42,6 +42,7 @@ namespace Multiplayer::Protocol
             DialogueReply = 118,
             Notice = 119,
             JournalState = 120,
+            PhaseState = 121,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -233,6 +234,17 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Notice));
                 w.writeString(m.mText);
+            }
+
+            void operator()(const PhaseState& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PhaseState));
+                w.write(static_cast<std::uint32_t>(m.mObjects.size()));
+                for (const auto& [refNum, enabled] : m.mObjects)
+                {
+                    writeRefNum(w, refNum);
+                    w.write(enabled);
+                }
             }
 
             void operator()(const JournalState& m) const
@@ -693,6 +705,21 @@ namespace Multiplayer::Protocol
             case Type::Notice:
                 result = Notice{ r.readString(maxReasonLength) };
                 break;
+            case Type::PhaseState:
+            {
+                PhaseState m;
+                const std::size_t count = r.read<std::uint32_t>();
+                if (count > maxPhaseObjects)
+                    throw DecodeError("too many phase objects");
+                m.mObjects.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                {
+                    const RefNum refNum = readRefNum(r);
+                    m.mObjects.emplace_back(refNum, r.read<std::uint8_t>());
+                }
+                result = std::move(m);
+                break;
+            }
             case Type::JournalState:
                 result = JournalState{ r.readBlob(maxJournalBytes) };
                 break;

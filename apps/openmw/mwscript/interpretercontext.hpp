@@ -17,6 +17,21 @@ namespace MWScript
     /// Multiplayer: called before "NPC".variable access, to swap in a character's copy
     void setMemberLocalsHook(std::function<void(const MWWorld::Ptr&)> hook);
 
+    /// Multiplayer: one character's view of enabled objects (its phase)
+    class PhaseHook
+    {
+    public:
+        virtual ~PhaseHook() = default;
+
+        /// True if it took the change; the world's object stays as is
+        virtual bool setEnabled(const MWWorld::Ptr& object, bool enabled) = 0;
+
+        /// -1 if the phase has nothing to say about it
+        virtual int isEnabled(const MWWorld::Ptr& object) const = 0;
+    };
+    void setPhaseHook(PhaseHook* hook);
+    PhaseHook* getPhaseHook();
+
     class Locals;
 
     class MissingImplicitRefError : public std::runtime_error

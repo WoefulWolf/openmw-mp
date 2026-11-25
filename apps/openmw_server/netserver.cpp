@@ -291,6 +291,21 @@ namespace OMWServer
         const std::vector<std::string>& contentFiles = MWBase::Environment::get().getWorld()->getContentFiles();
         if (const auto time = mStorage.loadNow("world", "time"))
             OMWServer::restoreWorld(*time, contentFiles);
+        if (const auto baseline = mStorage.loadNow("world", "phase baseline"))
+        {
+            for (std::size_t at = 0; at + 9 <= baseline->size(); at += 9)
+            {
+                ESM::RefNum refNum;
+                std::uint32_t contentFile = 0;
+                for (int i = 0; i < 4; ++i)
+                {
+                    refNum.mIndex |= std::to_integer<std::uint32_t>((*baseline)[at + i]) << (8 * i);
+                    contentFile |= std::to_integer<std::uint32_t>((*baseline)[at + 4 + i]) << (8 * i);
+                }
+                refNum.mContentFile = static_cast<std::int32_t>(contentFile);
+                mPhaseBaseline[refKey(refNum)] = { refNum, (*baseline)[at + 8] != std::byte{ 0 } };
+            }
+        }
 
         // Read as the engine reads a save's cells; an active cell (the engine player's) is left alone
         const auto start = std::chrono::steady_clock::now();
@@ -413,6 +428,17 @@ namespace OMWServer
             data[4 + i] = static_cast<std::byte>((static_cast<std::uint32_t>(last.mContentFile) >> (8 * i)) & 0xff);
         }
         writes.push_back(Storage::Write{ "world", "last generated reference", std::move(data) });
+        std::vector<std::byte> baseline;
+        for (const auto& [key, entry] : mPhaseBaseline)
+        {
+            for (int i = 0; i < 4; ++i)
+                baseline.push_back(static_cast<std::byte>((entry.first.mIndex >> (8 * i)) & 0xff));
+            for (int i = 0; i < 4; ++i)
+                baseline.push_back(
+                    static_cast<std::byte>((static_cast<std::uint32_t>(entry.first.mContentFile) >> (8 * i)) & 0xff));
+            baseline.push_back(static_cast<std::byte>(entry.second ? 1 : 0));
+        }
+        writes.push_back(Storage::Write{ "world", "phase baseline", std::move(baseline) });
         writes.push_back(Storage::Write{ "world", "time", encodeWorld(MWBase::Environment::get().getWorld()->getContentFiles()) });
         return mStorage.commit(std::move(writes));
     }
@@ -1165,7 +1191,8 @@ namespace OMWServer
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         const MWWorld::Ptr target = MWBase::Environment::get().getWorldModel()->getPtr(
             ESM::RefNum{ activate.mTarget.mIndex, activate.mTarget.mContentFile });
-        if (body.isEmpty() || target.isEmpty() || !target.isInCell() || !target.getRefData().isEnabled())
+        if (body.isEmpty() || target.isEmpty() || !target.isInCell() || !target.getRefData().isEnabled()
+            || !visibleFor(player, target))
             return;
 
         // Same worldspace and in reach
@@ -1259,7 +1286,7 @@ namespace OMWServer
             return; // only the container the player opened
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         const MWWorld::Ptr container = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
-        if (body.isEmpty() || container.isEmpty() || !container.isInCell()
+        if (body.isEmpty() || container.isEmpty() || !container.isInCell() || !visibleFor(player, container)
             || container.getCell()->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace())
             return;
         const float reach = MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack;
@@ -1327,6 +1354,7 @@ namespace OMWServer
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         const MWWorld::Ptr speaker = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
         if (body.isEmpty() || speaker.isEmpty() || !speaker.isInCell() || !speaker.getRefData().isEnabled()
+            || !visibleFor(player, speaker)
             || !speaker.getClass().isActor() || mBodies.isBody(refNum)
             || speaker.getClass().getCreatureStats(speaker).isDead()
             || body.getClass().getCreatureStats(body).isDead()
@@ -1697,6 +1725,7 @@ namespace OMWServer
                 }
             }
         }
+        reconcilePhases();
         for (auto it = mActivations.begin(); it != mActivations.end();)
         {
             if (--it->second.second <= 0)
@@ -1704,6 +1733,76 @@ namespace OMWServer
             else
                 ++it;
         }
+    }
+
+    void NetServer::reconcilePhases()
+    {
+        // Phases of the characters in the world count
+        std::vector<const Story*> stories;
+        for (const auto& [connection, player] : mPlayers)
+            if (player.mStory && player.mWelcomed)
+                stories.push_back(player.mStory.get());
+        for (const auto& [key, lingering] : mLingering)
+            if (lingering.mPlayer.mStory)
+                stories.push_back(lingering.mPlayer.mStory.get());
+
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+
+        // Note each story-touched object's original state the first time
+        for (const Story* story : stories)
+        {
+            for (const auto& [refNum, enabled] : story->phase())
+            {
+                const std::uint64_t key = refKey(refNum);
+                if (mPhaseBaseline.contains(key))
+                    continue;
+                const MWWorld::Ptr object = worldModel.getPtr(refNum);
+                if (!object.isEmpty() && object.isInCell())
+                    mPhaseBaseline.emplace(key, std::make_pair(refNum, object.getRefData().isEnabled()));
+            }
+        }
+        std::size_t changed = 0;
+        // In the world if a present character sees it (its phase or the original); nobody: original
+        for (const auto& [key, entry] : mPhaseBaseline)
+        {
+            bool enabled = stories.empty() ? entry.second : false;
+            for (const Story* story : stories)
+            {
+                const auto found = story->phase().find(entry.first);
+                if (found == story->phase().end() ? entry.second : found->second)
+                {
+                    enabled = true;
+                    break;
+                }
+            }
+            const MWWorld::Ptr object = worldModel.getPtr(entry.first);
+            if (object.isEmpty() || !object.isInCell() || object.getRefData().isEnabled() == enabled)
+                continue;
+            if (enabled)
+                world.enable(object);
+            else
+                world.disable(object);
+            ++changed;
+        }
+        if (changed > 0)
+            Log(Debug::Info) << "Phases: " << changed << " objects enabled or disabled in the world for the "
+                             << stories.size() << " characters in it";
+    }
+
+    bool NetServer::visibleFor(const Player& player, const MWWorld::Ptr& object) const
+    {
+        if (object.isEmpty())
+            return false;
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        if (player.mStory)
+        {
+            if (const auto found = player.mStory->phase().find(refNum); found != player.mStory->phase().end())
+                return found->second;
+        }
+        if (const auto baseline = mPhaseBaseline.find(refKey(refNum)); baseline != mPhaseBaseline.end())
+            return baseline->second.second;
+        return object.getRefData().isEnabled();
     }
 
     void NetServer::logStory(const Player& player)
@@ -1970,6 +2069,22 @@ namespace OMWServer
                 send(connection, Protocol::Notice{ std::move(notice) }, Net::Delivery::Reliable);
             }
             player.mNotices.clear();
+            std::uint64_t phaseSummary = player.mStory->phase().size();
+            for (const auto& [refNum, enabled] : player.mStory->phase())
+                phaseSummary = phaseSummary * 1000003 + refKey(refNum) * 2 + (enabled ? 1 : 0);
+            if (player.mSentPhase != phaseSummary)
+            {
+                player.mSentPhase = phaseSummary;
+                Protocol::PhaseState phase;
+                for (const auto& [refNum, enabled] : player.mStory->phase())
+                {
+                    if (phase.mObjects.size() >= Protocol::maxPhaseObjects)
+                        break;
+                    phase.mObjects.emplace_back(
+                        Protocol::RefNum{ refNum.mIndex, refNum.mContentFile }, static_cast<std::uint8_t>(enabled));
+                }
+                send(connection, phase, Net::Delivery::Reliable);
+            }
             // In savegame form
             const std::uint64_t summary = journalSummary(player.mStory->journal());
             if (player.mSentJournal == summary)
@@ -2315,7 +2430,7 @@ namespace OMWServer
             // Content actors only; actors made at runtime don't exist on the client yet
             const auto addActor = [&](const MWWorld::Ptr& actor) {
                 const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-                if (refNum.hasContentFile() && actor.getRefData().isEnabled()
+                if (refNum.hasContentFile() && actor.getRefData().isEnabled() && visibleFor(player, actor)
                     && snapshot.mActors.size() < Protocol::maxSnapshotActors)
                     snapshot.mActors.push_back(Protocol::ActorState{ { refNum.mIndex, refNum.mContentFile },
                         toWire(actor.getRefData().getPosition().asVec3()), actor.getRefData().getPosition().rot[2],
@@ -2327,7 +2442,7 @@ namespace OMWServer
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {
                 const ESM::RefNum refNum = door.getCellRef().getRefNum();
-                if (refNum.hasContentFile() && snapshot.mDoors.size() < Protocol::maxSnapshotDoors)
+                if (refNum.hasContentFile() && visibleFor(player, door) && snapshot.mDoors.size() < Protocol::maxSnapshotDoors)
                     snapshot.mDoors.push_back(Protocol::DoorState{ { refNum.mIndex, refNum.mContentFile },
                         static_cast<std::uint8_t>(door.getClass().getDoorState(door)),
                         door.getRefData().getPosition().rot[2] });

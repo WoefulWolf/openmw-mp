@@ -171,6 +171,10 @@ namespace OMWMp
                                                        : ESM::RefId::deserializeText(mWelcome.mCell);
         MWBase::Environment::get().getWorld()->changeToCell(cell, position, true, false);
 
+        // Morrowind scripts run on the server per character; Lua stays on for the UI
+        if (MWBase::Environment::get().getWorld()->getScriptsEnabled())
+            MWBase::Environment::get().getWorld()->toggleScripts();
+
         // The server runs the AI; actors follow its snapshots
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
         if (mechanics.isAIActive())
@@ -297,6 +301,22 @@ namespace OMWMp
             applyJournal(*journal);
             return;
         }
+        if (const auto* phase = std::get_if<Protocol::PhaseState>(&message))
+        {
+            // What this character's story enabled or disabled; also applied as cells load
+            std::map<std::uint64_t, bool> objects;
+            for (const auto& [refNum, enabled] : phase->mObjects)
+                objects[key(refNum)] = enabled != 0;
+            // Objects no longer in the phase go back to the content's state
+            for (const auto& [object, enabled] : mPhase)
+            {
+                if (!objects.contains(object))
+                    objects[object] = !enabled;
+            }
+            mPhase = std::move(objects);
+            mFramesSincePhase = 10;
+            return;
+        }
         if (const auto* snapshot = std::get_if<Protocol::Snapshot>(&message))
         {
             if (snapshot->mTick > mLatestTick)
@@ -402,6 +422,7 @@ namespace OMWMp
 
         poll();
         applyRemovals();
+        applyPhase();
         reportUnequips();
         reportContainerMoves();
         reportSelectedMagic();
@@ -858,6 +879,26 @@ namespace OMWMp
         const std::uint64_t localKey = key(Protocol::RefNum{ local.mIndex, local.mContentFile });
         mServerToLocal[serverKey] = localKey;
         mLocalToServer[localKey] = serverKey;
+    }
+
+    void ClientHook::applyPhase()
+    {
+        if (mPhase.empty() || ++mFramesSincePhase < 10)
+            return;
+        mFramesSincePhase = 0;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (const auto& [object, enabled] : mPhase)
+        {
+            const ESM::RefNum refNum{ static_cast<std::uint32_t>(object & 0xffffffffu), static_cast<std::int32_t>(object >> 32) };
+            const MWWorld::Ptr ptr = worldModel.getPtr(refNum);
+            if (ptr.isEmpty() || !ptr.isInCell() || ptr.getRefData().isEnabled() == enabled)
+                continue;
+            if (enabled)
+                world.enable(ptr);
+            else
+                world.disable(ptr);
+        }
     }
 
     void ClientHook::applyRemovals()

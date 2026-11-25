@@ -207,6 +207,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (PhaseHook* phase = getPhaseHook(); phase && phase->setEnabled(ptr, true))
+                    return;
                 MWBase::Environment::get().getWorld()->enable(ptr);
             }
         };
@@ -237,6 +239,8 @@ namespace MWScript
                 {
                     ptr = R()(runtime);
                 }
+                if (PhaseHook* phase = getPhaseHook(); phase && phase->setEnabled(ptr, false))
+                    return;
                 MWBase::Environment::get().getWorld()->disable(ptr);
             }
         };
@@ -248,6 +252,14 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (const PhaseHook* phase = getPhaseHook())
+                {
+                    if (const int enabled = phase->isEnabled(ptr); enabled >= 0)
+                    {
+                        runtime.push(enabled == 0);
+                        return;
+                    }
+                }
                 runtime.push(!ptr.getRefData().isEnabled());
             }
         };

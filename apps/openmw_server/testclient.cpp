@@ -54,6 +54,8 @@ int main(int argc, char** argv)
     // instead, which needs a server with --test-console.
     std::vector<std::string> talkOrder;
     std::optional<std::chrono::steady_clock::time_point> consoleWait;
+    std::uint32_t watchActor = 0; // --watch-actor: count the snapshots this content actor is in
+    std::size_t watchSeen = 0;
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
     bool juggler = false; // stand still, drop unequipped items and pick up others' drops
@@ -108,6 +110,8 @@ int main(int argc, char** argv)
                 if (!step.empty())
                     talkOrder.push_back(step);
         }
+        else if (key == "--watch-actor")
+            watchActor = static_cast<std::uint32_t>(std::stoul(value));
         else if (key == "--observe")
             observer = value == "1";
         else if (key == "--juggle")
@@ -275,6 +279,13 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* phase = std::get_if<Protocol::PhaseState>(&message))
+                {
+                    std::string objects;
+                    for (const auto& [refNum, enabled] : phase->mObjects)
+                        objects += " " + std::to_string(refNum.mIndex) + (enabled ? "+" : "-");
+                    std::printf("%s: phase:%s\n", name.c_str(), objects.empty() ? " nothing" : objects.c_str());
+                }
                 else if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
                 {
                     std::printf("%s: journal: %zu bytes\n", name.c_str(), journal->mRecords.size());
@@ -531,6 +542,10 @@ int main(int argc, char** argv)
                         ++staleAcks;
                     last = *s;
                     ++snapshots;
+                    if (watchActor != 0
+                        && std::any_of(s->mActors.begin(), s->mActors.end(),
+                            [&](const Protocol::ActorState& a) { return a.mRefNum.mIndex == watchActor; }))
+                        ++watchSeen;
                     for (const Protocol::PlayerState& other : s->mPlayers)
                     {
                         const auto seen = othersPresses.find(other.mPlayerId);
@@ -817,6 +832,8 @@ int main(int argc, char** argv)
     }
 
     reportLast();
+    if (watchActor != 0)
+        std::printf("%s: WATCH actor %u was in %zu of %zu snapshots\n", name.c_str(), watchActor, watchSeen, snapshots);
     if (!questTopic.empty())
         std::printf("%s: QUEST %s\n", name.c_str(), questDone ? "done" : "not done");
     if (talker)

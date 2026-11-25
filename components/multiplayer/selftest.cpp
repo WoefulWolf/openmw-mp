@@ -69,6 +69,14 @@ namespace
         check(decodedAction.mKind == Protocol::DialogueAction::sChoice && decodedAction.mChoice == 3,
             "dialogue action round trip");
 
+        Protocol::PhaseState phase;
+        phase.mObjects.emplace_back(Protocol::RefNum{ 5, 1 }, std::uint8_t{ 0 });
+        const auto decodedPhase
+            = std::get<Protocol::PhaseState>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(phase))));
+        check(decodedPhase.mObjects.size() == 1 && decodedPhase.mObjects[0].first.mIndex == 5
+                && decodedPhase.mObjects[0].second == 0,
+            "phase round trip");
+
         Protocol::JournalState journal;
         journal.mRecords = { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 } };
         const auto decodedJournal

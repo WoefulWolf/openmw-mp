@@ -177,6 +177,7 @@ namespace OMWServer
             std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
             std::vector<std::string> mNotices; // sent at the end of the tick
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
+            std::optional<std::uint64_t> mSentPhase; // same for the phase
             bool mStoryTested = false;
             std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
             bool mWelcomed = false; // the body is placed and the client knows it
@@ -210,6 +211,10 @@ namespace OMWServer
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
         void syncStories();
+        // Enables a story-toggled object if it was originally or any present character's phase has it
+        void reconcilePhases();
+        // Its phase, else the world as it was
+        bool visibleFor(const Player& player, const MWWorld::Ptr& object) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
         // Speakers face the first player talking to them; released ones get their AI back
@@ -255,6 +260,8 @@ namespace OMWServer
             Multiplayer::Protocol::AccountInfo mInfo;
         };
         std::vector<Closing> mClosing;
+        // Original enabled state of story-toggled objects; saved with the world
+        std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mPhaseBaseline;
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
         std::uint32_t mTicksSinceCommit = 0;
         std::set<MWWorld::CellStore*> mActiveCells; // as of the last tick

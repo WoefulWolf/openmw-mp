@@ -11,6 +11,7 @@
 #include "../openmw/mwdialogue/dialoguemanagerimp.hpp"
 #include "../openmw/mwdialogue/journalimp.hpp"
 #include "../openmw/mwscript/globalscripts.hpp"
+#include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwscript/locals.hpp"
 #include "../openmw/mwworld/globals.hpp"
 #include "../openmw/mwworld/ptr.hpp"
@@ -58,12 +59,17 @@ namespace OMWServer
         };
         std::map<ESM::RefNum, ObjectLocals>& objectLocals() { return mObjectLocals; }
 
+        /// Content objects its story enabled or disabled
+        std::map<ESM::RefNum, bool>& phase() { return mPhase; }
+        const std::map<ESM::RefNum, bool>& phase() const { return mPhase; }
+
     private:
         MWDialogue::Journal mJournal;
         MWDialogue::DialogueManager mDialogue;
         MWWorld::Globals mGlobals;
         MWScript::GlobalScripts mScripts;
         std::map<ESM::RefNum, ObjectLocals> mObjectLocals;
+        std::map<ESM::RefNum, bool> mPhase;
         bool mRead = false;
     };
 
@@ -82,8 +88,23 @@ namespace OMWServer
         void useLocals(const MWWorld::Ptr& object);
 
     private:
+        class Phase final : public MWScript::PhaseHook
+        {
+        public:
+            explicit Phase(Story& story)
+                : mStory(story)
+            {
+            }
+            bool setEnabled(const MWWorld::Ptr& object, bool enabled) override;
+            int isEnabled(const MWWorld::Ptr& object) const override;
+
+        private:
+            Story& mStory;
+        };
+
         MWBase::Environment& mEnvironment;
         Story& mStory;
+        Phase mPhase;
         MWBase::Journal* mJournal;
         MWBase::DialogueManager* mDialogue;
         std::vector<ESM::RefNum> mSwapped;
