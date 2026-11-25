@@ -63,6 +63,9 @@ int main(int argc, char** argv)
     std::string takeRecord; // --take: with --activate on a container, take one of this item from it
     bool takeSent = false;
     bool putBack = false; // --put-back 1: after taking, put it back, then open the container again
+    // --steps "a|b|...": one every 2.5 s from 6 s after joining
+    std::vector<std::string> steps;
+    std::size_t nextStep = 0;
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
     std::optional<std::chrono::steady_clock::time_point> reopenAt;
     std::size_t watchSeen = 0;
@@ -126,6 +129,20 @@ int main(int argc, char** argv)
             takeRecord = value;
         else if (key == "--put-back")
             putBack = value == "1";
+        else if (key == "--steps")
+        {
+            std::size_t from = 0;
+            while (from <= value.size())
+            {
+                const std::size_t bar = value.find('|', from);
+                const std::string step = value.substr(from, bar == std::string::npos ? std::string::npos : bar - from);
+                if (!step.empty())
+                    steps.push_back(step);
+                if (bar == std::string::npos)
+                    break;
+                from = bar + 1;
+            }
+        }
         else if (key == "--activate")
         {
             // index:content file, as the server loaded the content (builtin.omwscripts is file 0)
@@ -759,6 +776,38 @@ int main(int argc, char** argv)
             {
                 consoleWait.reset();
                 talkOrder.erase(talkOrder.begin());
+            }
+        }
+        if (joined && nextStep < steps.size()
+            && now - start > std::chrono::milliseconds(6000 + 2500 * static_cast<int>(nextStep)))
+        {
+            const std::string& step = steps[nextStep++];
+            const auto objectOf = [](const std::string& text) {
+                const std::size_t colon = text.find(':');
+                return Protocol::RefNum{ static_cast<std::uint32_t>(std::stoul(text.substr(0, colon))),
+                    colon == std::string::npos ? 1 : std::stoi(text.substr(colon + 1)) };
+            };
+            std::printf("%s: STEP %s\n", name.c_str(), step.c_str());
+            if (step[0] == '@')
+                endpoint->send(connection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ step.substr(1) })),
+                    Net::Delivery::Reliable);
+            else
+            {
+                const std::size_t space = step.find(' ');
+                const std::string verb = step.substr(0, space);
+                const std::string rest = space == std::string::npos ? std::string() : step.substr(space + 1);
+                const std::size_t space2 = rest.find(' ');
+                const Protocol::RefNum object = objectOf(rest.substr(0, space2));
+                const std::string record = space2 == std::string::npos ? std::string() : rest.substr(space2 + 1);
+                if (verb == "use")
+                    endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ object })),
+                        Net::Delivery::Reliable);
+                else if (verb == "take" || verb == "put")
+                    endpoint->send(connection,
+                        Protocol::encode(Protocol::ClientMessage(Protocol::ContainerMove{
+                            object, record, 1, static_cast<std::uint8_t>(verb == "take" ? 1 : 0) })),
+                        Net::Delivery::Reliable);
             }
         }
         if (putBackAt && now >= *putBackAt && activateTarget)

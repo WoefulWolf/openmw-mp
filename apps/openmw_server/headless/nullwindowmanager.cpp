@@ -77,6 +77,8 @@ namespace OMWServer
         std::string_view message, const std::vector<std::string>&, bool, int)
     {
         Log(Debug::Info) << "message: " << message;
+        if (sMessageSink)
+            sMessageSink->emplace_back(message);
     }
 
     std::string_view NullWindowManager::getGameSettingString(std::string_view id, std::string_view defaultValue)

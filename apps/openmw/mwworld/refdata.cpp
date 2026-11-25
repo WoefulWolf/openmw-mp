@@ -317,6 +317,22 @@ namespace MWWorld
         }
     }
 
+    unsigned int RefData::getActivationState() const
+    {
+        return mFlags & (Flag_SuppressActivate | Flag_OnActivate | Flag_ActivationBuffered);
+    }
+
+    void RefData::setActivationState(unsigned int state)
+    {
+        const unsigned int mask = Flag_SuppressActivate | Flag_OnActivate | Flag_ActivationBuffered;
+        mFlags = (mFlags & ~mask) | (state & mask);
+    }
+
+    unsigned int RefData::withoutPendingActivation(unsigned int state)
+    {
+        return state & Flag_SuppressActivate;
+    }
+
     bool RefData::onActivate()
     {
         bool ret = mFlags & Flag_OnActivate;

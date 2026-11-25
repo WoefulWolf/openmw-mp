@@ -150,6 +150,13 @@ namespace MWWorld
 
         bool activateByScript();
 
+        /// Multiplayer: the whole activation state, so each character can have its own
+        unsigned int getActivationState() const;
+        void setActivationState(unsigned int state);
+
+        /// For a character who did not activate it
+        static unsigned int withoutPendingActivation(unsigned int state);
+
         bool hasChanged() const;
         ///< Has this RefData changed since it was originally loaded?
 

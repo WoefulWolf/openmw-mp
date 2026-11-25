@@ -466,8 +466,12 @@ namespace OMWServer
         }
 
         mPresentation.setCapturing(true);
+        if (mNetServer)
+            mNetServer->beginActivationStates();
         mLuaWorker->allowUpdate(statsEpoch, tickNumber, frameStats);
         mLuaWorker->finishUpdate(statsEpoch, tickNumber, frameStats);
+        if (mNetServer)
+            mNetServer->endActivationStates();
         mPresentation.setCapturing(false);
         mLuaWorker->gc();
     }

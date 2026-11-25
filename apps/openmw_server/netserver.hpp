@@ -91,6 +91,10 @@ namespace OMWServer
         void beginActivationLocks();
         void endActivationLocks();
 
+        /// Swap in the activating player's activation state around the Lua update
+        void beginActivationStates();
+        void endActivationStates();
+
         /// Runs each local script once per character in view, with that character's locals.
         /// The activator goes first. Replaces the engine's local script run.
         void runLocalScripts();
@@ -261,13 +265,15 @@ namespace OMWServer
         std::uint64_t mConversations = 0;
         // Refnum -> player id and ticks it still counts
         std::map<std::uint64_t, std::pair<std::uint32_t, int>> mActivations;
-        // Activated this tick where the player's story has its own lock
+        // Activated by players this tick: the player's lock and activation state apply
         struct ActivationLock
         {
             ESM::RefNum mObject;
             std::shared_ptr<Story> mStory;
             Story::Lock mWorld; // the world's lock, put back after
             bool mApplied = false;
+            unsigned int mWorldActivation = 0; // put back after
+            bool mActivationApplied = false;
         };
         std::vector<ActivationLock> mActivationLocks;
         std::vector<ActivationLock> mNextActivationLocks;

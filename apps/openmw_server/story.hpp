@@ -71,6 +71,10 @@ namespace OMWServer
         /// How many of each quest item it took its own copy of, by holder and item
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
 
+        /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
+        std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }
+
+        /// Content locks its story changed; the rest have the world's
         using Lock = MWScript::PhaseHook::Lock;
         std::map<ESM::RefNum, Lock>& locks() { return mLocks; }
         const std::map<ESM::RefNum, Lock>& locks() const { return mLocks; }
@@ -84,6 +88,7 @@ namespace OMWServer
         std::map<ESM::RefNum, bool> mPhase;
         std::map<ESM::RefNum, Lock> mLocks;
         std::set<ESM::RefId> mLootedUniques;
+        std::map<ESM::RefNum, unsigned int> mActivationStates;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
         bool mRead = false;
     };

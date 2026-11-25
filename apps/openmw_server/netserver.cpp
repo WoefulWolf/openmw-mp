@@ -1220,15 +1220,13 @@ namespace OMWServer
         std::optional<Story::Lock> ownLock;
         if (player.mStory)
         {
-            const auto own = player.mStory->locks().find(target.getCellRef().getRefNum());
+            const ESM::RefNum refNum = target.getCellRef().getRefNum();
+            const auto own = player.mStory->locks().find(refNum);
             if (own != player.mStory->locks().end())
-            {
                 ownLock = own->second;
-                const ESM::RefNum refNum = target.getCellRef().getRefNum();
-                if (std::none_of(mNextActivationLocks.begin(), mNextActivationLocks.end(),
-                        [&](const ActivationLock& queued) { return queued.mObject == refNum; }))
-                    mNextActivationLocks.push_back(ActivationLock{ refNum, player.mStory, {}, false });
-            }
+            if (std::none_of(mNextActivationLocks.begin(), mNextActivationLocks.end(),
+                    [&](const ActivationLock& queued) { return queued.mObject == refNum; }))
+                mNextActivationLocks.push_back(ActivationLock{ refNum, player.mStory, {}, false });
         }
         if (container)
         {
@@ -1279,14 +1277,53 @@ namespace OMWServer
         for (ActivationLock& swap : mActivationLocks)
         {
             const MWWorld::Ptr object = worldModel.getPtr(swap.mObject);
+            if (object.isEmpty())
+                continue;
             const auto own = swap.mStory->locks().find(swap.mObject);
-            if (object.isEmpty() || own == swap.mStory->locks().end())
+            if (own == swap.mStory->locks().end())
                 continue;
             MWWorld::CellRef& ref = object.getCellRef();
             swap.mWorld = Story::Lock{ ref.getLockLevel(), ref.isLocked() };
             ref.setLockLevel(own->second.mLevel);
             ref.setLocked(own->second.mLocked);
             swap.mApplied = true;
+        }
+    }
+
+    void NetServer::beginActivationStates()
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (ActivationLock& swap : mNextActivationLocks)
+        {
+            const MWWorld::Ptr object = worldModel.getPtr(swap.mObject);
+            if (object.isEmpty())
+                continue;
+            // Hold-back as this player's run of the script decided
+            MWWorld::RefData& data = object.getRefData();
+            swap.mWorldActivation = data.getActivationState();
+            const auto own = swap.mStory->activationStates().find(swap.mObject);
+            data.setActivationState(own != swap.mStory->activationStates().end()
+                    ? own->second
+                    : MWWorld::RefData::withoutPendingActivation(swap.mWorldActivation));
+            swap.mActivationApplied = true;
+        }
+    }
+
+    void NetServer::endActivationStates()
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (ActivationLock& swap : mNextActivationLocks)
+        {
+            if (!swap.mActivationApplied)
+                continue;
+            swap.mActivationApplied = false;
+            const MWWorld::Ptr object = worldModel.getPtr(swap.mObject);
+            if (object.isEmpty())
+                continue;
+            // A held-back activation waits in the player's state for its own script run
+            MWWorld::RefData& data = object.getRefData();
+            swap.mStory->activationStates()[swap.mObject] = data.getActivationState();
+            data.setActivationState(swap.mWorldActivation);
         }
     }
 
@@ -1393,6 +1430,21 @@ namespace OMWServer
                 if (moved > 0)
                     player.mStory->lootedUniques().insert(record);
             }
+        }
+        else if (!move.mTake && player.mStory && source != nullptr && source->mObject == refNum
+            && mLoot.isQuestItem(record))
+        {
+            // Returning its copy undoes it so it can be taken again; only the excess is added for everyone
+            int& copies = player.mStory->questCopies()[{ refNum, record }];
+            const int undone = std::min({ move.mCount, copies, bodyStore.count(record) });
+            if (undone > 0)
+            {
+                bodyStore.remove(record, undone);
+                copies -= undone;
+                moved += undone;
+            }
+            if (move.mCount > undone)
+                moved += Containers::moveItems(bodyStore, containerStore, record, move.mCount - undone, true);
         }
         else
             moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount, false)
@@ -1814,6 +1866,13 @@ namespace OMWServer
                     if (murdered)
                         stats.notifyMurder();
                 }
+                // Only the activator sees OnActivate; each run keeps its own hold-back decision
+                std::map<ESM::RefNum, unsigned int>& activationStates = player->mStory->activationStates();
+                const unsigned int worldActivation = current.getRefData().getActivationState();
+                const auto ownActivation = activationStates.find(refNum);
+                current.getRefData().setActivationState(ownActivation != activationStates.end()
+                        ? ownActivation->second
+                        : MWWorld::RefData::withoutPendingActivation(worldActivation));
                 try
                 {
                     NoticeCapture notices(player->mNotices);
@@ -1826,6 +1885,11 @@ namespace OMWServer
                 {
                     Log(Debug::Error) << "Story: " << player->mName << "'s run of " << scriptId << " on "
                                       << current.getCellRef().getRefId() << ": " << e.what();
+                }
+                if (const MWWorld::Ptr after = worldModel.getPtr(refNum); !after.isEmpty())
+                {
+                    activationStates[refNum] = after.getRefData().getActivationState();
+                    after.getRefData().setActivationState(worldActivation);
                 }
             }
         }
