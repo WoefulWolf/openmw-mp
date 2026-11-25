@@ -38,6 +38,9 @@ namespace OMWServer
         // RefNum and enabled
         constexpr std::uint32_t recordPhase = ESM::fourCC("MPPH");
 
+        // RefNum, level and locked
+        constexpr std::uint32_t recordLock = ESM::fourCC("MPLK");
+
         // A nested scope would restore the wrong state
         bool sInScope = false;
     }
@@ -81,6 +84,14 @@ namespace OMWServer
             writer.writeHNT("ENAB", static_cast<std::int32_t>(enabled ? 1 : 0));
             writer.endRecord(recordPhase);
         }
+        for (const auto& [refNum, lock] : mLocks)
+        {
+            writer.startRecord(recordLock);
+            writer.writeFormId(refNum, true, "FRMR");
+            writer.writeHNT("LEVL", static_cast<std::int32_t>(lock.mLevel));
+            writer.writeHNT("LOCK", static_cast<std::int32_t>(lock.mLocked ? 1 : 0));
+            writer.endRecord(recordLock);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -118,6 +129,17 @@ namespace OMWServer
                     mPhase[refNum] = enabled != 0;
                 break;
             }
+            case recordLock:
+            {
+                ESM::RefNum refNum = reader.getFormId(true, "FRMR");
+                std::int32_t level = 0;
+                std::int32_t locked = 0;
+                reader.getHNT(level, "LEVL");
+                reader.getHNT(locked, "LOCK");
+                if (reader.applyContentFileMapping(refNum))
+                    mLocks[refNum] = Lock{ level, locked != 0 };
+                break;
+            }
             default:
                 if (!mGlobals.readRecord(reader, type) && !mScripts.readRecord(reader, type))
                     return false;
@@ -149,16 +171,20 @@ namespace OMWServer
         mEnvironment.setJournal(story.journal());
         mEnvironment.setDialogueManager(story.dialogue());
         MWMechanics::setPlayerContext(body);
+        mLastGenerated = mEnvironment.getWorldModel()->getLastGeneratedRefNum();
         MWScript::setMemberLocalsHook([this](const MWWorld::Ptr& object) { useLocals(object); });
         MWScript::setPhaseHook(&mPhase);
     }
 
     bool StoryScope::Phase::setEnabled(const MWWorld::Ptr& object, bool enabled)
     {
-        // Content objects only; what a story spawns belongs to the world
-        if (object.isEmpty() || !object.isInCell() || !object.getCellRef().getRefNum().hasContentFile())
+        // Only content objects and what this story placed; the rest stay the world's
+        if (object.isEmpty() || !object.isInCell())
             return false;
-        mStory.phase()[object.getCellRef().getRefNum()] = enabled;
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        if (!refNum.hasContentFile() && !mStory.phase().contains(refNum))
+            return false;
+        mStory.phase()[refNum] = enabled;
         return true;
     }
 
@@ -168,6 +194,26 @@ namespace OMWServer
             return -1;
         const auto found = mStory.phase().find(object.getCellRef().getRefNum());
         return found == mStory.phase().end() ? -1 : (found->second ? 1 : 0);
+    }
+
+    bool StoryScope::Phase::setLock(const MWWorld::Ptr& object, const Lock& lock)
+    {
+        // Content objects only
+        if (object.isEmpty() || !object.isInCell() || !object.getCellRef().getRefNum().hasContentFile())
+            return false;
+        mStory.locks()[object.getCellRef().getRefNum()] = lock;
+        return true;
+    }
+
+    bool StoryScope::Phase::getLock(const MWWorld::Ptr& object, Lock& lock) const
+    {
+        if (object.isEmpty())
+            return false;
+        const auto found = mStory.locks().find(object.getCellRef().getRefNum());
+        if (found == mStory.locks().end())
+            return false;
+        lock = found->second;
+        return true;
     }
 
     void StoryScope::useLocals(const MWWorld::Ptr& object)
@@ -200,6 +246,17 @@ namespace OMWServer
         MWScript::setPhaseHook(nullptr);
         MWScript::setMemberLocalsHook({});
         MWWorld::WorldModel& worldModel = *mEnvironment.getWorldModel();
+        // What the story placed goes in its phase
+        const ESM::RefNum lastGenerated = worldModel.getLastGeneratedRefNum();
+        for (std::uint32_t index = mLastGenerated.mIndex + 1;
+             index <= lastGenerated.mIndex && lastGenerated.mContentFile == mLastGenerated.mContentFile; ++index)
+        {
+            const ESM::RefNum refNum{ index, lastGenerated.mContentFile };
+            const MWWorld::Ptr object = worldModel.getPtr(refNum);
+            if (!object.isEmpty() && object.isInCell() && !object.mRef->isDeleted())
+                mStory.phase()[refNum] = object.getRefData().isEnabled();
+        }
+        // By RefNum, as a script may have moved the object
         for (const ESM::RefNum& refNum : mSwapped)
         {
             const MWWorld::Ptr object = worldModel.getPtr(refNum);

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 22;
+    constexpr std::uint16_t protocolVersion = 23;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -219,6 +219,14 @@ namespace Multiplayer::Protocol
     struct PhaseState
     {
         std::vector<std::pair<RefNum, std::uint8_t>> mObjects; // 1 enabled, 0 disabled
+
+        struct Lock
+        {
+            RefNum mRefNum;
+            std::int32_t mLevel = 0; // Negated while unlocked
+            std::uint8_t mLocked = 0;
+        };
+        std::vector<Lock> mLocks;
     };
 
     /// Sent before Welcome, or alone for a login without a character or with a deletion

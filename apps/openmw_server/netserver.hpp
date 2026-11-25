@@ -86,6 +86,10 @@ namespace OMWServer
         /// Global scripts, once per character. Call where the engine runs them
         void runStories();
 
+        /// Swap in the activating player's lock around the engine's queued actions
+        void beginActivationLocks();
+        void endActivationLocks();
+
         /// Runs each local script once per character in view, with that character's locals.
         /// The activator goes first. Replaces the engine's local script run.
         void runLocalScripts();
@@ -160,7 +164,8 @@ namespace OMWServer
             osg::Vec3f mLastExterior; // for finding the nearest temple
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
-            std::set<std::uint64_t> mKnownSpawns; // runtime actors the client has
+            std::set<std::uint64_t> mKnownSpawns; // runtime-created objects the client has
+            unsigned mSnapshotsSinceItemScan = 0;
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
@@ -253,6 +258,16 @@ namespace OMWServer
         std::uint64_t mConversations = 0;
         // Refnum -> player id and ticks it still counts
         std::map<std::uint64_t, std::pair<std::uint32_t, int>> mActivations;
+        // Activated this tick where the player's story has its own lock
+        struct ActivationLock
+        {
+            ESM::RefNum mObject;
+            std::shared_ptr<Story> mStory;
+            Story::Lock mWorld; // the world's lock, put back after
+            bool mApplied = false;
+        };
+        std::vector<ActivationLock> mActivationLocks;
+        std::vector<ActivationLock> mNextActivationLocks;
         // Replies to list-or-delete logins, sent once on disk; then the connection closes
         struct Closing
         {

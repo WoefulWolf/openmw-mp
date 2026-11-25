@@ -59,9 +59,14 @@ namespace OMWServer
         };
         std::map<ESM::RefNum, ObjectLocals>& objectLocals() { return mObjectLocals; }
 
-        /// Content objects its story enabled or disabled
+        /// Content objects its story enabled or disabled, plus what it placed, seen only by it
         std::map<ESM::RefNum, bool>& phase() { return mPhase; }
         const std::map<ESM::RefNum, bool>& phase() const { return mPhase; }
+
+        /// Content locks its story changed
+        using Lock = MWScript::PhaseHook::Lock;
+        std::map<ESM::RefNum, Lock>& locks() { return mLocks; }
+        const std::map<ESM::RefNum, Lock>& locks() const { return mLocks; }
 
     private:
         MWDialogue::Journal mJournal;
@@ -70,6 +75,7 @@ namespace OMWServer
         MWScript::GlobalScripts mScripts;
         std::map<ESM::RefNum, ObjectLocals> mObjectLocals;
         std::map<ESM::RefNum, bool> mPhase;
+        std::map<ESM::RefNum, Lock> mLocks;
         bool mRead = false;
     };
 
@@ -88,6 +94,7 @@ namespace OMWServer
         void useLocals(const MWWorld::Ptr& object);
 
     private:
+        // Enable, Disable, Lock and Unlock on content objects go to the story
         class Phase final : public MWScript::PhaseHook
         {
         public:
@@ -97,6 +104,8 @@ namespace OMWServer
             }
             bool setEnabled(const MWWorld::Ptr& object, bool enabled) override;
             int isEnabled(const MWWorld::Ptr& object) const override;
+            bool setLock(const MWWorld::Ptr& object, const Lock& lock) override;
+            bool getLock(const MWWorld::Ptr& object, Lock& lock) const override;
 
         private:
             Story& mStory;
@@ -108,6 +117,7 @@ namespace OMWServer
         MWBase::Journal* mJournal;
         MWBase::DialogueManager* mDialogue;
         std::vector<ESM::RefNum> mSwapped;
+        ESM::RefNum mLastGenerated; // Objects made after this while the story runs are its own
     };
 }
 

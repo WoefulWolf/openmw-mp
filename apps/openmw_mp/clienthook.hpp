@@ -69,6 +69,7 @@ namespace OMWMp
         void applyRemovals();
         void applyPhase();
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
+        std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
         int mFramesSincePhase = 0;
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();

@@ -367,7 +367,11 @@ namespace OMWServer
                 TickStats::ScopedPhase phase(stats, TickPhase::Lua);
                 // Keep what scripts play and spawn so players see it
                 mPresentation.setCapturing(true);
+                if (mNetServer)
+                    mNetServer->beginActivationLocks();
                 mLuaManager->synchronizedUpdate();
+                if (mNetServer)
+                    mNetServer->endActivationLocks();
                 mPresentation.setCapturing(false);
             }
             {

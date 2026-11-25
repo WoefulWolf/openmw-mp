@@ -328,6 +328,8 @@ namespace OMWMp
                     objects[object] = !enabled;
             }
             mPhase = std::move(objects);
+            for (const Protocol::PhaseState::Lock& lock : phase->mLocks)
+                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0 };
             mFramesSincePhase = 10;
             return;
         }
@@ -897,7 +899,7 @@ namespace OMWMp
 
     void ClientHook::applyPhase()
     {
-        if (mPhase.empty() || ++mFramesSincePhase < 10)
+        if ((mPhase.empty() && mLocks.empty()) || ++mFramesSincePhase < 10)
             return;
         mFramesSincePhase = 0;
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
@@ -912,6 +914,19 @@ namespace OMWMp
                 world.enable(ptr);
             else
                 world.disable(ptr);
+        }
+        for (const auto& [object, lock] : mLocks)
+        {
+            const MWWorld::Ptr ptr = worldModel.getPtr(
+                ESM::RefNum{ static_cast<std::uint32_t>(object & 0xffffffffu), static_cast<std::int32_t>(object >> 32) });
+            if (ptr.isEmpty() || !ptr.isInCell())
+                continue;
+            MWWorld::CellRef& ref = ptr.getCellRef();
+            if (ref.getLockLevel() != lock.first || ref.isLocked() != lock.second)
+            {
+                ref.setLockLevel(lock.first);
+                ref.setLocked(lock.second);
+            }
         }
     }
 

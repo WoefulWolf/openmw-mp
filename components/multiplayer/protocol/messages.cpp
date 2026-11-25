@@ -245,6 +245,13 @@ namespace Multiplayer::Protocol
                     writeRefNum(w, refNum);
                     w.write(enabled);
                 }
+                w.write(static_cast<std::uint32_t>(m.mLocks.size()));
+                for (const PhaseState::Lock& lock : m.mLocks)
+                {
+                    writeRefNum(w, lock.mRefNum);
+                    w.write(lock.mLevel);
+                    w.write(lock.mLocked);
+                }
             }
 
             void operator()(const JournalState& m) const
@@ -716,6 +723,18 @@ namespace Multiplayer::Protocol
                 {
                     const RefNum refNum = readRefNum(r);
                     m.mObjects.emplace_back(refNum, r.read<std::uint8_t>());
+                }
+                const std::size_t locks = r.read<std::uint32_t>();
+                if (locks > maxPhaseObjects)
+                    throw DecodeError("too many phase locks");
+                m.mLocks.reserve(locks);
+                for (std::size_t i = 0; i < locks; ++i)
+                {
+                    PhaseState::Lock lock;
+                    lock.mRefNum = readRefNum(r);
+                    lock.mLevel = r.read<std::int32_t>();
+                    lock.mLocked = r.read<std::uint8_t>();
+                    m.mLocks.push_back(lock);
                 }
                 result = std::move(m);
                 break;

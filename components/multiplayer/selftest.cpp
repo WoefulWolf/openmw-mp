@@ -71,10 +71,13 @@ namespace
 
         Protocol::PhaseState phase;
         phase.mObjects.emplace_back(Protocol::RefNum{ 5, 1 }, std::uint8_t{ 0 });
+        phase.mLocks.push_back(Protocol::PhaseState::Lock{ Protocol::RefNum{ 7, 0 }, -70, 0 });
         const auto decodedPhase
             = std::get<Protocol::PhaseState>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(phase))));
         check(decodedPhase.mObjects.size() == 1 && decodedPhase.mObjects[0].first.mIndex == 5
-                && decodedPhase.mObjects[0].second == 0,
+                && decodedPhase.mObjects[0].second == 0 && decodedPhase.mLocks.size() == 1
+                && decodedPhase.mLocks[0].mRefNum.mIndex == 7 && decodedPhase.mLocks[0].mLevel == -70
+                && decodedPhase.mLocks[0].mLocked == 0,
             "phase round trip");
 
         Protocol::JournalState journal;

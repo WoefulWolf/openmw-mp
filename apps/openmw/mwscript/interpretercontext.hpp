@@ -17,7 +17,7 @@ namespace MWScript
     /// Multiplayer: called before "NPC".variable access, to swap in a character's copy
     void setMemberLocalsHook(std::function<void(const MWWorld::Ptr&)> hook);
 
-    /// Multiplayer: one character's view of enabled objects (its phase)
+    /// Multiplayer: one character's view of enabled and locked objects (its phase)
     class PhaseHook
     {
     public:
@@ -28,6 +28,19 @@ namespace MWScript
 
         /// -1 if the phase has nothing to say about it
         virtual int isEnabled(const MWWorld::Ptr& object) const = 0;
+
+        /// As CellRef keeps it: level negated while unlocked
+        struct Lock
+        {
+            int mLevel = 0;
+            bool mLocked = false;
+        };
+
+        /// True if it took the change; the world's object stays as is
+        virtual bool setLock(const MWWorld::Ptr& object, const Lock& lock) { return false; }
+
+        /// False if the phase has nothing to say about it
+        virtual bool getLock(const MWWorld::Ptr& object, Lock& lock) const { return false; }
     };
     void setPhaseHook(PhaseHook* hook);
     PhaseHook* getPhaseHook();

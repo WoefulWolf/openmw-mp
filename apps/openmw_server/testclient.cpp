@@ -57,6 +57,8 @@ int main(int argc, char** argv)
     std::uint32_t watchActor = 0; // --watch-actor: count the snapshots this content actor is in
     std::string consoleLine; // --console: run as this character 2 s after joining
     bool consoleSent = false;
+    std::optional<Protocol::RefNum> activateTarget; // --activate: a content object (index:file) to use 7 s after joining
+    bool activateSent = false;
     std::size_t watchSeen = 0;
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
@@ -114,6 +116,13 @@ int main(int argc, char** argv)
         }
         else if (key == "--console")
             consoleLine = value;
+        else if (key == "--activate")
+        {
+            // index:content file, as the server loaded the content (builtin.omwscripts is file 0)
+            const std::size_t colon = value.find(':');
+            activateTarget = Protocol::RefNum{ static_cast<std::uint32_t>(std::stoul(value.substr(0, colon))),
+                colon == std::string::npos ? 1 : std::stoi(value.substr(colon + 1)) };
+        }
         else if (key == "--watch-actor")
             watchActor = static_cast<std::uint32_t>(std::stoul(value));
         else if (key == "--observe")
@@ -289,6 +298,9 @@ int main(int argc, char** argv)
                     std::string objects;
                     for (const auto& [refNum, enabled] : phase->mObjects)
                         objects += " " + std::to_string(refNum.mIndex) + (enabled ? "+" : "-");
+                    for (const Protocol::PhaseState::Lock& lock : phase->mLocks)
+                        objects += " lock " + std::to_string(lock.mRefNum.mIndex) + "=" + std::to_string(lock.mLevel)
+                            + (lock.mLocked ? " locked" : " unlocked");
                     std::printf("%s: phase:%s\n", name.c_str(), objects.empty() ? " nothing" : objects.c_str());
                 }
                 else if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
@@ -712,6 +724,13 @@ int main(int argc, char** argv)
                 consoleWait.reset();
                 talkOrder.erase(talkOrder.begin());
             }
+        }
+        if (joined && activateTarget && !activateSent && now - start > std::chrono::seconds(7))
+        {
+            endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ *activateTarget })),
+                Net::Delivery::Reliable);
+            std::printf("%s: activates %u\n", name.c_str(), activateTarget->mIndex);
+            activateSent = true;
         }
         if (joined && !consoleLine.empty() && !consoleSent && now - start > std::chrono::seconds(4))
         {

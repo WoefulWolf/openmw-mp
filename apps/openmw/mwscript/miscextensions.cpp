@@ -348,7 +348,11 @@ namespace MWScript
             {
                 MWWorld::Ptr ptr = R()(runtime);
 
-                Interpreter::Type_Integer lockLevel = ptr.getCellRef().getLockLevel();
+                PhaseHook* phase = getPhaseHook();
+                PhaseHook::Lock current{ ptr.getCellRef().getLockLevel(), ptr.getCellRef().isLocked() };
+                if (phase)
+                    phase->getLock(ptr, current);
+                Interpreter::Type_Integer lockLevel = current.mLevel;
                 if (lockLevel == 0)
                 { // no lock level was ever set, set to 100 as default
                     lockLevel = 100;
@@ -360,7 +364,8 @@ namespace MWScript
                     runtime.pop();
                 }
 
-                ptr.getCellRef().lock(lockLevel);
+                if (!phase || !phase->setLock(ptr, PhaseHook::Lock{ lockLevel, true }))
+                    ptr.getCellRef().lock(lockLevel);
 
                 // Instantly reset door to closed state
                 // This is done when using Lock in scripts, but not when using Lock spells.
@@ -378,7 +383,13 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                if (ptr.getCellRef().isLocked())
+                PhaseHook* phase = getPhaseHook();
+                PhaseHook::Lock current{ ptr.getCellRef().getLockLevel(), ptr.getCellRef().isLocked() };
+                if (phase)
+                    phase->getLock(ptr, current);
+                if (!current.mLocked)
+                    return;
+                if (!phase || !phase->setLock(ptr, PhaseHook::Lock{ -current.mLevel, false }))
                     ptr.getCellRef().unlock();
             }
         };
@@ -567,7 +578,10 @@ namespace MWScript
             {
                 MWWorld::Ptr ptr = R()(runtime);
 
-                runtime.push(ptr.getCellRef().isLocked());
+                PhaseHook::Lock current{ ptr.getCellRef().getLockLevel(), ptr.getCellRef().isLocked() };
+                if (const PhaseHook* phase = getPhaseHook())
+                    phase->getLock(ptr, current);
+                runtime.push(current.mLocked);
             }
         };
 

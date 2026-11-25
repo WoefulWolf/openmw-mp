@@ -1214,6 +1214,20 @@ namespace OMWServer
         const bool container = Containers::isContainer(target);
         if (!door && !container && !isTakeable(target))
             return;
+        // The story's lock, applied now and while the engine runs the activation next tick
+        std::optional<Story::Lock> ownLock;
+        if (player.mStory)
+        {
+            const auto own = player.mStory->locks().find(target.getCellRef().getRefNum());
+            if (own != player.mStory->locks().end())
+            {
+                ownLock = own->second;
+                const ESM::RefNum refNum = target.getCellRef().getRefNum();
+                if (std::none_of(mNextActivationLocks.begin(), mNextActivationLocks.end(),
+                        [&](const ActivationLock& queued) { return queued.mObject == refNum; }))
+                    mNextActivationLocks.push_back(ActivationLock{ refNum, player.mStory, {}, false });
+            }
+        }
         if (container)
         {
             Log(Debug::Info) << "Network: " << player.mName << " opens " << target.getCellRef().getRefId();
@@ -1223,7 +1237,21 @@ namespace OMWServer
             const auto found = std::find_if(mPlayers.begin(), mPlayers.end(),
                 [&](const auto& entry) { return &entry.second == &player; });
             if (found != mPlayers.end())
+            {
+                MWWorld::CellRef& ref = target.getCellRef();
+                const Story::Lock world{ ref.getLockLevel(), ref.isLocked() };
+                if (ownLock)
+                {
+                    ref.setLockLevel(ownLock->mLevel);
+                    ref.setLocked(ownLock->mLocked);
+                }
                 openContainer(found->first, player, target);
+                if (ownLock)
+                {
+                    ref.setLockLevel(world.mLevel);
+                    ref.setLocked(world.mLocked);
+                }
+            }
             return;
         }
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
@@ -1238,6 +1266,43 @@ namespace OMWServer
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
         if (!door)
             mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30 });
+    }
+
+    void NetServer::beginActivationLocks()
+    {
+        // Activations received last tick run now, in the engine's queued actions.
+        mActivationLocks = std::move(mNextActivationLocks);
+        mNextActivationLocks.clear();
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (ActivationLock& swap : mActivationLocks)
+        {
+            const MWWorld::Ptr object = worldModel.getPtr(swap.mObject);
+            const auto own = swap.mStory->locks().find(swap.mObject);
+            if (object.isEmpty() || own == swap.mStory->locks().end())
+                continue;
+            MWWorld::CellRef& ref = object.getCellRef();
+            swap.mWorld = Story::Lock{ ref.getLockLevel(), ref.isLocked() };
+            ref.setLockLevel(own->second.mLevel);
+            ref.setLocked(own->second.mLocked);
+            swap.mApplied = true;
+        }
+    }
+
+    void NetServer::endActivationLocks()
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (const ActivationLock& swap : mActivationLocks)
+        {
+            const MWWorld::Ptr object = swap.mApplied ? worldModel.getPtr(swap.mObject) : MWWorld::Ptr();
+            if (object.isEmpty())
+                continue;
+            // Unlocked by key for this character only; the world keeps its lock
+            MWWorld::CellRef& ref = object.getCellRef();
+            swap.mStory->locks()[swap.mObject] = Story::Lock{ ref.getLockLevel(), ref.isLocked() };
+            ref.setLockLevel(swap.mWorld.mLevel);
+            ref.setLocked(swap.mWorld.mLocked);
+        }
+        mActivationLocks.clear();
     }
 
     void NetServer::openContainer(Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container)
@@ -1551,10 +1616,11 @@ namespace OMWServer
         Log(Debug::Info) << "Network: " << player.mName << " drops " << drop.mCount << " " << id;
 
         Protocol::ObjectPlaced message = placedMessage(placed);
-        for (const auto& [otherConnection, other] : mPlayers)
+        for (auto& [otherConnection, other] : mPlayers)
         {
             if (!other.mWelcomed)
                 continue;
+            other.mKnownSpawns.insert(refKey(placed.getCellRef().getRefNum()));
             message.mYours = otherConnection == connection ? 1 : 0;
             message.mLocalObject = otherConnection == connection ? drop.mLocalObject : Protocol::RefNum{};
             send(otherConnection, message, Net::Delivery::Reliable);
@@ -1681,6 +1747,10 @@ namespace OMWServer
                 const MWWorld::Ptr body = mBodies.find(player.mBody);
                 if (body.isEmpty() || !inView(*object.getCell(), body, mBodies.gridCenter(player.mBody)))
                     continue;
+                // Skip what another character's story placed (disabled objects' scripts still run, as vanilla)
+                if (!refNum.hasContentFile() && mPhaseBaseline.contains(refKey(refNum))
+                    && !player.mStory->phase().contains(refNum))
+                    continue;
                 if (activation != mActivations.end() && activation->second.first == player.mId)
                     characters.insert(characters.begin(), &player);
                 else
@@ -1760,8 +1830,10 @@ namespace OMWServer
                 if (mPhaseBaseline.contains(key))
                     continue;
                 const MWWorld::Ptr object = worldModel.getPtr(refNum);
+                // Story-placed objects exist only for those whose phase has them
                 if (!object.isEmpty() && object.isInCell())
-                    mPhaseBaseline.emplace(key, std::make_pair(refNum, object.getRefData().isEnabled()));
+                    mPhaseBaseline.emplace(
+                        key, std::make_pair(refNum, refNum.hasContentFile() && object.getRefData().isEnabled()));
             }
         }
         std::size_t changed = 0;
@@ -1779,7 +1851,8 @@ namespace OMWServer
                 }
             }
             const MWWorld::Ptr object = worldModel.getPtr(entry.first);
-            if (object.isEmpty() || !object.isInCell() || object.getRefData().isEnabled() == enabled)
+            if (object.isEmpty() || !object.isInCell() || object.mRef->isDeleted()
+                || object.getRefData().isEnabled() == enabled)
                 continue;
             if (enabled)
                 world.enable(object);
@@ -2102,16 +2175,28 @@ namespace OMWServer
             std::uint64_t phaseSummary = player.mStory->phase().size();
             for (const auto& [refNum, enabled] : player.mStory->phase())
                 phaseSummary = phaseSummary * 1000003 + refKey(refNum) * 2 + (enabled ? 1 : 0);
+            for (const auto& [refNum, lock] : player.mStory->locks())
+                phaseSummary = phaseSummary * 1000033 + refKey(refNum) * 7
+                    + static_cast<std::uint64_t>(static_cast<std::uint32_t>(lock.mLevel)) * 2 + (lock.mLocked ? 1 : 0);
             if (player.mSentPhase != phaseSummary)
             {
                 player.mSentPhase = phaseSummary;
                 Protocol::PhaseState phase;
                 for (const auto& [refNum, enabled] : player.mStory->phase())
                 {
+                    if (!refNum.hasContentFile())
+                        continue;
                     if (phase.mObjects.size() >= Protocol::maxPhaseObjects)
                         break;
                     phase.mObjects.emplace_back(
                         Protocol::RefNum{ refNum.mIndex, refNum.mContentFile }, static_cast<std::uint8_t>(enabled));
+                }
+                for (const auto& [refNum, lock] : player.mStory->locks())
+                {
+                    if (phase.mLocks.size() >= Protocol::maxPhaseObjects)
+                        break;
+                    phase.mLocks.push_back(Protocol::PhaseState::Lock{ Protocol::RefNum{ refNum.mIndex, refNum.mContentFile },
+                        lock.mLevel, static_cast<std::uint8_t>(lock.mLocked ? 1 : 0) });
                 }
                 send(connection, phase, Net::Delivery::Reliable);
             }
@@ -2483,6 +2568,14 @@ namespace OMWServer
                         door.getRefData().getPosition().rot[2] });
                 return true;
             };
+            const bool itemScan = ++player.mSnapshotsSinceItemScan >= 15;
+            if (itemScan)
+                player.mSnapshotsSinceItemScan = 0;
+            const auto placedItem = [&](const MWWorld::Ptr& ptr) {
+                const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+                return !refNum.hasContentFile() && refNum.isSet() && !ptr.mRef->isDeleted()
+                    && ptr.getRefData().isEnabled() && ptr.getClass().isItem(ptr) && visibleFor(player, ptr);
+            };
             std::set<const void*> inViewNow;
             Protocol::ObjectsRemoved removedInNewCells;
             std::vector<Protocol::ObjectPlaced> placedInNewCells;
@@ -2501,9 +2594,11 @@ namespace OMWServer
                             if (refNum.hasContentFile() && ptr.mRef->isDeleted()
                                 && removedInNewCells.mObjects.size() < Protocol::maxRemovedObjects)
                                 removedInNewCells.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
-                            else if (!refNum.hasContentFile() && !ptr.mRef->isDeleted() && ptr.getRefData().isEnabled()
-                                && ptr.getClass().isItem(ptr))
-                                placedInNewCells.push_back(placedMessage(ptr));
+                            else if (placedItem(ptr))
+                            {
+                                player.mKnownSpawns.insert(refKey(refNum));
+                                placedInNewCells.push_back(placedMessage(ptr)); // dropped and placed items
+                            }
                             // Levelled items roll differently on the client
                             if (refNum.isSet() && !mBodies.isBody(refNum) && ptr.getType() == ESM::NPC::sRecordId
                                 && !ptr.mRef->isDeleted())
@@ -2513,6 +2608,16 @@ namespace OMWServer
                                 equipmentInNewCells.push_back(
                                     Protocol::ActorEquipment{ toWireRefNum(refNum), std::move(equipment) });
                             }
+                            return true;
+                        },
+                        true);
+                }
+                else if (itemScan)
+                {
+                    cell->forEach(
+                        [&](const MWWorld::Ptr& ptr) {
+                            if (placedItem(ptr) && player.mKnownSpawns.insert(refKey(ptr.getCellRef().getRefNum())).second)
+                                placedInNewCells.push_back(placedMessage(ptr)); // placed while in view
                             return true;
                         },
                         true);
@@ -2541,7 +2646,8 @@ namespace OMWServer
                 const ESM::RefNum refNum{ static_cast<std::uint32_t>(*known & 0xffffffffu),
                     static_cast<std::int32_t>(*known >> 32) };
                 const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
-                if (actor.isEmpty() || actor.mRef->isDeleted() || !actor.getRefData().isEnabled())
+                if (actor.isEmpty() || actor.mRef->isDeleted() || !actor.getRefData().isEnabled()
+                    || !visibleFor(player, actor))
                 {
                     if (removedInNewCells.mObjects.size() < Protocol::maxRemovedObjects)
                         removedInNewCells.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
