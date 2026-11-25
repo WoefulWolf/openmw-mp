@@ -229,8 +229,16 @@ namespace OMWServer
         Storage& mStorage;
         StoryServices mStories;
         std::uint32_t mTicksSinceCheckpoint = 0;
-        // NPCs held in conversation: whether their AI was off before
-        std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mHeldSpeakers;
+        struct HeldSpeaker
+        {
+            ESM::RefNum mRefNum;
+            bool mAIWasOff = false; // before the hold
+            float mHealth = 0; // at the start of the hold; a hit ends the conversation
+            bool mWasAttacked = false;
+        };
+        std::map<std::uint64_t, HeldSpeaker> mHeldSpeakers;
+        // Closes every talker's window
+        void endConversationsWith(const ESM::RefNum& speaker);
         std::uint64_t mConversations = 0;
         // Replies to list-or-delete logins, sent once on disk; then the connection closes
         struct Closing

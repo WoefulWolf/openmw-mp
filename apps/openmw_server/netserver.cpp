@@ -1925,6 +1925,25 @@ namespace OMWServer
         }
     }
 
+    void NetServer::endConversationsWith(const ESM::RefNum& speaker)
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (player.mTalkingTo != speaker || !player.mStory)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (!body.isEmpty())
+            {
+                NoticeCapture notices(player.mNotices);
+                StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
+            }
+            player.mTalkingTo.reset();
+            Protocol::DialogueReply ended{ { speaker.mIndex, speaker.mContentFile }, Protocol::DialogueReply::sEnded };
+            send(connection, ended, Net::Delivery::Reliable);
+        }
+    }
+
     void NetServer::holdSpeakers()
     {
         // Each speaker's first talker
@@ -1947,11 +1966,11 @@ namespace OMWServer
                 ++it;
                 continue;
             }
-            const MWWorld::Ptr speaker = worldModel.getPtr(it->second.first);
+            const MWWorld::Ptr speaker = worldModel.getPtr(it->second.mRefNum);
             if (!speaker.isEmpty())
             {
                 if (MWBase::LuaManager::ActorControls* controls = lua.getActorControls(speaker))
-                    controls->mDisableAI = it->second.second;
+                    controls->mDisableAI = it->second.mAIWasOff;
             }
             it = mHeldSpeakers.erase(it);
         }
@@ -1963,11 +1982,26 @@ namespace OMWServer
                 continue;
             MWMechanics::CreatureStats& stats = speaker.getClass().getCreatureStats(speaker);
             MWBase::LuaManager::ActorControls* controls = lua.getActorControls(speaker);
-            if (controls == nullptr || stats.getAiSequence().isInCombat() || stats.isDead())
+            // No AI controls to switch off: leave it
+            if (controls == nullptr)
                 continue;
-            if (mHeldSpeakers.try_emplace(key, held.first, controls->mDisableAI).second)
+            const float health = stats.getHealth().getCurrent();
+            auto [heldIt, holding] = mHeldSpeakers.try_emplace(
+                key, HeldSpeaker{ held.first, controls->mDisableAI, health, stats.getAttacked() });
+            if (holding)
                 Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId() << " stops to talk with "
                                  << held.second->mName;
+            // Attacked, hurt, fighting or dead: the conversation ends and it may defend itself
+            if (stats.isDead() || stats.getAiSequence().isInCombat() || health < heldIt->second.mHealth
+                || (stats.getAttacked() && !heldIt->second.mWasAttacked))
+            {
+                controls->mDisableAI = heldIt->second.mAIWasOff;
+                mHeldSpeakers.erase(heldIt);
+                Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId()
+                                 << " is attacked; its conversations end";
+                endConversationsWith(held.first);
+                continue;
+            }
             controls->mDisableAI = true;
             MWMechanics::Movement& movement = speaker.getClass().getMovementSettings(speaker);
             movement.mPosition[0] = movement.mPosition[1] = 0;
