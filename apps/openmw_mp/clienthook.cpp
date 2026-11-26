@@ -1260,6 +1260,19 @@ namespace OMWMp
         }
         mFarSnapshots = 0;
         world.moveObjectBy(player, error, false);
+        // Logged once every few seconds at most
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        ++mSnaps;
+        mLargestSnap = std::max(mLargestSnap, error.length());
+        if (now - mSnapsSince > 5.0)
+        {
+            Log(Debug::Info) << "Multiplayer: the server corrected the player " << mSnaps << " times in "
+                             << static_cast<int>(now - mSnapsSince) << " s, at most by "
+                             << static_cast<int>(mLargestSnap) << " units, last to (" << static_cast<int>(server.x()) << ", " << static_cast<int>(server.y()) << ")";
+            mSnaps = 0;
+            mLargestSnap = 0.f;
+            mSnapsSince = now;
+        }
         for (auto& [sequence, position] : mPredicted)
             position += error;
         Log(Debug::Info) << "Multiplayer: snapped the player " << error.length() << " units to the server";

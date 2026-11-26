@@ -72,6 +72,10 @@ namespace OMWMp
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
         std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
         int mFarSnapshots = 0; // in a row with the player somewhere else entirely
+        // Hard corrections, for the log
+        int mSnaps = 0;
+        float mLargestSnap = 0.f;
+        double mSnapsSince = 0.0;
         int mFramesSincePhase = 0;
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();
