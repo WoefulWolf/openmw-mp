@@ -103,8 +103,10 @@ namespace OMWServer
         constexpr float reportedSavingMinimum = 64.f; // units
         // Wall check rays: at the waist and just above the highest step the physics climbs
         constexpr float reportedLowRay = 48.f;
-        // Slack on top of the jump height (slopes, ledges)
+        // Margin over the body's jump height above where it last stood
         constexpr float reportedJumpMargin = 64.f;
+        // Ground this close under the feet counts as standing (slopes, steps)
+        constexpr float reportedGroundTolerance = 24.f;
 
         // The body's own cell, the 3x3 grid around it outside, or its interior
         bool inView(const MWWorld::CellStore& cell, const MWWorld::Ptr& body,
@@ -2932,8 +2934,10 @@ namespace OMWServer
         }
     }
 
-    const char* NetServer::refuseReportedMove(const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to) const
+    const char* NetServer::refuseReportedMove(
+        const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to, bool& grounded) const
     {
+        grounded = false;
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         const MWWorld::Class& cls = body.getClass();
         const MWMechanics::CreatureStats& stats = cls.getCreatureStats(body);
@@ -2958,15 +2962,15 @@ namespace OMWServer
 
         const bool floats = world.isFlying(body) || world.isSwimming(body)
             || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0;
-        if (to.z() > from.z() && !floats)
+        const osg::Vec3f waist(0.f, 0.f, halfExtents.z());
+        grounded = floats
+            || rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reportedGroundTolerance), solid).mHit;
+        if (!grounded && to.z() > from.z())
         {
-            // No higher than a jump goes
+            // No higher than a jump above where it last stood; not the ground under it, which falls away downhill
             const float jump = cls.getJump(body);
             const float reach = jump * jump / (2.f * Constants::GravityUnits) + reportedJumpMargin;
-            const osg::Vec3f waist(0.f, 0.f, halfExtents.z());
-            const MWPhysics::RayCastingResult ground
-                = rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reach), solid);
-            if (!ground.mHit)
+            if (to.z() - player.mGroundZ.value_or(from.z()) > reach)
                 return "too high";
         }
         return nullptr;
@@ -3003,11 +3007,13 @@ namespace OMWServer
             if (input.mTeleports != player.mTeleports)
             {
                 player.mLastReported.reset();
+                player.mGroundZ.reset();
                 continue;
             }
 
             const osg::Vec3f to = fromWire(input.mPosition);
-            if (const char* why = refuseReportedMove(player, body, to))
+            bool grounded = false;
+            if (const char* why = refuseReportedMove(player, body, to, grounded))
             {
                 // Server physics stands; correct the client and charge its next reports from there
                 ++player.mRefusedMoves;
@@ -3025,8 +3031,11 @@ namespace OMWServer
                     player.mRefusedLogged = now;
                 }
                 player.mLastReported.reset();
+                player.mGroundZ.reset();
                 continue;
             }
+            if (grounded)
+                player.mGroundZ = to.z();
             player.mMoveBudget -= (to - player.mLastReported.value_or(body.getRefData().getPosition().asVec3())).length();
             if (to != body.getRefData().getPosition().asVec3())
                 body = world.moveObject(body, to);

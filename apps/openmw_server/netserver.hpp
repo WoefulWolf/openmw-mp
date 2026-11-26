@@ -165,6 +165,7 @@ namespace OMWServer
             std::uint32_t mSettledInput = 0; // last input whose position was checked
             bool mTookReport = false; // body placed at the report this tick; the snapshot acks the previous input
             std::optional<osg::Vec3f> mLastReported; // the next move is charged from here
+            std::optional<float> mGroundZ; // last standing, swimming or flying height
             int mRefusedMoves = 0; // since the last log line
             const char* mRefusedWhy = nullptr;
             std::chrono::steady_clock::time_point mRefusedLogged;
@@ -369,8 +370,9 @@ namespace OMWServer
             std::optional<MWScript::Locals> mSpeakerLocals;
         };
         ConversationStep beforeStep(const Player& player, const MWWorld::Ptr& speaker, const MWWorld::Ptr& body) const;
-        /// Reason the reported move is refused, or nullptr
-        const char* refuseReportedMove(const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to) const;
+        /// Reason the reported move is refused, or nullptr. grounded: it stands there
+        const char* refuseReportedMove(
+            const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to, bool& grounded) const;
         void afterStep(const Player& player, const MWWorld::Ptr& body, ConversationStep& before);
         void releaseEscorts(Player& player); // undo and send home its followers
         void sendHome(Escort& escort, const MWWorld::Ptr& follower, bool instantly);

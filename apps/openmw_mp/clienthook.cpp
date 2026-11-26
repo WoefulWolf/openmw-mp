@@ -1336,8 +1336,11 @@ namespace OMWMp
         const double at = now();
         if (at - mSnapsSince < 5.0)
             return;
+        // The clock starts at 0, so the first line covers everything since joining
+        const std::string since = mSnapsSince == 0.0 ? std::string("since joining")
+                                                     : "in " + std::to_string(static_cast<int>(at - mSnapsSince)) + " s";
         Log(Debug::Info) << "Multiplayer: the server corrected the player " << mBlends << " times smoothly and "
-                         << mSnaps << " at once in " << static_cast<int>(at - mSnapsSince) << " s, at most by "
+                         << mSnaps << " at once " << since << ", at most by "
                          << static_cast<int>(mLargestSnap) << " units, last to (" << static_cast<int>(server.x())
                          << ", " << static_cast<int>(server.y()) << ")";
         mSnaps = mBlends = 0;

@@ -90,6 +90,7 @@ int main(int argc, char** argv)
     float fightRange = 110.f; // --fight: how close to stand before attacking
     // --report-walk: units a second; reports its own positions like a real client
     float reportSpeed = 0.f;
+    float reportClimb = 0.f; // --report-climb: units a second of rise while walking, like a cheat
     std::string castSpell; // --fight with this spell ready instead of a weapon
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
@@ -187,6 +188,8 @@ int main(int argc, char** argv)
             fightRange = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--report-walk")
             reportSpeed = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--report-climb")
+            reportClimb = static_cast<float>(std::atof(value.c_str()));
     }
 
     std::string error;
@@ -1044,7 +1047,7 @@ int main(int argc, char** argv)
                 {
                     reportFrom->mX += std::sin(input.mYaw) * reportSpeed * 0.033f;
                     reportFrom->mY += std::cos(input.mYaw) * reportSpeed * 0.033f;
-                    reportFrom->mZ = last.mPosition.mZ;
+                    reportFrom->mZ = reportClimb > 0.f ? reportFrom->mZ + reportClimb * 0.033f : last.mPosition.mZ;
                 }
                 input.mPosition = *reportFrom;
                 input.mFlags |= Protocol::Input::sReported;
