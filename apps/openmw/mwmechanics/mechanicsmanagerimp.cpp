@@ -1677,6 +1677,10 @@ namespace MWMechanics
     void MechanicsManager::startCombat(
         const MWWorld::Ptr& ptr, const MWWorld::Ptr& target, const std::set<MWWorld::Ptr>* targetAllies)
     {
+        // Multiplayer: remote players fight without AI, like the player
+        if (MWBase::Environment::get().getWorld()->isRemotePlayer(ptr))
+            return;
+
         CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
 
         // Don't add duplicate packages nor add packages to dead actors.

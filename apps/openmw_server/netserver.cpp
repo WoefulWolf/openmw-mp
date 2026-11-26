@@ -1823,6 +1823,19 @@ namespace OMWServer
         {
             if (!it->mReturning)
             {
+                // Logged when it changes; followers help their character as in vanilla
+                const MWWorld::Ptr follower = worldModel.getPtr(it->mFollower);
+                MWWorld::Ptr target;
+                if (!follower.isEmpty())
+                    follower.getClass().getCreatureStats(follower).getAiSequence().getCombatTarget(target);
+                const ESM::RefNum fighting = target.isEmpty() ? ESM::RefNum() : target.getCellRef().getRefNum();
+                if (fighting != it->mFighting)
+                {
+                    it->mFighting = fighting;
+                    if (!target.isEmpty())
+                        Log(Debug::Info) << "Story: " << follower.getCellRef().getRefId() << ", following "
+                                         << it->mCharacter << ", fights " << target.getCellRef().getRefId();
+                }
                 ++it;
                 continue;
             }

@@ -1559,14 +1559,20 @@ namespace MWMechanics
             SidingCache cachedAllies{ *this, true }; // will be filled as engageCombat iterates
 
             const bool aiActive = MWBase::Environment::get().getMechanicsManager()->isAIActive();
-            const ESM::RefNum attackedByPlayerNum = player.getClass().getCreatureStats(player).getHitAttemptActor();
-            if (attackedByPlayerNum.isSet())
+            // Multiplayer: remote players keep their combat targets as the player does
+            std::vector<MWWorld::Ptr> players = MWBase::Environment::get().getWorld()->getRemotePlayers();
+            players.push_back(player);
+            for (const MWWorld::Ptr& playerControlled : players)
             {
+                const ESM::RefNum attackedByPlayerNum
+                    = playerControlled.getClass().getCreatureStats(playerControlled).getHitAttemptActor();
+                if (!attackedByPlayerNum.isSet())
+                    continue;
                 const MWWorld::Ptr playerHitAttemptActor
                     = MWBase::Environment::get().getWorldModel()->getPtr(attackedByPlayerNum);
 
                 if (!playerHitAttemptActor.isInCell())
-                    player.getClass().getCreatureStats(player).setHitAttemptActor({});
+                    playerControlled.getClass().getCreatureStats(playerControlled).setHitAttemptActor({});
             }
             const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
 
@@ -1586,15 +1592,20 @@ namespace MWMechanics
 
                 // If dead or no longer in combat, no longer store any actors who attempted to hit us. Also remove for
                 // the player.
-                if (!isPlayer
+                if (!isPlayerControlled(actor.getPtr())
                     && (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead()
                         || !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).getAiSequence().isInCombat()
                         || !inProcessingRange))
                 {
                     actor.getPtr().getClass().getCreatureStats(actor.getPtr()).setHitAttemptActor({});
-                    ESM::RefNum playerHitNum = player.getClass().getCreatureStats(player).getHitAttemptActor();
-                    if (playerHitNum.isSet() && playerHitNum == actor.getPtr().getCellRef().getRefNum())
-                        player.getClass().getCreatureStats(player).setHitAttemptActor({});
+                    for (const MWWorld::Ptr& playerControlled : players)
+                    {
+                        MWMechanics::CreatureStats& playerStats
+                            = playerControlled.getClass().getCreatureStats(playerControlled);
+                        ESM::RefNum playerHitNum = playerStats.getHitAttemptActor();
+                        if (playerHitNum.isSet() && playerHitNum == actor.getPtr().getCellRef().getRefNum())
+                            playerStats.setHitAttemptActor({});
+                    }
                 }
 
                 const Misc::TimerStatus engageCombatTimerStatus = actor.updateEngageCombatTimer(duration);

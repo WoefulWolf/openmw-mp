@@ -9,6 +9,7 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwbase/world.hpp"
 #include "../mwworld/class.hpp"
 #include "actorutil.hpp"
 #include "aiactivate.hpp"
@@ -387,6 +388,9 @@ namespace MWMechanics
     {
         if (actor == getPlayer())
             throw std::runtime_error("Can't add AI packages to player");
+        // Multiplayer: remote player bodies have no AI of their own
+        if (MWBase::Environment::get().getWorld()->isRemotePlayer(actor))
+            return;
 
         // Stop combat when a non-combat AI package is added
         if (isActualAiPackage(package.getTypeId()))

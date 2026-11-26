@@ -67,6 +67,9 @@ namespace OMWMp
         // Further is another place (door, script): followed as a teleport
         constexpr float selfCorrectionTeleport = 4096.f;
         constexpr float correctionRate = 10.f; // per second
+        // A landing or strafe start disagrees for a tick or two and fixes itself; correct only
+        // what lasts.
+        constexpr double correctionPatience = 0.2; // seconds
         constexpr double interpolationDelay = 0.1; // seconds, three ticks at 30 Hz
         constexpr double trackTimeout = 2.0; // seconds without a sample before dropping the track
 
@@ -1267,14 +1270,22 @@ namespace OMWMp
         if (error.length() <= selfCorrectionDeadZone)
         {
             mPendingCorrection = osg::Vec3f();
+            mDisagreeingSince.reset();
             return;
         }
         if (error.length() < selfCorrectionSnap)
         {
+            if (!mDisagreeingSince)
+                mDisagreeingSince = now();
+            if (now() - *mDisagreeingSince < correctionPatience)
+                return;
+            if (mPendingCorrection.length2() == 0.f)
+                noteCorrection(false, error.length(), server);
             mPendingCorrection = error;
             return;
         }
         mPendingCorrection = osg::Vec3f();
+        mDisagreeingSince.reset();
         if (error.length() > selfCorrectionTeleport)
         {
             // Somewhere else entirely, so a teleport should be on its way. If not, go there as one:
@@ -1288,22 +1299,27 @@ namespace OMWMp
         }
         mFarSnapshots = 0;
         world.moveObjectBy(player, error, false);
-        // Logged once every few seconds at most
-        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        ++mSnaps;
-        mLargestSnap = std::max(mLargestSnap, error.length());
-        if (now - mSnapsSince > 5.0)
-        {
-            Log(Debug::Info) << "Multiplayer: the server corrected the player " << mSnaps << " times in "
-                             << static_cast<int>(now - mSnapsSince) << " s, at most by "
-                             << static_cast<int>(mLargestSnap) << " units, last to (" << static_cast<int>(server.x()) << ", " << static_cast<int>(server.y()) << ")";
-            mSnaps = 0;
-            mLargestSnap = 0.f;
-            mSnapsSince = now;
-        }
+        noteCorrection(true, error.length(), server);
         for (auto& [sequence, position] : mPredicted)
             position += error;
         Log(Debug::Info) << "Multiplayer: snapped the player " << error.length() << " units to the server";
+    }
+
+    void ClientHook::noteCorrection(bool snap, float size, const osg::Vec3f& server)
+    {
+        // Logged at most every few seconds
+        ++(snap ? mSnaps : mBlends);
+        mLargestSnap = std::max(mLargestSnap, size);
+        const double at = now();
+        if (at - mSnapsSince < 5.0)
+            return;
+        Log(Debug::Info) << "Multiplayer: the server corrected the player " << mBlends << " times smoothly and "
+                         << mSnaps << " at once in " << static_cast<int>(at - mSnapsSince) << " s, at most by "
+                         << static_cast<int>(mLargestSnap) << " units, last to (" << static_cast<int>(server.x())
+                         << ", " << static_cast<int>(server.y()) << ")";
+        mSnaps = mBlends = 0;
+        mLargestSnap = 0.f;
+        mSnapsSince = at;
     }
 
     void ClientHook::drawPuppet(Puppet& puppet, double renderTime)

@@ -74,9 +74,12 @@ namespace OMWMp
         int mFarSnapshots = 0; // in a row with the player somewhere else entirely
         // Hard corrections, for the log
         int mSnaps = 0;
-        double mSlowFrameLogged = 0.0;
+        int mBlends = 0;
         float mLargestSnap = 0.f;
         double mSnapsSince = 0.0;
+        double mSlowFrameLogged = 0.0;
+        std::optional<double> mDisagreeingSince; // prediction off by more than the dead zone since
+        void noteCorrection(bool snap, float size, const osg::Vec3f& server);
         int mFramesSincePhase = 0;
         void applyPlaced(const Multiplayer::Protocol::ObjectPlaced& placed);
         void reportUnequips();

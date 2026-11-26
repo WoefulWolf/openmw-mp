@@ -338,6 +338,7 @@ namespace OMWServer
             bool mReturning = false; // released, walking home while seen
             osg::Vec3f mLastPosition;
             float mStillSeconds = 0;
+            ESM::RefNum mFighting; // for the log
         };
         std::vector<Escort> mEscorts;
         // Story and actors before a conversation step, to see who starts following and what changed
