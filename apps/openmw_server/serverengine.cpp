@@ -35,6 +35,7 @@
 #include "../openmw/mwlua/worker.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/mechanicsmanagerimp.hpp"
+#include "../openmw/mwmechanics/pathfinding.hpp"
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwscript/scriptmanagerimp.hpp"
 #include "../openmw/mwrender/animation.hpp"
@@ -541,6 +542,8 @@ namespace OMWServer
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
             // Startup scripts run in each character's story instead, never once for the world
             mScriptManager->getGlobalScripts().clear();
+            // Navmesh is only around the server's own player; elsewhere go straight where no path
+            MWMechanics::PathFinder::setStraightWhenUnpathed(true);
             // The client fills in the player's own key binding
             MWScript::setActionBindingHook([](std::string_view action) {
                 return std::string(1, Multiplayer::Protocol::actionKeyMarker) + std::string(action)

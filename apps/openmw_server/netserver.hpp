@@ -167,6 +167,7 @@ namespace OMWServer
             std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
             osg::Vec3f mLastExterior; // for finding the nearest temple
+            std::set<std::uint64_t> mFoes; // as last logged
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             std::set<std::uint64_t> mKnownSpawns; // runtime-created objects the client has
@@ -229,6 +230,8 @@ namespace OMWServer
         void reconcilePhases();
         // Its phase, else the world as it was
         bool visibleFor(const Player& player, const MWWorld::Ptr& object) const;
+        std::vector<MWWorld::Ptr> foesOf(const MWWorld::Ptr& body) const;
+        std::string describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
         // Speakers face the first player talking to them; released ones get their AI back

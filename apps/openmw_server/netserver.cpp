@@ -2271,6 +2271,35 @@ namespace OMWServer
         return object.getRefData().isEnabled();
     }
 
+    std::vector<MWWorld::Ptr> NetServer::foesOf(const MWWorld::Ptr& body) const
+    {
+        std::vector<MWWorld::Ptr> foes;
+        const auto note = [&](const MWWorld::Ptr& actor) {
+            const MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (!stats.isDead() && stats.getAiSequence().isInCombat(body))
+                foes.push_back(actor);
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>(note);
+            cell->forEachType<ESM::Creature>(note);
+        }
+        return foes;
+    }
+
+    std::string NetServer::describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const
+    {
+        const osg::Vec3f at = foe.getRefData().getPosition().asVec3();
+        const ESM::RefNum refNum = foe.getCellRef().getRefNum();
+        return foe.getCellRef().getRefId().toDebugString() + " (" + std::to_string(refNum.mContentFile) + ":"
+            + std::to_string(refNum.mIndex) + ", " + foe.getCell()->getCell()->getId().toDebugString() + ") "
+            + std::to_string(static_cast<int>((at - body.getRefData().getPosition().asVec3()).length()))
+            + " units away" + (visibleFor(player, foe) ? "" : ", not shown to them")
+            + (foe.getRefData().isEnabled() ? "" : ", disabled")
+            + (player.mKnownSpawns.contains(refKey(refNum)) || refNum.hasContentFile() ? "" : ", never introduced");
+    }
+
     void NetServer::logStory(const Player& player)
     {
         std::string quests;
@@ -2877,12 +2906,28 @@ namespace OMWServer
             if (!body.getClass().getCreatureStats(body).isDead())
             {
                 player.mDiedAt.reset();
+                // For the log
+                std::set<std::uint64_t> foes;
+                for (const MWWorld::Ptr& foe : foesOf(body))
+                {
+                    const std::uint64_t key = refKey(foe.getCellRef().getRefNum());
+                    foes.insert(key);
+                    if (!player.mFoes.contains(key))
+                        Log(Debug::Info) << "Network: " << describeFoe(player, body, foe) << ", fights "
+                                         << player.mName;
+                }
+                player.mFoes = std::move(foes);
                 continue;
             }
             if (!player.mDiedAt)
             {
                 player.mDiedAt = now;
-                Log(Debug::Info) << "Network: " << player.mName << " died";
+                std::string foes;
+                for (const MWWorld::Ptr& foe : foesOf(body))
+                    foes += (foes.empty() ? "" : ", ") + describeFoe(player, body, foe);
+                player.mFoes.clear();
+                Log(Debug::Info) << "Network: " << player.mName << " died"
+                                 << (foes.empty() ? std::string() : "; fighting them: " + foes);
                 continue;
             }
             if (now - *player.mDiedAt < respawnDelay)

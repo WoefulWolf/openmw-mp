@@ -1503,9 +1503,17 @@ namespace OMWMp
                 it = mActorTracks.erase(it); // out of view
                 continue;
             }
-            const MWWorld::Ptr actor = localObject(Protocol::RefNum{
+            MWWorld::Ptr actor = localObject(Protocol::RefNum{
                 static_cast<std::uint32_t>(it->first & 0xffffffffu), static_cast<std::int32_t>(it->first >> 32) });
             const std::optional<Track::Sample> sample = it->second.at(renderTime);
+            // Crossed into a cell not shown here, or left in an unloaded one: put it back where
+            // the server has it, or it would fight unseen.
+            if (sample && !actor.isEmpty() && actor.isInCell() && !scene.isCellActive(*actor.getCell())
+                && actor.getCell()->isExterior())
+            {
+                if (MWWorld::CellStore* cell = activeExteriorCellAt(sample->mPosition))
+                    actor = MWBase::Environment::get().getWorld()->moveObject(actor, cell, sample->mPosition);
+            }
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {
                 const auto status = mActorStatus.find(it->first);

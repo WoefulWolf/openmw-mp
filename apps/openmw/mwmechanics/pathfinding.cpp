@@ -373,7 +373,7 @@ namespace MWMechanics
         if (status != DetourNavigator::Status::Success)
             mPath.clear();
 
-        if (status == DetourNavigator::Status::NavMeshNotFound)
+        if (status == DetourNavigator::Status::NavMeshNotFound || (sStraightWhenUnpathed && mPath.empty()))
             mPath.push_back(endPoint);
 
         mConstructed = !mPath.empty();
@@ -410,7 +410,7 @@ namespace MWMechanics
         if (mPath.empty())
             buildPathByPathgridImpl(startPoint, endPoint, pathgridGraph, std::back_inserter(mPath));
 
-        if (status == DetourNavigator::Status::NavMeshNotFound && mPath.empty())
+        if ((status == DetourNavigator::Status::NavMeshNotFound || sStraightWhenUnpathed) && mPath.empty())
             mPath.push_back(endPoint);
 
         mConstructed = !mPath.empty();

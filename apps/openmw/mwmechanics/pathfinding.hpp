@@ -94,6 +94,9 @@ namespace MWMechanics
 
         PathFinder() = default;
 
+        // Multiplayer: no navmesh near remote players, so fall back to a straight line
+        static void setStraightWhenUnpathed(bool straight) { sStraightWhenUnpathed = straight; }
+
         void clearPath()
         {
             mConstructed = false;
@@ -144,6 +147,7 @@ namespace MWMechanics
         }
 
     private:
+        static inline bool sStraightWhenUnpathed = false;
         bool mConstructed = false;
         std::deque<osg::Vec3f> mPath;
         const MWWorld::CellStore* mCell = nullptr;
