@@ -323,7 +323,10 @@ namespace OMWServer
             file = Misc::StringUtils::lowerCase(file);
     }
 
-    NetServer::~NetServer() = default;
+    NetServer::~NetServer()
+    {
+        MWWorld::CellStore::setRespawnHook({});
+    }
 
     void NetServer::restoreWorld()
     {
@@ -402,6 +405,22 @@ namespace OMWServer
             restoreWorld();
             // Unique and quest items, from the content, before anyone joins
             mLoot.classify(*MWBase::Environment::get().getESMStore());
+            mRespawns.setMinuteSeconds(mSettings.mRespawnMinuteSeconds);
+            if (const auto respawns = mStorage.loadNow("world", "respawns"))
+                mRespawns.decode(*respawns);
+            Log(Debug::Info) << "Respawn: " << mRespawns.pendingCount() << " objects wait to come back";
+            // What is due comes back as a cell loads, before it enters the scene.
+            MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
+                const std::vector<ESM::RefNum> restored = mRespawns.restore(cell, Respawns::Clock::now());
+                if (restored.empty())
+                    return;
+                Protocol::ObjectsRestored message;
+                for (const ESM::RefNum& refNum : restored)
+                    message.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
+                for (const auto& [connection, player] : mPlayers)
+                    if (player.mWelcomed)
+                        send(connection, message, Net::Delivery::Reliable);
+            });
         }
         catch (const std::exception& e)
         {
@@ -469,6 +488,7 @@ namespace OMWServer
             data[4 + i] = static_cast<std::byte>((static_cast<std::uint32_t>(last.mContentFile) >> (8 * i)) & 0xff);
         }
         writes.push_back(Storage::Write{ "world", "last generated reference", std::move(data) });
+        writes.push_back(Storage::Write{ "world", "respawns", mRespawns.encode() });
         std::vector<std::byte> baseline;
         for (const auto& [key, entry] : mPhaseBaseline)
         {
@@ -1458,6 +1478,7 @@ namespace OMWServer
 
         const ESM::RefId record = ESM::RefId::deserializeText(move.mRecord);
         MWWorld::ContainerStore& containerStore = container.getClass().getContainerStore(container);
+        const int hadThere = containerStore.count(record);
         MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
         int moved = 0;
         const LootRules::Source* source = mLoot.uniqueSource(record);
@@ -1506,6 +1527,8 @@ namespace OMWServer
             moved = move.mTake ? Containers::moveItems(containerStore, bodyStore, record, move.mCount, false)
                                : Containers::moveItems(bodyStore, containerStore, record, move.mCount, true);
         player.mTouchedCells.insert(container.getCell());
+        if (containerStore.count(record) < hadThere) // the world's, not a character's own copy
+            mRespawns.noticeTaken(container, Respawns::Clock::now());
         Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
         // The inventory sync covers the player's side
@@ -2437,7 +2460,10 @@ namespace OMWServer
             if (ptr.isEmpty() || !ptr.isInCell() || ptr.mRef->isDeleted())
             {
                 if (!keepForOthers(*it))
+                {
                     removed.mObjects.push_back({ it->mRefNum.mIndex, it->mRefNum.mContentFile });
+                    freeTakenRefNum(*it);
+                }
                 it = mPendingRemovals.erase(it);
             }
             else if (--it->mTicksLeft <= 0)
@@ -2452,6 +2478,44 @@ namespace OMWServer
             if (player.mWelcomed)
                 send(connection, removed, Net::Delivery::Reliable);
         }
+    }
+
+    void NetServer::freeTakenRefNum(const PendingRemoval& removal)
+    {
+        if (removal.mCell == nullptr || !removal.mRefNum.hasContentFile())
+            return;
+        MWWorld::Ptr world;
+        removal.mCell->forEach(
+            [&](const MWWorld::Ptr& ptr) {
+                if (ptr.getCellRef().getRefNum() != removal.mRefNum)
+                    return true;
+                world = ptr;
+                return false;
+            },
+            true);
+        if (world.isEmpty() || !world.mRef->isDeleted())
+            return;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        const MWWorld::Ptr taken = worldModel.getPtr(removal.mRefNum);
+        if (!taken.isEmpty() && !taken.isInCell())
+        {
+            taken.getCellRef().unsetRefNum();
+            worldModel.registerPtr(taken);
+        }
+        worldModel.registerPtr(world);
+        mRespawns.noticeTaken(world, Respawns::Clock::now());
+    }
+
+    void NetServer::noticeRespawns()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - mRespawnsNoticed < std::chrono::seconds(2))
+            return;
+        mRespawnsNoticed = now;
+        const MWWorld::CellStore* own = MWBase::Environment::get().getWorld()->getPlayerPtr().getCell();
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            if (cell != own)
+                mRespawns.notice(*cell, Respawns::Clock::now());
     }
 
     bool NetServer::keepForOthers(const PendingRemoval& removal)

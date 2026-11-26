@@ -88,6 +88,7 @@ int main(int argc, char** argv)
     bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
+    std::uint32_t fightActor = 0; // --fight-actor: by reference index, instead of the nearest
     // --report-walk: units a second; reports its own positions like a real client
     float reportSpeed = 0.f;
     float reportClimb = 0.f; // --report-climb: units a second of rise while walking, like a cheat
@@ -186,6 +187,8 @@ int main(int argc, char** argv)
             castSpell = value;
         else if (key == "--fight-range")
             fightRange = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--fight-actor")
+            fightActor = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
         else if (key == "--report-walk")
             reportSpeed = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--report-climb")
@@ -798,6 +801,8 @@ int main(int argc, char** argv)
                             for (const Candidate& a : candidatesOf(*s))
                             {
                                 const float d = std::hypot(a.mPosition.mX - s->mPosition.mX, a.mPosition.mY - s->mPosition.mY);
+                                if (fightActor != 0 && (a.mKey & 0xffffffffu) != fightActor)
+                                    continue;
                                 if (!a.mDead && d < nearest)
                                 {
                                     nearest = d;

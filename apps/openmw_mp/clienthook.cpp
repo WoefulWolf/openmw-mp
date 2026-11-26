@@ -399,6 +399,18 @@ namespace OMWMp
         }
         else if (const auto* inventory = std::get_if<Protocol::InventoryState>(&message))
             applyInventory(*inventory);
+        else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
+        {
+            // Respawned on the server
+            MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+            for (const Protocol::RefNum& refNum : restored->mObjects)
+            {
+                mRemoved.erase(key(refNum));
+                const MWWorld::Ptr ptr = worldModel.getPtr(ESM::RefNum{ refNum.mIndex, refNum.mContentFile });
+                if (!ptr.isEmpty() && ptr.isInCell() && ptr.mRef->isDeleted())
+                    MWBase::Environment::get().getWorld()->undeleteObject(ptr);
+            }
+        }
         else if (const auto* removed = std::get_if<Protocol::ObjectsRemoved>(&message))
         {
             for (const Protocol::RefNum& refNum : removed->mObjects)

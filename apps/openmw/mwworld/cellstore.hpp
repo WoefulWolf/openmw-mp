@@ -336,6 +336,9 @@ namespace MWWorld
         void respawn();
         ///< Check mLastRespawn and respawn references if necessary. This is a no-op if the cell is not loaded.
 
+        /// Multiplayer: runs at the end of respawn(), before the cell enters the scene
+        static void setRespawnHook(std::function<void(CellStore&)> hook);
+
         CellStore* getOriginCell(const Ptr& object) const;
 
         Ptr getPtr(ESM::RefId id);
@@ -358,6 +361,8 @@ namespace MWWorld
         float mWaterLevel;
 
         MWWorld::TimeStamp mLastRespawn;
+
+        static inline std::function<void(CellStore&)> sRespawnHook;
 
         template <typename T>
         static constexpr std::size_t getTypeIndex()

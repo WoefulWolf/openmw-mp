@@ -397,6 +397,7 @@ namespace OMWServer
                     {
                         mNetServer->noticeTeleports();
                         mNetServer->noticeRemovals();
+                        mNetServer->noticeRespawns();
                         mNetServer->applyInputs();
                 mNetServer->respawnDead();
                         mNetServer->expireLingering();
@@ -546,6 +547,7 @@ namespace OMWServer
             Log(Debug::Info) << "Storage: characters are saved in " << database;
             settings.mStoryTest = mOptions.mStoryTest;
             settings.mTestConsole = mOptions.mTestConsole;
+            settings.mRespawnMinuteSeconds = mOptions.mRespawnMinuteSeconds;
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage,
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
             // Startup scripts run in each character's story instead, never once for the world

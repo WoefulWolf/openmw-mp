@@ -76,6 +76,9 @@ namespace MWMechanics
         // actor attacks. It is cleared when combat ends.
         ESM::RefNum mHitAttemptActor;
 
+        // Who was fighting it when it died; not saved
+        ESM::RefNum mKiller;
+
         // The difference between view direction and lower body direction.
         float mSideMovementAngle = 0;
 
@@ -261,6 +264,9 @@ namespace MWMechanics
         const ESM::RefId& getLastHitAttemptObject() const;
         void setHitAttemptActor(ESM::RefNum actorId);
         ESM::RefNum getHitAttemptActor() const;
+
+        /// Who was fighting this actor when it died, if anyone
+        ESM::RefNum getKiller() const;
 
         void writeState(ESM::CreatureStats& state) const;
 

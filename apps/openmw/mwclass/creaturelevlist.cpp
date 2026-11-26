@@ -109,6 +109,20 @@ namespace MWClass
         sSpawning = enabled;
     }
 
+    MWWorld::Ptr CreatureLevList::getSpawned(const MWWorld::Ptr& list)
+    {
+        if (!list.getRefData().getCustomData())
+            return {};
+        return list.getRefData().getCustomData()->asCreatureLevListCustomData().getSpawnedPtr();
+    }
+
+    void CreatureLevList::spawnAgain(const MWWorld::Ptr& list)
+    {
+        // Without custom data it spawns anyway.
+        if (list.getRefData().getCustomData())
+            list.getRefData().getCustomData()->asCreatureLevListCustomData().mSpawn = true;
+    }
+
     void CreatureLevList::insertObjectRendering(
         const MWWorld::Ptr& ptr, const std::string& model, MWRender::RenderingInterface& renderingInterface) const
     {

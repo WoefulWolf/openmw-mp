@@ -179,7 +179,10 @@ namespace MWMechanics
         if (index == 0 && mDynamic[index].getCurrent() < 1)
         {
             if (!mDead)
+            {
                 mTimeOfDeath = MWBase::Environment::get().getWorld()->getTimeStamp();
+                mKiller = mHitAttemptActor; // kept after combat ends, which clears the attempt
+            }
 
             mDead = true;
 
@@ -266,6 +269,7 @@ namespace MWMechanics
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
             mDeathAnimationFinished = false;
+            mKiller = {};
         }
     }
 
@@ -362,6 +366,11 @@ namespace MWMechanics
     const ESM::RefId& CreatureStats::getLastHitAttemptObject() const
     {
         return mLastHitAttemptObject;
+    }
+
+    ESM::RefNum CreatureStats::getKiller() const
+    {
+        return mKiller;
     }
 
     void CreatureStats::setHitAttemptActor(ESM::RefNum actor)

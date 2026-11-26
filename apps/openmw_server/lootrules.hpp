@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <map>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <unordered_set>
@@ -42,6 +44,18 @@ namespace OMWServer
         /// Level and locked; (0, false) if none
         std::pair<int, bool> contentLock(const ESM::RefNum& refNum) const;
 
+        /// 0 if the reference isn't an item
+        int contentCount(const ESM::RefNum& refNum) const;
+
+        /// Named by a script or dialogue: quest-important for an actor
+        bool isNamed(const ESM::RefId& id) const;
+
+        /// An interior with a hostile actor in the content
+        bool isDungeon(const ESM::RefId& cell) const { return mDungeons.contains(cell); }
+
+        /// Fight 70 or more, or a levelled creature
+        static bool isHostile(const MWWorld::ESMStore& store, const ESM::RefId& record);
+
         std::size_t uniqueCount() const { return mUnique.size(); }
         std::size_t questCount() const { return mQuest.size(); }
 
@@ -49,6 +63,9 @@ namespace OMWServer
         std::unordered_map<ESM::RefId, Source> mUnique;
         std::unordered_set<ESM::RefId> mQuest;
         std::map<ESM::RefNum, std::pair<int, bool>> mContentLocks;
+        std::map<ESM::RefNum, int> mContentCounts; // of items placed in the world
+        std::unordered_set<std::string> mNames; // lower case
+        std::set<ESM::RefId> mDungeons;
     };
 }
 

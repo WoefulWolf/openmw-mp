@@ -126,6 +126,7 @@ namespace OMWServer
         std::filesystem::path mDatabase; // empty for multiplayer.sqlite3 in the user data
         std::vector<std::pair<std::string, std::string>> mStoryTest; // character name, console line
         bool mTestConsole = false;
+        double mRespawnMinuteSeconds = 60; // less for tests
         std::vector<std::string> mSpawnTowns; // new characters start in each in turn
         std::filesystem::path mTickLog;
         double mReportIntervalSeconds = 10.0;

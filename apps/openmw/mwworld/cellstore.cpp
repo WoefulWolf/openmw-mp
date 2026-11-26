@@ -1293,7 +1293,16 @@ namespace MWWorld
                         break;
                 }
             }
+
+            // Multiplayer respawn rules, after vanilla's
+            if (sRespawnHook)
+                sRespawnHook(*this);
         }
+    }
+
+    void CellStore::setRespawnHook(std::function<void(CellStore&)> hook)
+    {
+        sRespawnHook = std::move(hook);
     }
 
     void MWWorld::CellStore::rechargeItems(float duration)

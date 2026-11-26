@@ -97,6 +97,9 @@ namespace OMWServer
         mUnique.clear();
         mQuest.clear();
         mContentLocks.clear();
+        mContentCounts.clear();
+        mNames.clear();
+        mDungeons.clear();
 
         // Every content reference by RefNum; a later file's deletion or replacement wins
         struct Placed
@@ -132,6 +135,8 @@ namespace OMWServer
                             continue;
                         }
                         placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
+                        if (!cell.isExterior() && isHostile(store, ref.mRefID))
+                            mDungeons.insert(cell.mId);
                         if (ref.mLockLevel != 0 || ref.mIsLocked)
                             mContentLocks[ref.mRefNum] = { ref.mLockLevel, ref.mIsLocked };
                         else
@@ -156,6 +161,7 @@ namespace OMWServer
         {
             if (!isItemRecord(store, ref.mRecord))
                 continue;
+            mContentCounts[refNum] = ref.mCount;
             ++sources[ref.mRecord];
             lastSource[ref.mRecord] = Source{ refNum, ref.mCount, false };
         }
@@ -195,7 +201,7 @@ namespace OMWServer
         }
 
         // Named by a script or dialogue and unique: a quest item
-        std::unordered_set<std::string> names;
+        std::unordered_set<std::string>& names = mNames;
         for (const ESM::Script& script : store.get<ESM::Script>())
             collectNames(script.mScriptText, names);
         for (const ESM::Dialogue& dialogue : store.get<ESM::Dialogue>())
@@ -203,9 +209,12 @@ namespace OMWServer
             for (const ESM::DialInfo& info : dialogue.mInfo)
             {
                 collectNames(info.mResultScript, names);
+                if (!info.mActor.empty())
+                    names.insert(Misc::StringUtils::lowerCase(info.mActor.toString()));
                 for (const ESM::DialogueCondition& condition : info.mSelects)
                 {
-                    if (condition.mFunction == ESM::DialogueCondition::Function_Item)
+                    if (condition.mFunction == ESM::DialogueCondition::Function_Item
+                        || condition.mFunction == ESM::DialogueCondition::Function_Dead)
                         names.insert(Misc::StringUtils::lowerCase(condition.mVariable));
                 }
             }
@@ -222,7 +231,41 @@ namespace OMWServer
 
         const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
         Log(Debug::Info) << "Loot: " << placed.size() << " references read; " << mUnique.size() << " unique items, "
-                         << mQuest.size() << " of them quest items (" << took.count() << " ms)";
+                         << mQuest.size() << " of them quest items; " << mDungeons.size() << " dungeons ("
+                         << took.count() << " ms)";
+    }
+
+    int LootRules::contentCount(const ESM::RefNum& refNum) const
+    {
+        const auto found = mContentCounts.find(refNum);
+        return found == mContentCounts.end() ? 0 : found->second;
+    }
+
+    bool LootRules::isNamed(const ESM::RefId& id) const
+    {
+        return mNames.contains(Misc::StringUtils::lowerCase(id.toString()));
+    }
+
+    bool LootRules::isHostile(const MWWorld::ESMStore& store, const ESM::RefId& record)
+    {
+        constexpr int hostileFight = 70;
+        switch (store.find(record))
+        {
+            case ESM::REC_NPC_:
+            {
+                const ESM::NPC* npc = store.get<ESM::NPC>().search(record);
+                return npc != nullptr && npc->mAiData.mFight >= hostileFight;
+            }
+            case ESM::REC_CREA:
+            {
+                const ESM::Creature* creature = store.get<ESM::Creature>().search(record);
+                return creature != nullptr && creature->mAiData.mFight >= hostileFight;
+            }
+            case ESM::REC_LEVC:
+                return true;
+            default:
+                return false;
+        }
     }
 
     const LootRules::Source* LootRules::uniqueSource(const ESM::RefId& item) const

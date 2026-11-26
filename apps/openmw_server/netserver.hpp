@@ -26,6 +26,7 @@
 #include "lootrules.hpp"
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
+#include "respawn.hpp"
 #include "storage.hpp"
 #include "story.hpp"
 
@@ -46,6 +47,7 @@ namespace OMWServer
             // Character name and a console line it runs on first join; its story is logged on every join
             std::vector<std::pair<std::string, std::string>> mStoryTest;
             bool mTestConsole = false; // lets test clients run console lines
+            double mRespawnMinuteSeconds = 60; // real seconds per respawn timer minute
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
         };
@@ -74,6 +76,9 @@ namespace OMWServer
 
         /// Items players took; the take itself runs in the Lua sync
         void noticeRemovals();
+
+        /// Schedules respawns for what changed in the loaded cells; checks every 2 s
+        void noticeRespawns();
 
         /// Call at the end of a tick
         void syncInventories();
@@ -381,7 +386,11 @@ namespace OMWServer
 
         // Notes a unique as taken by this character; true if a quest item comes back for others
         bool keepForOthers(const PendingRemoval& removal);
+        /// The taken copy gets a new refnum so the content's original can respawn
+        void freeTakenRefNum(const PendingRemoval& removal);
         LootRules mLoot;
+        Respawns mRespawns{ mLoot };
+        std::chrono::steady_clock::time_point mRespawnsNoticed;
         std::vector<PendingRemoval> mPendingRemovals;
     };
 }

@@ -38,6 +38,12 @@ namespace MWClass
 
         /// Multiplayer: off, levelled lists spawn nothing; the server's creature shows
         static void setSpawning(bool enabled);
+
+        /// The creature it spawned, if still there
+        static MWWorld::Ptr getSpawned(const MWWorld::Ptr& list);
+
+        /// The list spawns a new creature the next time its cell loads.
+        static void spawnAgain(const MWWorld::Ptr& list);
     };
 }
 

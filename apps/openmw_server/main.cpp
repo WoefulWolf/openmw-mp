@@ -54,6 +54,8 @@ namespace
             "comma-separated towns: new characters start in each in turn instead of at --spawn")(
             "test-console", bpo::value<bool>()->implicit_value(true)->default_value(false),
             "headless tests: test clients may run console lines as their own characters (never on a public server)")(
+            "respawn-minute", bpo::value<double>()->default_value(60.0),
+            "seconds a minute of the respawn timers lasts (tests: 1 makes a 15-minute respawn take 15 s)")(
             "story-test", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
             "headless check: NAME:LINE runs the console line as character NAME when it first joins (repeat for more)")(
             "database", bpo::value<std::string>()->default_value(""),
@@ -154,6 +156,7 @@ namespace
         options.mLingerSeconds = variables["linger"].as<float>();
         options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
         options.mTestConsole = variables["test-console"].as<bool>();
+        options.mRespawnMinuteSeconds = variables["respawn-minute"].as<double>();
         for (const std::string& test : variables["story-test"].as<std::vector<std::string>>())
         {
             const std::size_t colon = test.find(':');

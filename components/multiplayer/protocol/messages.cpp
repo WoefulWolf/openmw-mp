@@ -45,6 +45,7 @@ namespace Multiplayer::Protocol
             JournalState = 120,
             PhaseState = 121,
             LockStates = 122,
+            ObjectsRestored = 123,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -510,6 +511,17 @@ namespace Multiplayer::Protocol
                     w.write(refNum.mContentFile);
                 }
             }
+
+            void operator()(const ObjectsRestored& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ObjectsRestored));
+                w.write(static_cast<std::uint16_t>(m.mObjects.size()));
+                for (const RefNum& refNum : m.mObjects)
+                {
+                    w.write(refNum.mIndex);
+                    w.write(refNum.mContentFile);
+                }
+            }
         };
     }
 
@@ -542,6 +554,11 @@ namespace Multiplayer::Protocol
         {
             if (removed->mObjects.size() > maxRemovedObjects)
                 throw std::length_error("too many removed objects for one message");
+        }
+        if (const auto* restored = std::get_if<ObjectsRestored>(&message))
+        {
+            if (restored->mObjects.size() > maxRemovedObjects)
+                throw std::length_error("too many restored objects for one message");
         }
         Writer w;
         std::visit(ServerEncoder{ w }, message);
@@ -1044,6 +1061,19 @@ namespace Multiplayer::Protocol
             case Type::ObjectsRemoved:
             {
                 ObjectsRemoved m;
+                const std::size_t objects = r.readCount(maxRemovedObjects);
+                m.mObjects.resize(objects);
+                for (RefNum& refNum : m.mObjects)
+                {
+                    refNum.mIndex = r.read<std::uint32_t>();
+                    refNum.mContentFile = r.read<std::int32_t>();
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::ObjectsRestored:
+            {
+                ObjectsRestored m;
                 const std::size_t objects = r.readCount(maxRemovedObjects);
                 m.mObjects.resize(objects);
                 for (RefNum& refNum : m.mObjects)

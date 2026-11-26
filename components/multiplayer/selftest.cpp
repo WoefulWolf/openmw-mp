@@ -259,6 +259,14 @@ namespace
         const auto decodedRemoved
             = std::get<Protocol::ObjectsRemoved>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(removed))));
         check(decodedRemoved.mObjects.size() == 1 && decodedRemoved.mObjects[0].mIndex == 12, "removed objects round trip");
+
+        Protocol::ObjectsRestored restored;
+        restored.mObjects.push_back({ 13, 2 });
+        const auto decodedRestored = std::get<Protocol::ObjectsRestored>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(restored))));
+        check(decodedRestored.mObjects.size() == 1 && decodedRestored.mObjects[0].mIndex == 13
+                && decodedRestored.mObjects[0].mContentFile == 2,
+            "restored objects round trip");
     }
 
     void testRejects()

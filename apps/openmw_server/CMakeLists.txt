@@ -5,6 +5,7 @@ set(OPENMW_SERVER_SOURCES
     serverengine.cpp
     cellownership.cpp
     remoteplayers.cpp
+    respawn.cpp
     netserver.cpp
     storage.cpp
     accounts.cpp
