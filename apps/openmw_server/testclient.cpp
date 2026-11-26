@@ -1019,6 +1019,9 @@ int main(int argc, char** argv)
             if (fighter)
                 std::printf("%s: health %.0f of %.0f%s; target health %d of 255\n", name.c_str(), last.mStats.mHealth,
                     last.mStats.mHealthBase, last.mDead ? " (dead)" : "", targetHealthLow);
+            if (watchLast)
+                std::printf("%s: WATCH actor %u at (%.0f, %.0f, %.0f)\n", name.c_str(), watchActor,
+                    watchLast->mX, watchLast->mY, watchLast->mZ);
             nextReport += std::chrono::seconds(2);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));

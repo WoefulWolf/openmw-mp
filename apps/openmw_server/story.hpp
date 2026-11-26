@@ -71,6 +71,35 @@ namespace OMWServer
         /// How many of each quest item it took its own copy of, by holder and item
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
 
+        /// Quests, diary and globals before a dialogue step, so the step can be undone
+        struct Snapshot
+        {
+            struct Quest
+            {
+                int mIndex = -1; // -1 not started
+                bool mFinished = false;
+                std::size_t mEntries = 0;
+            };
+            std::map<ESM::RefId, Quest> mQuests;
+            std::size_t mDiary = 0;
+            std::map<ESM::RefId, ESM::Variant> mGlobals;
+        };
+        Snapshot snapshot() const;
+
+        /// Old quest and global values, and the range of diary entries added
+        struct Undo
+        {
+            std::map<ESM::RefId, Snapshot::Quest> mQuests;
+            std::size_t mDiaryFrom = 0;
+            std::size_t mDiaryTo = 0;
+            std::map<ESM::RefId, ESM::Variant> mGlobals;
+            bool empty() const { return mQuests.empty() && mDiaryFrom == mDiaryTo && mGlobals.empty(); }
+        };
+        Undo changesSince(const Snapshot& before) const;
+
+        /// Later changes to other quests and globals stay
+        void undo(const Undo& undo);
+
         /// Content objects its story moved instantly, mapped to its own copy; the original stays
         std::map<ESM::RefNum, ESM::RefNum>& copies() { return mCopies; }
         const std::map<ESM::RefNum, ESM::RefNum>& copies() const { return mCopies; }

@@ -319,6 +319,42 @@ namespace OMWServer
             MWWorld::CellStore* mCell = nullptr; // where it was
             std::uint32_t mPlayerId = 0; // who is taking it
         };
+        // Started by a conversation step; undone and sent home if the character leaves
+        struct Escort
+        {
+            std::string mCharacter;
+            ESM::RefNum mBody;
+            ESM::RefNum mFollower;
+            ESM::RefId mHomeCell;
+            ESM::Position mHome;
+            Story::Undo mUndo;
+            std::optional<MWScript::Locals> mFollowerLocals; // character's copy of its locals, before
+            bool mReturning = false; // released, walking home while seen
+            osg::Vec3f mLastPosition;
+            float mStillSeconds = 0;
+        };
+        std::vector<Escort> mEscorts;
+        // Story and actors before a conversation step, to see who starts following and what changed
+        struct ConversationStep
+        {
+            Story::Snapshot mStory;
+            struct Actor
+            {
+                std::size_t mFollowing = 0;
+                ESM::RefId mCell;
+                ESM::Position mPosition;
+            };
+            std::map<ESM::RefNum, Actor> mActors;
+            ESM::RefNum mSpeaker;
+            std::optional<MWScript::Locals> mSpeakerLocals;
+        };
+        ConversationStep beforeStep(const Player& player, const MWWorld::Ptr& speaker, const MWWorld::Ptr& body) const;
+        void afterStep(const Player& player, const MWWorld::Ptr& body, ConversationStep& before);
+        void releaseEscorts(Player& player); // undo and send home its followers
+        void sendHome(Escort& escort, const MWWorld::Ptr& follower, bool instantly);
+        void updateReturns(); // escorts walking home
+        unsigned mTicksSinceReturns = 0;
+
         // Notes a unique as taken by this character; true if a quest item comes back for others
         bool keepForOthers(const PendingRemoval& removal);
         LootRules mLoot;

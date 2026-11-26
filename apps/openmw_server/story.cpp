@@ -9,6 +9,9 @@
 #include <components/esm/fourcc.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/journalentry.hpp>
+#include <components/esm3/loadglob.hpp>
+#include <components/esm3/queststate.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/locals.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
@@ -22,6 +25,8 @@
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
+
+#include "savefile.hpp"
 
 namespace OMWServer
 {
@@ -198,6 +203,142 @@ namespace OMWServer
         }
         mRead = true;
         return true;
+    }
+
+    namespace
+    {
+        const std::vector<std::string>& contentFiles()
+        {
+            return MWBase::Environment::get().getWorld()->getContentFiles();
+        }
+
+        std::map<ESM::RefId, ESM::Variant> valuesOf(const MWWorld::Globals& globals)
+        {
+            SaveWriter written(contentFiles());
+            Loading::Listener progress;
+            globals.write(written.writer(), progress);
+            const std::vector<std::byte> data = written.finish();
+            SaveReader read(data, contentFiles());
+            ESM::ESMReader& reader = read.reader();
+            std::map<ESM::RefId, ESM::Variant> values;
+            while (reader.hasMoreRecs())
+            {
+                const ESM::NAME name = reader.getRecName();
+                reader.getRecHeader();
+                if (name.toInt() != ESM::REC_GLOB)
+                {
+                    reader.skipRecord();
+                    continue;
+                }
+                ESM::Global global;
+                bool deleted = false;
+                global.load(reader, deleted);
+                values[global.mId] = global.mValue;
+            }
+            return values;
+        }
+    }
+
+    Story::Snapshot Story::snapshot() const
+    {
+        Snapshot snapshot;
+        for (const auto& [id, quest] : mJournal.getQuests())
+            snapshot.mQuests[id] = Snapshot::Quest{ quest.getIndex(), quest.isFinished(),
+                static_cast<std::size_t>(std::distance(quest.begin(), quest.end())) };
+        snapshot.mDiary = mJournal.getEntries().size();
+        snapshot.mGlobals = valuesOf(mGlobals);
+        return snapshot;
+    }
+
+    Story::Undo Story::changesSince(const Snapshot& before) const
+    {
+        Undo undo;
+        for (const auto& [id, quest] : mJournal.getQuests())
+        {
+            const auto was = before.mQuests.find(id);
+            const Snapshot::Quest old = was == before.mQuests.end() ? Snapshot::Quest{} : was->second;
+            const std::size_t entries = static_cast<std::size_t>(std::distance(quest.begin(), quest.end()));
+            if (old.mIndex != quest.getIndex() || old.mFinished != quest.isFinished() || old.mEntries != entries)
+                undo.mQuests[id] = old;
+        }
+        undo.mDiaryFrom = before.mDiary;
+        undo.mDiaryTo = mJournal.getEntries().size();
+        for (const auto& [id, value] : valuesOf(mGlobals))
+        {
+            const auto was = before.mGlobals.find(id);
+            if (was != before.mGlobals.end() && !(was->second == value))
+                undo.mGlobals[id] = was->second;
+        }
+        return undo;
+    }
+
+    void Story::undo(const Undo& undo)
+    {
+        // Round-trip the journal through save records, dropping what was added
+        SaveWriter written(contentFiles());
+        Loading::Listener progress;
+        mJournal.write(written.writer(), progress);
+        const std::vector<std::byte> data = written.finish();
+        SaveReader read(data, contentFiles());
+        ESM::ESMReader& reader = read.reader();
+        SaveWriter kept(contentFiles());
+        std::size_t diary = 0;
+        std::map<ESM::RefId, std::size_t> questEntries;
+        while (reader.hasMoreRecs())
+        {
+            const ESM::NAME name = reader.getRecName();
+            reader.getRecHeader();
+            if (name.toInt() == ESM::REC_QUES)
+            {
+                ESM::QuestState state;
+                state.load(reader);
+                if (const auto old = undo.mQuests.find(state.mTopic); old != undo.mQuests.end())
+                {
+                    if (old->second.mIndex < 0)
+                        continue; // Not started before
+                    state.mState = old->second.mIndex;
+                    state.mFinished = old->second.mFinished ? 1 : 0;
+                }
+                kept.writer().startRecord(ESM::REC_QUES);
+                state.save(kept.writer());
+                kept.writer().endRecord(ESM::REC_QUES);
+            }
+            else if (name.toInt() == ESM::REC_JOUR)
+            {
+                ESM::JournalEntry entry;
+                entry.load(reader);
+                if (entry.mType == ESM::JournalEntry::Type_Journal)
+                {
+                    const std::size_t at = diary++;
+                    if (at >= undo.mDiaryFrom && at < undo.mDiaryTo)
+                        continue;
+                }
+                else if (entry.mType == ESM::JournalEntry::Type_Quest)
+                {
+                    const std::size_t at = questEntries[entry.mTopic]++;
+                    const auto old = undo.mQuests.find(entry.mTopic);
+                    if (old != undo.mQuests.end() && at >= old->second.mEntries)
+                        continue;
+                }
+                kept.writer().startRecord(ESM::REC_JOUR);
+                entry.save(kept.writer());
+                kept.writer().endRecord(ESM::REC_JOUR);
+            }
+            else
+                reader.skipRecord();
+        }
+        const std::vector<std::byte> keptData = kept.finish();
+        mJournal.clear();
+        SaveReader again(keptData, contentFiles());
+        ESM::ESMReader& rereader = again.reader();
+        while (rereader.hasMoreRecs())
+        {
+            const ESM::NAME name = rereader.getRecName();
+            rereader.getRecHeader();
+            mJournal.readRecord(rereader, name.toInt());
+        }
+        for (const auto& [id, value] : undo.mGlobals)
+            mGlobals[MWWorld::GlobalVariableName(id.getRefIdString())] = value;
     }
 
     StoryScope::StoryScope(MWBase::Environment& environment, Story& story, const MWWorld::Ptr& body)

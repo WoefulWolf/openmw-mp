@@ -53,6 +53,8 @@
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
+#include "../openmw/mwmechanics/aipackage.hpp"
+#include "../openmw/mwmechanics/aitravel.hpp"
 #include "../openmw/mwmechanics/steering.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
 #include "../openmw/mwworld/actiontake.hpp"
@@ -613,6 +615,11 @@ namespace OMWServer
         std::vector<Storage::Write> writes = std::move(mPendingWrites);
         mPendingWrites.clear();
         const std::size_t pending = writes.size();
+        // Reset escorts as when a character leaves; the bodies are gone after this
+        for (auto& [connection, player] : mPlayers)
+            releaseEscorts(player);
+        for (auto& [key, lingering] : mLingering)
+            releaseEscorts(lingering.mPlayer);
         for (auto& [connection, player] : mPlayers)
         {
             if (std::optional<Storage::Write> write = saveIfChanged(player))
@@ -732,7 +739,17 @@ namespace OMWServer
             {
                 NoticeCapture notices(player.mNotices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
-                const bool ran = runConsoleLine(mStories.mExtensions, line->mLine);
+                // ";;" separates statements, run as one step like a dialogue result
+                ConversationStep before = beforeStep(player, MWWorld::Ptr(), body);
+                bool ran = true;
+                std::string_view rest = line->mLine;
+                while (!rest.empty())
+                {
+                    const std::size_t split = rest.find(";;");
+                    ran = runConsoleLine(mStories.mExtensions, std::string(rest.substr(0, split))) && ran;
+                    rest = split == std::string_view::npos ? std::string_view() : rest.substr(split + 2);
+                }
+                afterStep(player, body, before);
                 Log(Debug::Info) << "Console: " << player.mName << " runs \"" << line->mLine << "\""
                                  << (ran ? "" : " (failed)");
             }
@@ -1553,11 +1570,13 @@ namespace OMWServer
         }
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
         scope.useLocals(speaker);
+        ConversationStep before = beforeStep(player, speaker, body);
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         if (player.mTalkingTo)
             dialogue.goodbyeSelected(); // a new conversation ends the one before
         DialogueCollector said;
         const bool started = dialogue.startDialogue(speaker, &said);
+        afterStep(player, body, before);
         player.mTalkingTo = started ? std::optional(refNum) : std::nullopt;
         player.mTalkSince = ++mConversations;
         Log(Debug::Info) << "Network: " << player.mName << " talks to " << speaker.getCellRef().getRefId()
@@ -1588,6 +1607,7 @@ namespace OMWServer
             send(connection, dialogueReply(refNum, Protocol::DialogueReply::sEnded, said), Net::Delivery::Reliable);
             return;
         }
+        ConversationStep before = beforeStep(player, speaker, body);
         if (action.mKind == Protocol::DialogueAction::sTopic)
         {
             // Only topics available here; the window asks by the listed name
@@ -1609,7 +1629,230 @@ namespace OMWServer
                              << action.mChoice << ")";
             dialogue.questionAnswered(action.mChoice, &said);
         }
+        afterStep(player, body, before);
         send(connection, dialogueReply(refNum, Protocol::DialogueReply::sContinued, said), Net::Delivery::Reliable);
+    }
+
+    namespace
+    {
+        // Follow and escort packages targeting the body
+        std::size_t followingCount(const MWWorld::Ptr& actor, const MWWorld::Ptr& body)
+        {
+            if (actor.isEmpty() || body.isEmpty() || !actor.getClass().isActor())
+                return 0;
+            std::size_t count = 0;
+            for (const auto& package : actor.getClass().getCreatureStats(actor).getAiSequence())
+            {
+                const MWMechanics::AiPackageTypeId type = package->getTypeId();
+                if ((type == MWMechanics::AiPackageTypeId::Follow || type == MWMechanics::AiPackageTypeId::Escort)
+                    && package->targetIs(body))
+                    ++count;
+            }
+            return count;
+        }
+
+        // Puts back the actor's AI packages from the content
+        void restoreContentAi(const MWWorld::Ptr& actor)
+        {
+            MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+            ai.clear();
+            if (actor.getType() == ESM::NPC::sRecordId)
+                ai.fill(actor.get<ESM::NPC>()->mBase->mAiPackage);
+            else if (actor.getType() == ESM::Creature::sRecordId)
+                ai.fill(actor.get<ESM::Creature>()->mBase->mAiPackage);
+        }
+    }
+
+    NetServer::ConversationStep NetServer::beforeStep(
+        const Player& player, const MWWorld::Ptr& speaker, const MWWorld::Ptr& body) const
+    {
+        ConversationStep step;
+        step.mStory = player.mStory->snapshot();
+        if (!speaker.isEmpty())
+        {
+            step.mSpeaker = speaker.getCellRef().getRefNum();
+            if (!speaker.getClass().getScript(speaker).empty())
+                step.mSpeakerLocals = speaker.getRefData().getLocals(); // the character's copy, in place
+        }
+        const auto note = [&](const MWWorld::Ptr& actor) {
+            if (actor.mRef->isDeleted() || actor.getClass().getCreatureStats(actor).isDead())
+                return true;
+            step.mActors[actor.getCellRef().getRefNum()] = ConversationStep::Actor{ followingCount(actor, body),
+                actor.getCell()->getCell()->getId(), actor.getRefData().getPosition() };
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>(note);
+            cell->forEachType<ESM::Creature>(note);
+        }
+        return step;
+    }
+
+    void NetServer::afterStep(const Player& player, const MWWorld::Ptr& body, ConversationStep& before)
+    {
+        std::vector<MWWorld::Ptr> started;
+        const auto check = [&](const MWWorld::Ptr& actor) {
+            const auto was = before.mActors.find(actor.getCellRef().getRefNum());
+            if (was != before.mActors.end() && followingCount(actor, body) > was->second.mFollowing)
+                started.push_back(actor);
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>(check);
+            cell->forEachType<ESM::Creature>(check);
+        }
+        if (started.empty())
+            return;
+        const Story::Undo undo = player.mStory->changesSince(before.mStory);
+        for (const MWWorld::Ptr& actor : started)
+        {
+            const ESM::RefNum follower = actor.getCellRef().getRefNum();
+            if (std::any_of(mEscorts.begin(), mEscorts.end(), [&](const Escort& escort) {
+                    return escort.mFollower == follower && escort.mCharacter == player.mName && !escort.mReturning;
+                }))
+                continue; // the escort under way goes on
+            const ConversationStep::Actor& was = before.mActors.at(follower);
+            Escort escort;
+            escort.mCharacter = player.mName;
+            escort.mBody = body.getCellRef().getRefNum();
+            escort.mFollower = follower;
+            escort.mHomeCell = was.mCell;
+            escort.mHome = was.mPosition;
+            escort.mUndo = undo;
+            if (follower == before.mSpeaker)
+                escort.mFollowerLocals = before.mSpeakerLocals;
+            else if (const auto copy = player.mStory->objectLocals().find(follower);
+                     copy != player.mStory->objectLocals().end())
+                escort.mFollowerLocals = copy->second.mLocals;
+            Log(Debug::Info) << "Story: " << actor.getCellRef().getRefId() << " follows " << player.mName << " ("
+                             << undo.mQuests.size() << " quests, " << undo.mGlobals.size()
+                             << " globals changed by that step)";
+            mEscorts.push_back(std::move(escort));
+        }
+    }
+
+    void NetServer::releaseEscorts(Player& player)
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (auto it = mEscorts.begin(); it != mEscorts.end();)
+        {
+            if (it->mCharacter != player.mName || it->mReturning)
+            {
+                ++it;
+                continue;
+            }
+            const MWWorld::Ptr follower = worldModel.getPtr(it->mFollower);
+            const MWWorld::Ptr body = worldModel.getPtr(it->mBody);
+            if (follower.isEmpty() || followingCount(follower, body) == 0)
+            {
+                it = mEscorts.erase(it); // arrived or released: nothing to reset
+                continue;
+            }
+            // Undo the starting step's journal, globals and follower locals; it has to ask again
+            if (player.mStory)
+            {
+                player.mStory->undo(it->mUndo);
+                if (it->mFollowerLocals)
+                {
+                    const auto copy = player.mStory->objectLocals().find(it->mFollower);
+                    if (copy != player.mStory->objectLocals().end())
+                        copy->second.mLocals = *it->mFollowerLocals;
+                }
+            }
+            restoreContentAi(follower);
+            // Walk home if another player sees it, else teleport
+            bool watched = false;
+            for (const auto& [connection, other] : mPlayers)
+            {
+                const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
+                if (other.mName != player.mName && other.mWelcomed && !otherBody.isEmpty()
+                    && inView(*follower.getCell(), otherBody, mBodies.gridCenter(other.mBody)))
+                    watched = true;
+            }
+            Log(Debug::Info) << "Story: " << follower.getCellRef().getRefId() << " no longer follows " << player.mName
+                             << "; the escort is undone for them, and it goes home "
+                             << (watched ? "on foot" : "at once");
+            it->mCharacter.clear();
+            sendHome(*it, follower, !watched);
+            if (it->mReturning)
+                ++it;
+            else
+                it = mEscorts.erase(it);
+        }
+    }
+
+    void NetServer::sendHome(Escort& escort, const MWWorld::Ptr& follower, bool instantly)
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWWorld::CellStore& home = worldModel.getCell(escort.mHomeCell);
+        const bool sameSpace = follower.getCell()->getCell()->getWorldSpace() == home.getCell()->getWorldSpace();
+        if (!instantly && sameSpace)
+        {
+            follower.getClass().getCreatureStats(follower).getAiSequence().stack(
+                MWMechanics::AiTravel(escort.mHome.pos[0], escort.mHome.pos[1], escort.mHome.pos[2], false), follower);
+            escort.mReturning = true;
+            escort.mLastPosition = follower.getRefData().getPosition().asVec3();
+            escort.mStillSeconds = 0;
+            return;
+        }
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWWorld::Ptr moved = world.moveObject(follower, &home, escort.mHome.asVec3());
+        world.rotateObject(moved, escort.mHome.asRotationVec3(), MWBase::RotationFlag_none);
+        restoreContentAi(moved);
+        escort.mReturning = false;
+    }
+
+    void NetServer::updateReturns()
+    {
+        // Twice a second. Stuck, unloaded or unseen: home at once
+        if (++mTicksSinceReturns < 15)
+            return;
+        mTicksSinceReturns = 0;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        for (auto it = mEscorts.begin(); it != mEscorts.end();)
+        {
+            if (!it->mReturning)
+            {
+                ++it;
+                continue;
+            }
+            const MWWorld::Ptr follower = worldModel.getPtr(it->mFollower);
+            if (follower.isEmpty() || follower.mRef->isDeleted() || follower.getClass().getCreatureStats(follower).isDead())
+            {
+                it = mEscorts.erase(it);
+                continue;
+            }
+            const osg::Vec3f at = follower.getRefData().getPosition().asVec3();
+            if ((at - it->mHome.asVec3()).length() < 96.f)
+            {
+                restoreContentAi(follower);
+                Log(Debug::Info) << "Story: " << follower.getCellRef().getRefId() << " walked home";
+                it = mEscorts.erase(it);
+                continue;
+            }
+            it->mStillSeconds = (at - it->mLastPosition).length() < 16.f ? it->mStillSeconds + 0.5f : 0.f;
+            it->mLastPosition = at;
+            bool watched = false;
+            for (const auto& [connection, other] : mPlayers)
+            {
+                const MWWorld::Ptr body = mBodies.find(other.mBody);
+                if (other.mWelcomed && !body.isEmpty() && inView(*follower.getCell(), body, mBodies.gridCenter(other.mBody)))
+                    watched = true;
+            }
+            if (it->mStillSeconds >= 5.f || !scene.isCellActive(*follower.getCell()) || !watched)
+            {
+                Log(Debug::Info) << "Story: " << follower.getCellRef().getRefId() << " goes home at once ("
+                                 << (it->mStillSeconds >= 5.f ? "stuck" : !watched ? "unseen" : "out of the loaded cells")
+                                 << ")";
+                sendHome(*it, follower, true);
+                it = mEscorts.erase(it);
+                continue;
+            }
+            ++it;
+        }
     }
 
     void NetServer::handleSelectMagic(Player& player, const Protocol::SelectMagic& select)
@@ -1762,12 +2005,13 @@ namespace OMWServer
 
     void NetServer::leaveWorld(const Player& player, const std::string& reason)
     {
+        Player saving = player;
+        releaseEscorts(saving); // undo escorts still under way
         if (player.mStory && player.mWelcomed)
             logStory(player);
         // Saved in savegame form; a load queued after this commit sees it
         try
         {
-            Player saving = player;
             if (std::optional<Storage::Write> write = saveIfChanged(saving))
                 commitWithWorld({ std::move(*write) });
         }
@@ -1788,6 +2032,7 @@ namespace OMWServer
 
     void NetServer::runStories()
     {
+        updateReturns();
         const auto run = [&](Player& player) {
             if (!player.mStory || !player.mWelcomed)
                 return;
