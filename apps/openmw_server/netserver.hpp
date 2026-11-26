@@ -390,12 +390,15 @@ namespace OMWServer
         void freeTakenRefNum(const PendingRemoval& removal);
         /// Respawned objects that clients still hide
         void tellRestored(const std::vector<ESM::RefNum>& restored);
+        /// Per-cell reset times for door tooltips
+        Multiplayer::Protocol::ResetTimes resetTimes() const;
         /// Someone is looting the body or standing on its respawn spot
         bool inTheWayOfRespawn(const MWWorld::Ptr& actor) const;
         bool anyoneIn(const ESM::RefId& cell) const;
         LootRules mLoot;
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;
+        std::map<ESM::RefId, Respawns::Clock::time_point> mSentResetTimes; // as last sent
         std::vector<PendingRemoval> mPendingRemovals;
     };
 }

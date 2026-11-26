@@ -260,6 +260,16 @@ namespace MWClass
         return ref->mBase->mScript;
     }
 
+    namespace
+    {
+        std::function<std::string(const MWWorld::ConstPtr&)> sToolTipExtra;
+    }
+
+    void Door::setToolTipExtra(std::function<std::string(const MWWorld::ConstPtr&)> extra)
+    {
+        sToolTipExtra = std::move(extra);
+    }
+
     MWGui::ToolTipInfo Door::getToolTipInfo(const MWWorld::ConstPtr& ptr, int count) const
     {
         const MWWorld::LiveCellRef<ESM::Door>* ref = ptr.get<ESM::Door>();
@@ -290,6 +300,12 @@ namespace MWClass
         }
         if (!ptr.getCellRef().getTrap().empty())
             text += "\n#{sTrapped}";
+        if (sToolTipExtra)
+        {
+            const std::string extra = sToolTipExtra(ptr);
+            if (!extra.empty())
+                text += "\n" + extra;
+        }
 
         if (MWBase::Environment::get().getWindowManager()->getFullHelp())
         {

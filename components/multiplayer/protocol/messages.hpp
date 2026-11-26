@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 27;
+    constexpr std::uint16_t protocolVersion = 28;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -356,6 +356,17 @@ namespace Multiplayer::Protocol
         std::vector<RefNum> mObjects;
     };
 
+    /// All pending respawns, resent when one changes; the client counts down itself
+    struct ResetTimes
+    {
+        struct Cell
+        {
+            std::string mCell; // ESM::RefId text
+            std::uint32_t mSeconds = 0; // 0: due, waiting for everyone to leave
+        };
+        std::vector<Cell> mCells;
+    };
+
     /// Sent when placed and for each cell coming into view. mRefNum is the server's.
     struct ObjectPlaced
     {
@@ -476,7 +487,7 @@ namespace Multiplayer::Protocol
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState, LockStates, ObjectsRestored>;
+        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

@@ -267,6 +267,15 @@ namespace
         check(decodedRestored.mObjects.size() == 1 && decodedRestored.mObjects[0].mIndex == 13
                 && decodedRestored.mObjects[0].mContentFile == 2,
             "restored objects round trip");
+
+        Protocol::ResetTimes times;
+        times.mCells.push_back({ "#-2 -9", 3600 });
+        times.mCells.push_back({ "Seyda Neen, Arrille's Tradehouse", 0 });
+        const auto decodedTimes
+            = std::get<Protocol::ResetTimes>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(times))));
+        check(decodedTimes.mCells.size() == 2 && decodedTimes.mCells[0].mSeconds == 3600
+                && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse",
+            "reset times round trip");
     }
 
     void testRejects()

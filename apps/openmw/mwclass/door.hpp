@@ -5,6 +5,9 @@
 
 #include "../mwworld/registeredclass.hpp"
 
+#include <functional>
+#include <string>
+
 namespace MWClass
 {
     class Door : public MWWorld::RegisteredClass<Door>
@@ -41,6 +44,9 @@ namespace MWClass
         ///< @return the content of the tool tip to be displayed. raises exception if the object has no tooltip.
 
         static std::string getDestination(const MWWorld::LiveCellRef<ESM::Door>& door);
+
+        /// Multiplayer: an extra tooltip line, if set
+        static void setToolTipExtra(std::function<std::string(const MWWorld::ConstPtr&)> extra);
         ///< @return destination cell name or token
 
         bool canLock(const MWWorld::ConstPtr& ptr) const override;

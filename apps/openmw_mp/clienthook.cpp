@@ -1,6 +1,7 @@
 #include "clienthook.hpp"
 #include "remotedialogue.hpp"
 #include "../openmw/mwclass/creaturelevlist.hpp"
+#include "../openmw/mwclass/door.hpp"
 
 #include <sstream>
 
@@ -183,9 +184,38 @@ namespace OMWMp
         , mLogin(std::move(login))
         , mContentFiles(std::move(contentFiles))
     {
+        MWClass::Door::setToolTipExtra([this](const MWWorld::ConstPtr& door) { return resetLine(door); });
     }
 
-    ClientHook::~ClientHook() = default;
+    ClientHook::~ClientHook()
+    {
+        MWClass::Door::setToolTipExtra({});
+    }
+
+    std::string ClientHook::resetLine(const MWWorld::ConstPtr& door) const
+    {
+        if (!door.getCellRef().getTeleport() || mResetTimes.empty())
+            return {};
+        // An interior by name, or the exterior cell of the destination
+        ESM::RefId cell = door.getCellRef().getDestCell();
+        if (cell.empty())
+        {
+            const ESM::Position destination = door.getCellRef().getDoorDest();
+            const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
+                destination.pos[0], destination.pos[1], ESM::Cell::sDefaultWorldspaceId);
+            cell = ESM::RefId::esm3ExteriorCell(location.mX, location.mY);
+        }
+        const auto found = mResetTimes.find(cell.serializeText());
+        if (found == mResetTimes.end())
+            return {};
+        const double left = found->second - now();
+        if (left <= 0)
+            return "Resets when everyone leaves";
+        if (left < 60)
+            return "Resets in less than a minute";
+        const int minutes = static_cast<int>(std::ceil(left / 60));
+        return "Resets in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+    }
 
     bool ClientHook::startGame()
     {
@@ -399,6 +429,14 @@ namespace OMWMp
         }
         else if (const auto* inventory = std::get_if<Protocol::InventoryState>(&message))
             applyInventory(*inventory);
+        else if (const auto* times = std::get_if<Protocol::ResetTimes>(&message))
+        {
+            // Counted down locally from arrival
+            mResetTimes.clear();
+            const double at = now();
+            for (const Protocol::ResetTimes::Cell& cell : times->mCells)
+                mResetTimes[cell.mCell] = at + cell.mSeconds;
+        }
         else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
         {
             // Respawned on the server: show it again, fading in if it was gone here

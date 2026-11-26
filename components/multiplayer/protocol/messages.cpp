@@ -46,6 +46,7 @@ namespace Multiplayer::Protocol
             PhaseState = 121,
             LockStates = 122,
             ObjectsRestored = 123,
+            ResetTimes = 124,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -512,6 +513,17 @@ namespace Multiplayer::Protocol
                 }
             }
 
+            void operator()(const ResetTimes& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ResetTimes));
+                w.write(static_cast<std::uint16_t>(m.mCells.size()));
+                for (const ResetTimes::Cell& cell : m.mCells)
+                {
+                    w.writeString(cell.mCell);
+                    w.write(cell.mSeconds);
+                }
+            }
+
             void operator()(const ObjectsRestored& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::ObjectsRestored));
@@ -554,6 +566,14 @@ namespace Multiplayer::Protocol
         {
             if (removed->mObjects.size() > maxRemovedObjects)
                 throw std::length_error("too many removed objects for one message");
+        }
+        if (const auto* times = std::get_if<ResetTimes>(&message))
+        {
+            if (times->mCells.size() > maxRemovedObjects)
+                throw std::length_error("too many cells for one message");
+            for (const ResetTimes::Cell& cell : times->mCells)
+                if (cell.mCell.size() > maxRecordIdLength)
+                    throw std::length_error("cell id too long for the wire format");
         }
         if (const auto* restored = std::get_if<ObjectsRestored>(&message))
         {
@@ -1067,6 +1087,18 @@ namespace Multiplayer::Protocol
                 {
                     refNum.mIndex = r.read<std::uint32_t>();
                     refNum.mContentFile = r.read<std::int32_t>();
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::ResetTimes:
+            {
+                ResetTimes m;
+                m.mCells.resize(r.readCount(maxRemovedObjects));
+                for (ResetTimes::Cell& cell : m.mCells)
+                {
+                    cell.mCell = r.readString(maxRecordIdLength);
+                    cell.mSeconds = r.read<std::uint32_t>();
                 }
                 result = std::move(m);
                 break;

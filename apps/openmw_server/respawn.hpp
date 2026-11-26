@@ -69,6 +69,9 @@ namespace OMWServer
 
         std::size_t pendingCount() const { return mPending.size(); }
 
+        /// When each cell is fully reset
+        std::map<ESM::RefId, Clock::time_point> resetTimes() const;
+
         bool takeChanged() { return std::exchange(mChanged, false); }
 
         std::vector<std::byte> encode() const;
@@ -88,6 +91,7 @@ namespace OMWServer
             Clock::time_point mDue;
             std::uint8_t mKinds = 0;
             bool mInFront = true; // may come back in view
+            ESM::RefId mCell; // where it changed; a body lies where it died
         };
 
         // What a friendly actor carried, not wore. Given back later.

@@ -122,7 +122,8 @@ namespace OMWServer
         };
         const Clock::time_point due = now + delay(minutes(ptr, kind));
         const bool inFront = mayComeBackInFront(ptr, kind);
-        const auto [it, added] = mPending.try_emplace(refNum, Pending{ due, 0, inFront });
+        const auto [it, added]
+            = mPending.try_emplace(refNum, Pending{ due, 0, inFront, ptr.getCell()->getCell()->getId() });
         if ((it->second.mKinds & kind) != 0)
             return;
         // Several changes: it comes back whole when the last is due
@@ -385,6 +386,20 @@ namespace OMWServer
         return restored;
     }
 
+    std::map<ESM::RefId, Respawns::Clock::time_point> Respawns::resetTimes() const
+    {
+        std::map<ESM::RefId, Clock::time_point> times;
+        for (const auto& [refNum, pending] : mPending)
+        {
+            if (pending.mCell.empty())
+                continue;
+            const auto [it, added] = times.try_emplace(pending.mCell, pending.mDue);
+            if (!added)
+                it->second = std::max(it->second, pending.mDue);
+        }
+        return times;
+    }
+
     Respawns::Restored Respawns::restoreInPlace(Clock::time_point now)
     {
         Restored result;
@@ -514,7 +529,15 @@ namespace OMWServer
             }
         };
 
-        constexpr std::uint32_t format = 0x32505352; // "RSP2"
+        constexpr std::uint32_t formatWithoutCells = 0x32505352; // "RSP2"
+        constexpr std::uint32_t format = 0x33505352; // "RSP3", adds cells
+
+        void putString(std::vector<std::byte>& data, const std::string& text)
+        {
+            put(data, text.size(), 2);
+            for (char c : text)
+                data.push_back(static_cast<std::byte>(c));
+        }
     }
 
     std::vector<std::byte> Respawns::encode() const
@@ -528,6 +551,7 @@ namespace OMWServer
             putTime(data, pending.mDue);
             put(data, pending.mKinds, 1);
             put(data, pending.mInFront ? 1 : 0, 1);
+            putString(data, pending.mCell.serializeText());
         }
         put(data, mGoods.size(), 4);
         for (const auto& [refNum, goods] : mGoods)
@@ -552,7 +576,10 @@ namespace OMWServer
         mPending.clear();
         mGoods.clear();
         Reader r{ data };
-        if (!r.has(8) || r.get(4) != format)
+        if (!r.has(8))
+            return;
+        const std::uint64_t stored = r.get(4);
+        if (stored != format && stored != formatWithoutCells)
             return; // older format: drop the waits, objects reset at their next change
         for (std::uint64_t n = r.get(4); n > 0 && r.has(18); --n)
         {
@@ -561,6 +588,16 @@ namespace OMWServer
             pending.mDue = r.time();
             pending.mKinds = static_cast<std::uint8_t>(r.get(1));
             pending.mInFront = r.get(1) != 0;
+            if (stored == format && r.has(2))
+            {
+                const std::size_t length = static_cast<std::size_t>(r.get(2));
+                if (!r.has(length))
+                    return;
+                std::string id(length, '\0');
+                for (char& c : id)
+                    c = static_cast<char>(r.get(1));
+                pending.mCell = ESM::RefId::deserializeText(id);
+            }
             mPending[refNum] = pending;
         }
         if (!r.has(4))

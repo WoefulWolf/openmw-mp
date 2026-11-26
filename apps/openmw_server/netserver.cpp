@@ -1243,6 +1243,9 @@ namespace OMWServer
                         Net::Delivery::Reliable);
             }
             Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
+            // Reset times for door tooltips
+            if (!mSentResetTimes.empty())
+                send(connection, resetTimes(), Net::Delivery::Reliable);
             if (player.mStory)
             {
                 for (const auto& [name, line] : mSettings.mStoryTest)
@@ -2517,6 +2520,31 @@ namespace OMWServer
         tellRestored(restored.mObjects);
         for (const MWWorld::Ptr& container : restored.mContainers)
             sendContainerToViewers(container);
+
+        // Cell reset times, for door tooltips
+        std::map<ESM::RefId, Respawns::Clock::time_point> times = mRespawns.resetTimes();
+        if (times != mSentResetTimes)
+        {
+            mSentResetTimes = std::move(times);
+            const Protocol::ResetTimes message = resetTimes();
+            for (const auto& [connection, player] : mPlayers)
+                if (player.mWelcomed)
+                    send(connection, message, Net::Delivery::Reliable);
+        }
+    }
+
+    Protocol::ResetTimes NetServer::resetTimes() const
+    {
+        Protocol::ResetTimes message;
+        const auto now = Respawns::Clock::now();
+        for (const auto& [cell, due] : mSentResetTimes)
+        {
+            if (message.mCells.size() >= Protocol::maxRemovedObjects)
+                break;
+            const auto left = std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
+            message.mCells.push_back({ cell.serializeText(), static_cast<std::uint32_t>(std::max<long long>(0, left)) });
+        }
+        return message;
     }
 
     void NetServer::tellRestored(const std::vector<ESM::RefNum>& restored)

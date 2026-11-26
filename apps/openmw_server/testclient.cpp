@@ -358,6 +358,11 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* times = std::get_if<Protocol::ResetTimes>(&message))
+                {
+                    for (const Protocol::ResetTimes::Cell& cell : times->mCells)
+                        std::printf("%s: RESET %s in %u s\n", name.c_str(), cell.mCell.c_str(), cell.mSeconds);
+                }
                 else if (const auto* locks = std::get_if<Protocol::LockStates>(&message))
                 {
                     std::string list;
