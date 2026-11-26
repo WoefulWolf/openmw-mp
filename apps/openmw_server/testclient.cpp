@@ -320,6 +320,9 @@ int main(int argc, char** argv)
             {
                 std::printf("%s: disconnected: %s\n", name.c_str(), event.mReason.c_str());
                 reportLast();
+                if (watchActor != 0)
+                    std::printf("%s: WATCH actor %u was in %zu of %zu snapshots\n", name.c_str(), watchActor, watchSeen,
+                        snapshots);
                 return joined ? 0 : 1;
             }
             else
