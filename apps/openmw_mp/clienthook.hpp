@@ -74,6 +74,7 @@ namespace OMWMp
         int mFarSnapshots = 0; // in a row with the player somewhere else entirely
         // Hard corrections, for the log
         int mSnaps = 0;
+        double mSlowFrameLogged = 0.0;
         float mLargestSnap = 0.f;
         double mSnapsSince = 0.0;
         int mFramesSincePhase = 0;

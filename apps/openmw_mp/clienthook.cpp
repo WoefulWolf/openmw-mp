@@ -483,18 +483,46 @@ namespace OMWMp
         while (!time.getPausedTags().empty())
             time.unpause(*time.getPausedTags().begin());
 
+        // Log frames where the hook takes over 2 ms, at most twice a second
+        double marks[9];
+        int marked = 0;
+        const auto mark = [&] { marks[marked++] = now(); };
+        mark();
         poll();
+        mark();
         applyRemovals();
+        mark();
         applyPhase();
+        mark();
         reportUnequips();
+        mark();
         reportContainerMoves();
+        mark();
         reportSelectedMagic();
-        if (!mClockOffset)
-            return;
-        const double renderTime = now() + *mClockOffset - interpolationDelay;
-        for (auto& [id, puppet] : mPuppets)
-            drawPuppet(puppet, renderTime);
-        drawActors(renderTime);
+        mark();
+        if (mClockOffset)
+        {
+            const double renderTime = now() + *mClockOffset - interpolationDelay;
+            for (auto& [id, puppet] : mPuppets)
+                drawPuppet(puppet, renderTime);
+            mark();
+            drawActors(renderTime);
+            mark();
+        }
+        const double total = marks[marked - 1] - marks[0];
+        if (total > 0.002 && marks[0] - mSlowFrameLogged > 0.5)
+        {
+            mSlowFrameLogged = marks[0];
+            static constexpr const char* names[] = { "poll", "removals", "phase", "unequips", "container moves",
+                "selected magic", "puppets", "actors" };
+            std::string parts;
+            for (int i = 1; i < marked; ++i)
+                parts += std::string(i > 1 ? ", " : "") + names[i - 1] + " "
+                    + std::to_string(static_cast<int>((marks[i] - marks[i - 1]) * 1e6)) + " us";
+            Log(Debug::Info) << "Multiplayer: slow frame in the hook, " << static_cast<int>(total * 1e6) << " us ("
+                             << parts << "; " << mEvents.size() << " network events, " << mActorTracks.size()
+                             << " actors, " << mPuppets.size() << " players)";
+        }
     }
 
     double ClientHook::now() const

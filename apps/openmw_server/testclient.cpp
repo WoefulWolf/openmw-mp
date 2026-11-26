@@ -329,6 +329,9 @@ int main(int argc, char** argv)
             else
             {
                 const Protocol::ServerMessage message = Protocol::decodeServer(event.mData);
+                if (std::getenv("MP_TESTCLIENT_MESSAGES") && !std::holds_alternative<Protocol::Snapshot>(message))
+                    std::printf("%s: MESSAGE %zu (%zu bytes) at %.2f s\n", name.c_str(), message.index(), event.mData.size(),
+                        std::chrono::duration<double>(Clock::now() - start).count());
                 if (const auto* w = std::get_if<Protocol::Welcome>(&message))
                 {
                     welcome = *w;
