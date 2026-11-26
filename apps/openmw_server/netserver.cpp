@@ -3049,41 +3049,46 @@ namespace OMWServer
     const char* NetServer::refuseReportedMove(
         const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to, bool& grounded) const
     {
-        grounded = false;
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         const MWWorld::Class& cls = body.getClass();
         const MWMechanics::CreatureStats& stats = cls.getCreatureStats(body);
+        const osg::Vec3f from = body.getRefData().getPosition().asVec3();
+        const MWPhysics::RayCastingInterface& rays = *world.getRayCasting();
+        const int solid = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+            | MWPhysics::CollisionType_Door;
+        const osg::Vec3f halfExtents = world.getHalfExtents(body);
+        const osg::Vec3f waist(0.f, 0.f, halfExtents.z());
+        const bool floats = world.isFlying(body) || world.isSwimming(body)
+            || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0;
+        grounded = floats
+            || rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reportedGroundTolerance), solid).mHit;
+
+        // Not moving: nothing to check
+        if ((to - from).length2() < 1.f)
+            return nullptr;
         if (stats.isDead() || stats.getKnockedDown() || stats.isParalyzed() || cls.getMaxSpeed(body) <= 0.f)
             return "cannot move";
-        const osg::Vec3f from = body.getRefData().getPosition().asVec3();
+        if (!grounded && to.z() > from.z())
+        {
+            // No higher than a jump (getJump against gravity) above the last stand height, and above the ground.
+            // Both: running downhill rises far above the ground, and the short ray misses some ramps.
+            const float jump = cls.getJump(body);
+            const float reach = jump * jump / (2.f * Constants::GravityUnits) + reportedJumpMargin;
+            if (to.z() - player.mGroundZ.value_or(from.z()) > reach
+                && !rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reach), solid).mHit)
+                return "too high";
+        }
+
         // Charged from the last report taken: the server's physics may have moved the body since
         const osg::Vec3f charged = to - player.mLastReported.value_or(from);
         if (charged.length() > player.mMoveBudget)
             return "too fast";
 
-        const MWPhysics::RayCastingInterface& rays = *world.getRayCasting();
-        const int solid = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
-            | MWPhysics::CollisionType_Door;
-        const osg::Vec3f halfExtents = world.getHalfExtents(body);
         for (const float height : { halfExtents.z(), std::min(reportedLowRay, halfExtents.z() * 1.5f) })
         {
             const osg::Vec3f up(0.f, 0.f, height);
             if (rays.castRay(from + up, to + up, solid).mHit)
                 return "through a wall";
-        }
-
-        const bool floats = world.isFlying(body) || world.isSwimming(body)
-            || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0;
-        const osg::Vec3f waist(0.f, 0.f, halfExtents.z());
-        grounded = floats
-            || rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reportedGroundTolerance), solid).mHit;
-        if (!grounded && to.z() > from.z())
-        {
-            // No higher than a jump above where it last stood; not the ground under it, which falls away downhill
-            const float jump = cls.getJump(body);
-            const float reach = jump * jump / (2.f * Constants::GravityUnits) + reportedJumpMargin;
-            if (to.z() - player.mGroundZ.value_or(from.z()) > reach)
-                return "too high";
         }
         return nullptr;
     }
