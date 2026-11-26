@@ -735,12 +735,20 @@ namespace MWMechanics
         // Do aggression check if actor2 is the player or a player follower or escorter
         if (!aggressive)
         {
-            if (againstPlayer || playerAllies.find(actor2) != playerAllies.end())
+            // Multiplayer: remote players are checked as the player is
+            const bool remotePlayer = !againstPlayer && MWBase::Environment::get().getWorld()->isRemotePlayer(actor2);
+            if (againstPlayer || remotePlayer || playerAllies.find(actor2) != playerAllies.end())
             {
                 // Player followers and escorters with high fight should not initiate combat with the player or with
                 // other player followers or escorters
                 if (!isPlayerFollowerOrEscorter)
+                {
+                    if (remotePlayer)
+                        setPlayerContext(actor2);
                     aggressive = isAggressive(actor1, actor2);
+                    if (remotePlayer)
+                        setPlayerContext(MWWorld::Ptr());
+                }
             }
         }
 

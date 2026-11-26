@@ -1195,7 +1195,17 @@ namespace OMWMp
                 continue;
             const auto serverState = static_cast<MWWorld::DoorState>(state.mState);
             if (door.getClass().getDoorState(door) != serverState)
+            {
                 world.activateDoor(door, serverState); // plays the swing locally
+                // Snap a resting door to the server's angle before this frame is drawn
+                if (serverState == MWWorld::DoorState::Idle
+                    && std::abs(door.getRefData().getPosition().rot[2] - state.mYaw) > 0.001f)
+                {
+                    const ESM::Position& rotation = door.getRefData().getPosition();
+                    world.rotateObject(door, osg::Vec3f(rotation.rot[0], rotation.rot[1], state.mYaw),
+                        MWBase::RotationFlag_none);
+                }
+            }
             else if (serverState == MWWorld::DoorState::Idle
                 && std::abs(door.getRefData().getPosition().rot[2] - state.mYaw) > 0.01f)
             {
