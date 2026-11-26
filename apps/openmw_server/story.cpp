@@ -46,6 +46,9 @@ namespace OMWServer
         // Holder, item and count
         constexpr std::uint32_t recordQuestCopy = ESM::fourCC("MPQC");
 
+        // Original and the character's copy
+        constexpr std::uint32_t recordObjectCopy = ESM::fourCC("MPOC");
+
         // A nested scope would restore the wrong state
         bool sInScope = false;
     }
@@ -103,6 +106,13 @@ namespace OMWServer
             writer.writeHNRefId("NAME", item);
             writer.endRecord(recordLootedUnique);
         }
+        for (const auto& [original, copy] : mCopies)
+        {
+            writer.startRecord(recordObjectCopy);
+            writer.writeFormId(original, true, "FRMR");
+            writer.writeFormId(copy, true, "COPY");
+            writer.endRecord(recordObjectCopy);
+        }
         for (const auto& [where, count] : mQuestCopies)
         {
             if (count <= 0)
@@ -159,6 +169,14 @@ namespace OMWServer
                 reader.getHNT(locked, "LOCK");
                 if (reader.applyContentFileMapping(refNum))
                     mLocks[refNum] = Lock{ level, locked != 0 };
+                break;
+            }
+            case recordObjectCopy:
+            {
+                ESM::RefNum original = reader.getFormId(true, "FRMR");
+                ESM::RefNum copy = reader.getFormId(true, "COPY");
+                if (reader.applyContentFileMapping(original) && reader.applyContentFileMapping(copy))
+                    mCopies[original] = copy;
                 break;
             }
             case recordLootedUnique:
@@ -248,6 +266,41 @@ namespace OMWServer
             return false;
         lock = found->second;
         return true;
+    }
+
+    MWWorld::Ptr StoryScope::Phase::own(const MWWorld::Ptr& object)
+    {
+        // Content objects only, never a player; what a story placed is its own already
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        if (object.isEmpty() || !object.isInCell() || object.mRef->isDeleted()
+            || !object.getCellRef().getRefNum().hasContentFile() || object == world.getPlayerPtr()
+            || world.isRemotePlayer(object))
+            return object;
+        const ESM::RefNum original = object.getCellRef().getRefNum();
+        if (const auto known = mStory.copies().find(original); known != mStory.copies().end())
+        {
+            const MWWorld::Ptr copy = MWBase::Environment::get().getWorldModel()->getPtr(known->second);
+            if (!copy.isEmpty() && !copy.mRef->isDeleted())
+                return copy;
+        }
+        // The original leaves this character's phase and stays for everyone else
+        const MWWorld::Ptr copy = world.placeObject(object, object.getCell(), object.getRefData().getPosition());
+        // placeObject briefly registered the copy under the original's number
+        MWBase::Environment::get().getWorldModel()->registerPtr(object);
+        const ESM::RefNum copyRefNum = copy.getCellRef().getRefNum();
+        mStory.copies()[original] = copyRefNum;
+        mStory.phase()[original] = false;
+        mStory.phase()[copyRefNum] = true;
+        return copy;
+    }
+
+    MWWorld::Ptr StoryScope::Phase::resolve(const MWWorld::Ptr& object) const
+    {
+        const auto known = mStory.copies().find(object.getCellRef().getRefNum());
+        if (known == mStory.copies().end())
+            return object;
+        const MWWorld::Ptr copy = MWBase::Environment::get().getWorldModel()->getPtr(known->second);
+        return copy.isEmpty() || copy.mRef->isDeleted() ? object : copy;
     }
 
     void StoryScope::useLocals(const MWWorld::Ptr& object)

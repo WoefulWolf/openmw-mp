@@ -290,6 +290,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (PhaseHook* phase = getPhaseHook(); phase && !ptr.isEmpty())
+                    ptr = phase->own(ptr);
 
                 std::string_view axis = runtime.getStringLiteral(runtime[0].mInteger);
                 runtime.pop();
@@ -376,6 +378,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (PhaseHook* phase = getPhaseHook(); phase && !ptr.isEmpty())
+                    ptr = phase->own(ptr);
 
                 Interpreter::Type_Float x = runtime[0].mFloat;
                 runtime.pop();
@@ -448,6 +452,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (PhaseHook* phase = getPhaseHook(); phase && !ptr.isEmpty())
+                    ptr = phase->own(ptr);
 
                 Interpreter::Type_Float x = runtime[0].mFloat;
                 runtime.pop();

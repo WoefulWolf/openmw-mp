@@ -124,6 +124,7 @@ namespace MWScript
                     return;
 
                 MWMechanics::AiEscort escortPackage(actorID, {}, static_cast<int>(duration), x, y, z, repeat);
+                escortPackage.getTarget(); // binds "player" for this script now
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
@@ -171,6 +172,7 @@ namespace MWScript
                     return;
 
                 MWMechanics::AiEscort escortPackage(actorID, cellID, static_cast<int>(duration), x, y, z, repeat);
+                escortPackage.getTarget(); // binds "player" for this script now
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(escortPackage, ptr);
 
                 Log(Debug::Info) << "AiEscort: " << x << ", " << y << ", " << z << ", " << duration;
@@ -353,6 +355,7 @@ namespace MWScript
                     return;
 
                 MWMechanics::AiFollow followPackage(actorID, {}, duration, x, y, z, repeat);
+                followPackage.getTarget(); // binds "player" for this script now
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
 
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
@@ -394,6 +397,7 @@ namespace MWScript
                     return;
 
                 MWMechanics::AiFollow followPackage(actorID, cellID, duration, x, y, z, repeat);
+                followPackage.getTarget(); // binds "player" for this script now
                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stack(followPackage, ptr);
                 Log(Debug::Info) << "AiFollow: " << actorID << ", " << x << ", " << y << ", " << z << ", " << duration;
             }

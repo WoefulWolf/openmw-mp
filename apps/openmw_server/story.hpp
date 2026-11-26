@@ -71,6 +71,10 @@ namespace OMWServer
         /// How many of each quest item it took its own copy of, by holder and item
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
 
+        /// Content objects its story moved instantly, mapped to its own copy; the original stays
+        std::map<ESM::RefNum, ESM::RefNum>& copies() { return mCopies; }
+        const std::map<ESM::RefNum, ESM::RefNum>& copies() const { return mCopies; }
+
         /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
         std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }
 
@@ -89,6 +93,7 @@ namespace OMWServer
         std::map<ESM::RefNum, Lock> mLocks;
         std::set<ESM::RefId> mLootedUniques;
         std::map<ESM::RefNum, unsigned int> mActivationStates;
+        std::map<ESM::RefNum, ESM::RefNum> mCopies;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
         bool mRead = false;
     };
@@ -120,6 +125,8 @@ namespace OMWServer
             int isEnabled(const MWWorld::Ptr& object) const override;
             bool setLock(const MWWorld::Ptr& object, const Lock& lock) override;
             bool getLock(const MWWorld::Ptr& object, Lock& lock) const override;
+            MWWorld::Ptr own(const MWWorld::Ptr& object) override;
+            MWWorld::Ptr resolve(const MWWorld::Ptr& object) const override;
 
         private:
             Story& mStory;

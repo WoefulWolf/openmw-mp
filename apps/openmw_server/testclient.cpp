@@ -81,6 +81,7 @@ int main(int argc, char** argv)
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
     std::optional<std::chrono::steady_clock::time_point> reopenAt;
     std::size_t watchSeen = 0;
+    std::optional<Protocol::Vec3> watchLast; // where the watched actor was last seen
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
     bool juggler = false; // stand still, drop unequipped items and pick up others' drops
@@ -321,8 +322,8 @@ int main(int argc, char** argv)
                 std::printf("%s: disconnected: %s\n", name.c_str(), event.mReason.c_str());
                 reportLast();
                 if (watchActor != 0)
-                    std::printf("%s: WATCH actor %u was in %zu of %zu snapshots\n", name.c_str(), watchActor, watchSeen,
-                        snapshots);
+                    std::printf("%s: WATCH actor %u was in %zu of %zu snapshots, last at (%.0f, %.0f)\n", name.c_str(),
+                        watchActor, watchSeen, snapshots, watchLast ? watchLast->mX : 0.f, watchLast ? watchLast->mY : 0.f);
                 return joined ? 0 : 1;
             }
             else
@@ -663,10 +664,18 @@ int main(int argc, char** argv)
                     }
                     last = *s;
                     ++snapshots;
-                    if (watchActor != 0
-                        && std::any_of(s->mActors.begin(), s->mActors.end(),
-                            [&](const Protocol::ActorState& a) { return a.mRefNum.mIndex == watchActor; }))
-                        ++watchSeen;
+                    if (watchActor != 0)
+                    {
+                        for (const Protocol::ActorState& a : s->mActors)
+                        {
+                            if (a.mRefNum.mIndex == watchActor && a.mRefNum.mContentFile >= 0)
+                            {
+                                ++watchSeen;
+                                watchLast = a.mPosition;
+                                break;
+                            }
+                        }
+                    }
                     for (const Protocol::PlayerState& other : s->mPlayers)
                     {
                         const auto seen = othersPresses.find(other.mPlayerId);
@@ -1033,7 +1042,8 @@ int main(int argc, char** argv)
         }
     }
     if (watchActor != 0)
-        std::printf("%s: WATCH actor %u was in %zu of %zu snapshots\n", name.c_str(), watchActor, watchSeen, snapshots);
+        std::printf("%s: WATCH actor %u was in %zu of %zu snapshots, last at (%.0f, %.0f)\n", name.c_str(), watchActor,
+            watchSeen, snapshots, watchLast ? watchLast->mX : 0.f, watchLast ? watchLast->mY : 0.f);
     if (!questTopic.empty())
         std::printf("%s: QUEST %s\n", name.c_str(), questDone ? "done" : "not done");
     if (talker)

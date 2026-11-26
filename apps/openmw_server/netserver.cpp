@@ -1849,6 +1849,9 @@ namespace OMWServer
                 if (!refNum.hasContentFile() && mPhaseBaseline.contains(refKey(refNum))
                     && !player.mStory->phase().contains(refNum))
                     continue;
+                // Moved by this character's story: run on its copy
+                if (player.mStory->copies().contains(refNum))
+                    continue;
                 if (activation != mActivations.end() && activation->second.first == player.mId)
                     characters.insert(characters.begin(), &player);
                 else

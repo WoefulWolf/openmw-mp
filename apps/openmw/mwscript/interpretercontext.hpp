@@ -41,6 +41,12 @@ namespace MWScript
 
         /// False if the phase has nothing to say about it
         virtual bool getLock(const MWWorld::Ptr& object, Lock& lock) const { return false; }
+
+        /// The phase's own copy for Position, PositionCell and SetPos, or the object itself
+        virtual MWWorld::Ptr own(const MWWorld::Ptr& object) { return object; }
+
+        /// Its own copy if it has one
+        virtual MWWorld::Ptr resolve(const MWWorld::Ptr& object) const { return object; }
     };
     void setPhaseHook(PhaseHook* hook);
     PhaseHook* getPhaseHook();
