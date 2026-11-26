@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 24;
+    constexpr std::uint16_t protocolVersion = 25;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -283,6 +283,7 @@ namespace Multiplayer::Protocol
         std::uint8_t mStance = 0; // MWMechanics::DrawState
         float mPitch = 0; // Radians
         std::string mSpell; // With mStance 2: the spell to show
+        std::uint8_t mIdle = 0; // 2..9 for idle2..idle9, 0 for none
 
         // Animation state that movement alone doesn't show
         static constexpr std::uint8_t sDead = 1 << 0;

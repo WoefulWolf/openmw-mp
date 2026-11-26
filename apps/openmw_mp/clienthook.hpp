@@ -119,6 +119,8 @@ namespace OMWMp
             float mPitch = 0;
             std::string mSpell;
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
+            std::uint8_t mIdle = 0; // what the server's actor plays
+            std::uint8_t mAppliedIdle = 0; // last started here
             bool mAnimated = false; // animated since it came into view
         };
         std::map<std::uint64_t, ActorStatus> mActorStatus;

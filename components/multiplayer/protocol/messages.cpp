@@ -343,6 +343,7 @@ namespace Multiplayer::Protocol
                     w.write(a.mPitch);
                     if (a.mStance == 2)
                         w.writeString(a.mSpell);
+                    w.write(a.mIdle);
                 }
                 w.write(static_cast<std::uint16_t>(m.mDoors.size()));
                 for (const DoorState& d : m.mDoors)
@@ -850,6 +851,9 @@ namespace Multiplayer::Protocol
                         throw DecodeError("stance out of range");
                     if (a.mStance == 2)
                         a.mSpell = r.readString(maxRecordIdLength);
+                    a.mIdle = r.read<std::uint8_t>();
+                    if (a.mIdle > 9)
+                        throw DecodeError("idle out of range");
                 }
                 const std::size_t doors = r.readCount(maxSnapshotDoors);
                 m.mDoors.resize(doors);

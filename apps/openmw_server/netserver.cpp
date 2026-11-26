@@ -50,6 +50,7 @@
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
+#include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
 #include "../openmw/mwmechanics/steering.hpp"
@@ -127,6 +128,18 @@ namespace OMWServer
             if (stats.getKnockedDown())
                 flags |= A::sKnockdown;
             return flags;
+        }
+
+        // Idle group 2 to 9, 0 for none. Idles have root movement, so clients play the same ones
+        std::uint8_t idleOf(const MWWorld::Ptr& actor)
+        {
+            const MWRender::Animation* animation = MWBase::Environment::get().getWorld()->getAnimation(actor);
+            if (animation == nullptr)
+                return 0;
+            const std::string_view group = animation->getActiveGroup(MWRender::BoneGroup_LowerBody);
+            if (group.size() != 5 || !Misc::StringUtils::ciStartsWith(group, "idle") || group[4] < '2' || group[4] > '9')
+                return 0;
+            return static_cast<std::uint8_t>(group[4] - '0');
         }
 
         constexpr float presentationRange = 4096.f;
@@ -2734,7 +2747,8 @@ namespace OMWServer
                         healthOf(actor), animationFlagsOf(actor),
                         static_cast<std::uint8_t>(actor.getClass().getCreatureStats(actor).getDrawState()),
                         actor.getRefData().getPosition().rot[0],
-                        actor.getClass().getCreatureStats(actor).getSpells().getSelectedSpell().serializeText() });
+                        actor.getClass().getCreatureStats(actor).getSpells().getSelectedSpell().serializeText(),
+                        idleOf(actor) });
                 return true;
             };
             const auto addDoor = [&](const MWWorld::Ptr& door) {

@@ -48,6 +48,18 @@ int main(int argc, char** argv)
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
     bool observer = false; // stand still and only report what it is told
+    // --drift 1: spread of snapshot positions for actors that barely move
+    bool drift = false;
+    struct Spread
+    {
+        float mMin[3] = { 1e9f, 1e9f, 1e9f };
+        float mMax[3] = { -1e9f, -1e9f, -1e9f };
+        float mLast[3] = { 0, 0, 0 };
+        std::size_t mSmallMoves = 0;
+        std::size_t mIdles[10] = {};
+        std::size_t mSamples = 0;
+    };
+    std::map<std::uint64_t, Spread> spreads;
     bool talker = false; // --talk: talk to the nearest willing actor, ask a few topics, say goodbye
     std::string questTopic; // --quest-topic: talk to actors in turn until one offers this topic
     std::string questChoice; // --quest-choice: then answer the choice that contains this
@@ -154,6 +166,8 @@ int main(int argc, char** argv)
             watchActor = static_cast<std::uint32_t>(std::stoul(value));
         else if (key == "--observe")
             observer = value == "1";
+        else if (key == "--drift")
+            drift = value == "1";
         else if (key == "--juggle")
             juggler = picker = value == "1";
         else if (key == "--fight")
@@ -623,6 +637,27 @@ int main(int argc, char** argv)
                         && std::hypot(s->mPosition.mX - last.mPosition.mX, s->mPosition.mY - last.mPosition.mY) > 4096.f)
                         std::printf("%s: JUMP without a teleport, to (%.0f, %.0f)\n", name.c_str(), s->mPosition.mX,
                             s->mPosition.mY);
+                    if (drift)
+                    {
+                        for (const Protocol::ActorState& a : s->mActors)
+                        {
+                            Spread& spread = spreads[(static_cast<std::uint64_t>(static_cast<std::uint32_t>(a.mRefNum.mContentFile)) << 32) | a.mRefNum.mIndex];
+                            const float at[3] = { a.mPosition.mX, a.mPosition.mY, a.mPosition.mZ };
+                            float moved = 0;
+                            for (int i = 0; i < 3; ++i)
+                            {
+                                spread.mMin[i] = std::min(spread.mMin[i], at[i]);
+                                spread.mMax[i] = std::max(spread.mMax[i], at[i]);
+                                if (spread.mSamples > 0)
+                                    moved += (at[i] - spread.mLast[i]) * (at[i] - spread.mLast[i]);
+                                spread.mLast[i] = at[i];
+                            }
+                            if (spread.mSamples > 0 && moved > 0.0001f && moved < 64.f)
+                                ++spread.mSmallMoves;
+                            ++spread.mSamples;
+                            ++spread.mIdles[std::min<std::uint8_t>(a.mIdle, 9)];
+                        }
+                    }
                     last = *s;
                     ++snapshots;
                     if (watchActor != 0
@@ -978,6 +1013,22 @@ int main(int argc, char** argv)
     }
 
     reportLast();
+    for (const auto& [key, spread] : spreads)
+    {
+        const float dx = spread.mMax[0] - spread.mMin[0];
+        const float dy = spread.mMax[1] - spread.mMin[1];
+        const float dz = spread.mMax[2] - spread.mMin[2];
+        if (spread.mSamples > 30 && std::max(dx, dy) < 64.f)
+        {
+            std::string idles;
+            for (int i = 2; i < 10; ++i)
+                if (spread.mIdles[i] > 0)
+                    idles += " idle" + std::to_string(i) + " x" + std::to_string(spread.mIdles[i]);
+            std::printf("%s: DRIFT actor %u: spread x %.2f y %.2f z %.2f, %zu small moves in %zu snapshots;%s\n",
+                name.c_str(), static_cast<std::uint32_t>(key & 0xffffffffu), dx, dy, dz, spread.mSmallMoves,
+                spread.mSamples, idles.empty() ? " no idles" : idles.c_str());
+        }
+    }
     if (watchActor != 0)
         std::printf("%s: WATCH actor %u was in %zu of %zu snapshots\n", name.c_str(), watchActor, watchSeen, snapshots);
     if (!questTopic.empty())

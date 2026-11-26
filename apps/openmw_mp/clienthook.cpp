@@ -62,6 +62,8 @@ namespace OMWMp
         // ones are blended out over ~100 ms, and past the snap threshold applied at once.
         constexpr float selfCorrectionDeadZone = 16.f;
         constexpr float selfCorrectionSnap = 512.f;
+        // Within this an idling actor moves by its own idle, not the server's
+        constexpr float idleSlack = 24.f;
         // Further is another place (door, script): followed as a teleport
         constexpr float selfCorrectionTeleport = 4096.f;
         constexpr float correctionRate = 10.f; // per second
@@ -533,6 +535,7 @@ namespace OMWMp
             status.mStance = state.mStance;
             status.mPitch = state.mPitch;
             status.mSpell = state.mSpell;
+            status.mIdle = state.mIdle;
         }
         applyDoors(snapshot);
     }
@@ -1433,6 +1436,18 @@ namespace OMWMp
         if (started & A::sKnockdown)
             stats.setKnockedDown(true);
         status.mAppliedFlags = status.mFlags;
+
+        // Play the server's idle as wander AI would, again while it goes on
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        if (status.mIdle >= 2)
+        {
+            const std::string group = "idle" + std::to_string(status.mIdle);
+            if (status.mIdle != status.mAppliedIdle || !mechanics.checkAnimationPlaying(actor, group))
+                mechanics.playAnimationGroup(actor, group, 0, 1);
+        }
+        else if (status.mAppliedIdle >= 2)
+            mechanics.clearAnimationQueue(actor, false);
+        status.mAppliedIdle = status.mIdle;
     }
 
     void ClientHook::removePuppet(std::uint32_t playerId)
@@ -1484,7 +1499,15 @@ namespace OMWMp
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {
                 const auto status = mActorStatus.find(it->first);
-                place(actor, sample->mPosition, sample->mYaw, status != mActorStatus.end() ? status->second.mPitch : 0.f);
+                const float pitch = status != mActorStatus.end() ? status->second.mPitch : 0.f;
+                const osg::Vec3f here = actor.getRefData().getPosition().asVec3();
+                // Idling near the server's spot: its own idle moves it a little, as in vanilla,
+                // so the shift matches the animation.
+                if (status != mActorStatus.end() && status->second.mIdle >= 2
+                    && (sample->mPosition - here).length() < idleSlack)
+                    place(actor, here, sample->mYaw, pitch);
+                else
+                    place(actor, sample->mPosition, sample->mYaw, pitch);
                 if (status != mActorStatus.end())
                     animateActor(actor, it->second, renderTime, status->second);
             }
