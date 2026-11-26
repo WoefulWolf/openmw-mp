@@ -1,6 +1,7 @@
 #include "respawn.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <set>
@@ -21,8 +22,10 @@
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/containerstore.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwworld/localscripts.hpp"
 #include "../openmw/mwworld/ptr.hpp"
+#include "../openmw/mwworld/scene.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
 #include "lootrules.hpp"
@@ -31,10 +34,8 @@ namespace OMWServer
 {
     namespace
     {
-        constexpr int hostileMinutes = 60;
-        constexpr int friendlyMinutes = 15;
-        constexpr int dungeonMinutes = 60; // and outside
-        constexpr int otherInteriorMinutes = 15;
+        constexpr int longMinutes = 60;
+        constexpr int shortMinutes = 15; // friendly actors and quest enemies
 
         std::string describe(const MWWorld::Ptr& ptr)
         {
@@ -57,6 +58,17 @@ namespace OMWServer
             return stats.isDead() && stats.getKiller().isSet();
         }
 
+        bool isLevelledSpawn(const MWWorld::Ptr& ptr)
+        {
+            return ptr.getType() == ESM::CreatureLevList::sRecordId;
+        }
+
+        bool isFriendly(const MWWorld::Ptr& actor)
+        {
+            return !isLevelledSpawn(actor)
+                && !LootRules::isHostile(*MWBase::Environment::get().getESMStore(), actor.getCellRef().getRefId());
+        }
+
         // Most of each item the content can put in a container, levelled lists included
         void addContent(const MWWorld::ESMStore& store, const ESM::RefId& item, int count,
             std::map<ESM::RefId, int>& most, std::set<ESM::RefId>& seen)
@@ -71,42 +83,61 @@ namespace OMWServer
             }
             most[item] += count;
         }
+
+        MWBase::World& world()
+        {
+            return *MWBase::Environment::get().getWorld();
+        }
     }
 
-    Respawns::Clock::duration Respawns::delay(const MWWorld::Ptr& ptr, Kind kind) const
+    int Respawns::minutes(const MWWorld::Ptr& ptr, Kind kind) const
     {
-        int minutes = friendlyMinutes;
-        if (kind == Kind_Actor)
+        if (kind != Kind_Actor || isLevelledSpawn(ptr))
+            return longMinutes;
+        if (isFriendly(ptr))
+            return shortMinutes;
+        // Quest enemies come back soon so nobody else's quest waits long
+        return mLoot.isQuestActor(ptr.getCellRef().getRefId(), ptr.getClass().getScript(ptr)) ? shortMinutes
+                                                                                                : longMinutes;
+    }
+
+    bool Respawns::mayComeBackInFront(const MWWorld::Ptr& ptr, Kind kind) const
+    {
+        switch (kind)
         {
-            const ESM::RefId& record = ptr.getCellRef().getRefId();
-            if (mLoot.isNamed(record))
-                minutes = friendlyMinutes; // quest-important: back soon
-            else if (LootRules::isHostile(*MWBase::Environment::get().getESMStore(), record))
-                minutes = hostileMinutes;
+            case Kind_Actor:
+                return isFriendly(ptr); // enemies wait for everyone to leave
+            case Kind_Lock:
+                return true; // once nobody is on either side
+            default:
+                return !mLoot.isDangerous(ptr.getCell()->getCell()->getId()); // dangerous cells wait
         }
-        else
-        {
-            const MWWorld::Cell& cell = *ptr.getCell()->getCell();
-            minutes = cell.isExterior() || mLoot.isDungeon(cell.getId()) ? dungeonMinutes : otherInteriorMinutes;
-        }
-        return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(minutes * mMinuteSeconds));
     }
 
     void Respawns::stamp(const MWWorld::Ptr& ptr, Kind kind, Clock::time_point now)
     {
         const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
-        const Clock::time_point due = now + delay(ptr, kind);
-        const auto [it, added] = mPending.try_emplace(refNum, Pending{ due, 0 });
+        const auto delay = [&](int minutes) {
+            return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(minutes * mMinuteSeconds));
+        };
+        const Clock::time_point due = now + delay(minutes(ptr, kind));
+        const bool inFront = mayComeBackInFront(ptr, kind);
+        const auto [it, added] = mPending.try_emplace(refNum, Pending{ due, 0, inFront });
         if ((it->second.mKinds & kind) != 0)
             return;
         // Several changes: it comes back whole when the last is due
         it->second.mDue = std::max(it->second.mDue, due);
         it->second.mKinds |= kind;
+        it->second.mInFront = it->second.mInFront && inFront;
         mChanged = true;
+        // A friendly actor's goods come back later
+        if (kind == Kind_Actor && isFriendly(ptr))
+            mGoods[refNum] = Goods{ now + delay(longMinutes), {} };
         static const char* const names[] = { "", "killed", "taken", "", "emptied", "", "", "", "unlocked" };
         Log(Debug::Info) << "Respawn: " << describe(ptr) << " " << names[kind] << " in "
                          << ptr.getCell()->getCell()->getDescription() << "; it comes back in "
-                         << std::chrono::duration_cast<std::chrono::seconds>(due - now).count() << " s";
+                         << std::chrono::duration_cast<std::chrono::seconds>(due - now).count() << " s"
+                         << (inFront ? "" : ", once nobody has the cell loaded");
     }
 
     void Respawns::notice(MWWorld::CellStore& cell, Clock::time_point now)
@@ -127,7 +158,7 @@ namespace OMWServer
                         if (isKilled(ptr))
                             changed.emplace_back(ptr, Kind_Actor);
                     }
-                    else if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+                    else if (isLevelledSpawn(ptr))
                     {
                         const MWWorld::Ptr spawned = MWClass::CreatureLevList::getSpawned(ptr);
                         if (!spawned.isEmpty() && isKilled(spawned))
@@ -155,19 +186,36 @@ namespace OMWServer
             if (mLoot.contentCount(ptr.getCellRef().getRefNum()) > 0)
                 stamp(ptr, Kind_Item, now);
         }
-        else if (ptr.getClass().hasInventoryStore(ptr) || ptr.getType() == ESM::Container::sRecordId)
+        else if (ptr.getType() == ESM::Container::sRecordId)
             stamp(ptr, Kind_Container, now);
     }
 
-    void Respawns::restoreActor(const MWWorld::Ptr& ptr) const
+    bool Respawns::lockFree(const MWWorld::Ptr& ptr) const
     {
-        MWBase::World& world = *MWBase::Environment::get().getWorld();
-        if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+        if (!mPlayers.mIn)
+            return true;
+        // Never relock behind someone: nobody in the cell or past the door
+        if (mPlayers.mIn(ptr.getCell()->getCell()->getId()))
+            return false;
+        if (ptr.getCellRef().getTeleport() && !ptr.getCellRef().getDestCell().empty()
+            && mPlayers.mIn(ptr.getCellRef().getDestCell()))
+            return false;
+        // Not while the door stands open
+        if (ptr.getClass().isDoor()
+            && (ptr.getClass().getDoorState(ptr) != MWWorld::DoorState::Idle
+                || std::abs(ptr.getRefData().getPosition().rot[2] - ptr.getCellRef().getPosition().rot[2]) > 0.01f))
+            return false;
+        return true;
+    }
+
+    void Respawns::reviveLoading(const MWWorld::Ptr& ptr) const
+    {
+        if (isLevelledSpawn(ptr))
         {
             // The engine rolls a new creature as the cell enters the scene
             const MWWorld::Ptr spawned = MWClass::CreatureLevList::getSpawned(ptr);
             if (!spawned.isEmpty() && spawned.getCellRef().getCount() > 0)
-                world.deleteObject(spawned);
+                world().deleteObject(spawned);
             MWClass::CreatureLevList::spawnAgain(ptr);
             return;
         }
@@ -179,14 +227,69 @@ namespace OMWServer
             ptr.getCellRef().setCount(1);
             const ESM::RefId& script = ptr.getClass().getScript(ptr);
             if (!script.empty())
-                world.getLocalScripts().add(script, ptr);
+                world().getLocalScripts().add(script, ptr);
         }
-        world.removeContainerScripts(ptr);
+        world().removeContainerScripts(ptr);
         MWBase::Environment::get().getWindowManager()->onDeleteCustomData(ptr);
         ptr.getRefData().setCustomData(nullptr);
         const MWWorld::Ptr moved
-            = world.moveObject(ptr, ptr.getCell()->getOriginCell(ptr), ptr.getCellRef().getPosition().asVec3());
-        world.rotateObject(moved, ptr.getCellRef().getPosition().asRotationVec3(), MWBase::RotationFlag_none);
+            = world().moveObject(ptr, ptr.getCell()->getOriginCell(ptr), ptr.getCellRef().getPosition().asVec3());
+        world().rotateObject(moved, ptr.getCellRef().getPosition().asRotationVec3(), MWBase::RotationFlag_none);
+    }
+
+    bool Respawns::reviveInScene(const MWWorld::Ptr& ptr) const
+    {
+        if (isLevelledSpawn(ptr) || !isDead(ptr))
+            return true;
+        // Remove the body; the actor comes back fresh at its original spot
+        if (ptr.getCellRef().getCount() > 0)
+            world().deleteObject(ptr);
+        MWBase::Environment::get().getWindowManager()->onDeleteCustomData(ptr);
+        ptr.getRefData().setCustomData(nullptr);
+        world().undeleteObject(ptr);
+        const MWWorld::Ptr moved
+            = world().moveObject(ptr, ptr.getCell()->getOriginCell(ptr), ptr.getCellRef().getPosition().asVec3());
+        world().rotateObject(moved, ptr.getCellRef().getPosition().asRotationVec3(), MWBase::RotationFlag_none);
+        return true;
+    }
+
+    void Respawns::afterRevival(const MWWorld::Ptr& ptr, Clock::time_point now)
+    {
+        if (ptr.isEmpty())
+            return;
+        const auto goods = mGoods.find(ptr.getCellRef().getRefNum());
+        if (goods == mGoods.end())
+            return;
+        if (goods->second.mDue <= now || isLevelledSpawn(ptr) || isDead(ptr))
+        {
+            mGoods.erase(goods); // back with everything
+            return;
+        }
+        // Back with what it wears; the rest follows later
+        MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
+        MWWorld::InventoryStore* inventory
+            = ptr.getClass().hasInventoryStore(ptr) ? &ptr.getClass().getInventoryStore(ptr) : nullptr;
+        std::vector<MWWorld::Ptr> carried;
+        for (const MWWorld::Ptr& item : store)
+            if (inventory == nullptr || !inventory->isEquipped(item))
+                carried.push_back(item);
+        for (const MWWorld::Ptr& item : carried)
+        {
+            const int count = item.getCellRef().getCount();
+            goods->second.mItems.emplace_back(item.getCellRef().getRefId(), count);
+            store.remove(item, count);
+        }
+        mChanged = true;
+    }
+
+    void Respawns::giveGoodsBack(const MWWorld::Ptr& ptr, Goods& goods) const
+    {
+        if (ptr.isEmpty() || isDead(ptr))
+            return; // killed again, comes back with everything next time
+        MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
+        for (const auto& [item, count] : goods.mItems)
+            store.add(item, count, false);
+        Log(Debug::Info) << "Respawn: " << describe(ptr) << " has its goods back";
     }
 
     void Respawns::restoreContainer(const MWWorld::Ptr& ptr) const
@@ -209,8 +312,7 @@ namespace OMWServer
         for (auto& [item, count] : added)
             count -= most[item];
 
-        MWBase::World& world = *MWBase::Environment::get().getWorld();
-        world.removeContainerScripts(ptr);
+        world().removeContainerScripts(ptr);
         MWBase::Environment::get().getWindowManager()->onDeleteCustomData(ptr);
         ptr.getRefData().setCustomData(nullptr);
         MWWorld::ContainerStore& refilled = ptr.getClass().getContainerStore(ptr);
@@ -221,60 +323,226 @@ namespace OMWServer
 
     std::vector<ESM::RefNum> Respawns::restore(MWWorld::CellStore& cell, Clock::time_point now)
     {
-        std::vector<ESM::RefNum> restored;
-        std::vector<std::pair<MWWorld::Ptr, std::uint8_t>> due;
+        std::vector<MWWorld::Ptr> due;
+        std::vector<MWWorld::Ptr> goodsDue;
         cell.forEach(
             [&](const MWWorld::Ptr& ptr) {
                 if (!ptr.getCellRef().hasContentFile())
                     return true;
-                const auto pending = mPending.find(ptr.getCellRef().getRefNum());
-                if (pending != mPending.end() && pending->second.mDue <= now)
-                    due.emplace_back(ptr, pending->second.mKinds);
+                const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+                if (const auto pending = mPending.find(refNum); pending != mPending.end() && pending->second.mDue <= now)
+                    due.push_back(ptr);
+                if (const auto goods = mGoods.find(refNum); goods != mGoods.end() && goods->second.mDue <= now)
+                    goodsDue.push_back(ptr);
                 return true;
             },
             true);
+        std::vector<ESM::RefNum> restored;
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
-        for (const auto& [ptr, kinds] : due)
+        for (const MWWorld::Ptr& ptr : due)
         {
             const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
-            if ((kinds & Kind_Actor) != 0)
-                restoreActor(ptr);
-            if ((kinds & Kind_Item) != 0 && ptr.getCellRef().getCount(false) == 0)
+            Pending& pending = mPending.at(refNum);
+            std::uint8_t waiting = 0;
+            if ((pending.mKinds & Kind_Actor) != 0)
+            {
+                reviveLoading(ptr);
+                afterRevival(ptr, now);
+            }
+            if ((pending.mKinds & Kind_Item) != 0 && ptr.getCellRef().getCount(false) == 0)
             {
                 ptr.getCellRef().setCount(mLoot.contentCount(refNum));
                 worldModel.registerPtr(ptr); // the taken copy has its own RefNum
             }
-            if ((kinds & Kind_Container) != 0)
+            if ((pending.mKinds & Kind_Container) != 0)
                 restoreContainer(ptr);
-            if ((kinds & Kind_Lock) != 0)
+            if ((pending.mKinds & Kind_Lock) != 0)
             {
-                const auto [level, locked] = mLoot.contentLock(refNum);
-                if (locked)
-                    ptr.getCellRef().lock(level);
+                if (lockFree(ptr))
+                    ptr.getCellRef().lock(mLoot.contentLock(refNum).first);
+                else
+                    waiting |= Kind_Lock;
             }
-            mPending.erase(refNum);
             mChanged = true;
+            if (waiting == pending.mKinds)
+                continue;
             restored.push_back(refNum);
             Log(Debug::Info) << "Respawn: " << describe(ptr) << " is back in " << cell.getCell()->getDescription();
+            if (waiting != 0)
+                pending.mKinds = waiting;
+            else
+                mPending.erase(refNum);
+        }
+        for (const MWWorld::Ptr& ptr : goodsDue)
+        {
+            const auto goods = mGoods.find(ptr.getCellRef().getRefNum());
+            if (goods == mGoods.end())
+                continue;
+            giveGoodsBack(ptr, goods->second);
+            mGoods.erase(goods);
+            mChanged = true;
         }
         return restored;
+    }
+
+    Respawns::Restored Respawns::restoreInPlace(Clock::time_point now)
+    {
+        Restored result;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        const auto loaded = [&](const MWWorld::Ptr& ptr) {
+            return !ptr.isEmpty() && ptr.isInCell() && scene.isCellActive(*ptr.getCell());
+        };
+        for (auto it = mPending.begin(); it != mPending.end();)
+        {
+            Pending& pending = it->second;
+            const ESM::RefNum refNum = it->first;
+            const MWWorld::Ptr ptr
+                = pending.mInFront && pending.mDue <= now ? worldModel.getPtr(refNum) : MWWorld::Ptr();
+            if (!loaded(ptr))
+            {
+                ++it;
+                continue; // not due, waits for a reload, or not loaded
+            }
+            std::uint8_t waiting = 0;
+            if ((pending.mKinds & Kind_Actor) != 0)
+            {
+                if (mPlayers.mInTheWay && mPlayers.mInTheWay(ptr))
+                    waiting |= Kind_Actor;
+                else if (reviveInScene(ptr))
+                    afterRevival(worldModel.getPtr(refNum), now);
+            }
+            if ((pending.mKinds & Kind_Item) != 0 && ptr.getCellRef().getCount(false) == 0)
+            {
+                worldModel.registerPtr(ptr);
+                world().undeleteObject(ptr);
+                ptr.getCellRef().setCount(mLoot.contentCount(refNum));
+            }
+            if ((pending.mKinds & Kind_Container) != 0)
+            {
+                restoreContainer(ptr);
+                result.mContainers.push_back(ptr);
+            }
+            if ((pending.mKinds & Kind_Lock) != 0)
+            {
+                if (lockFree(ptr))
+                    ptr.getCellRef().lock(mLoot.contentLock(refNum).first);
+                else
+                    waiting |= Kind_Lock;
+            }
+            if (waiting == pending.mKinds)
+            {
+                ++it;
+                continue;
+            }
+            mChanged = true;
+            result.mObjects.push_back(refNum);
+            Log(Debug::Info) << "Respawn: " << describe(ptr) << " is back in "
+                             << ptr.getCell()->getCell()->getDescription() << ", in view";
+            if (waiting != 0)
+            {
+                pending.mKinds = waiting;
+                ++it;
+            }
+            else
+                it = mPending.erase(it);
+        }
+        for (auto it = mGoods.begin(); it != mGoods.end();)
+        {
+            const MWWorld::Ptr ptr = it->second.mDue <= now ? worldModel.getPtr(it->first) : MWWorld::Ptr();
+            if (!loaded(ptr) || mPending.contains(it->first))
+            {
+                ++it; // not due, not loaded, or the actor isn't back yet
+                continue;
+            }
+            giveGoodsBack(ptr, it->second);
+            it = mGoods.erase(it);
+            mChanged = true;
+        }
+        return result;
+    }
+
+    namespace
+    {
+        void put(std::vector<std::byte>& data, std::uint64_t value, int bytes)
+        {
+            for (int i = 0; i < bytes; ++i)
+                data.push_back(static_cast<std::byte>((value >> (8 * i)) & 0xff));
+        }
+
+        void putRefNum(std::vector<std::byte>& data, const ESM::RefNum& refNum)
+        {
+            put(data, refNum.mIndex, 4);
+            put(data, static_cast<std::uint32_t>(refNum.mContentFile), 4);
+        }
+
+        void putTime(std::vector<std::byte>& data, Respawns::Clock::time_point time)
+        {
+            put(data,
+                static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count()),
+                8);
+        }
+
+        struct Reader
+        {
+            std::span<const std::byte> mData;
+            std::size_t mAt = 0;
+
+            bool has(std::size_t bytes) const { return mAt + bytes <= mData.size(); }
+
+            std::uint64_t get(int bytes)
+            {
+                std::uint64_t value = 0;
+                for (int i = 0; i < bytes; ++i)
+                    value |= std::to_integer<std::uint64_t>(mData[mAt + i]) << (8 * i);
+                mAt += static_cast<std::size_t>(bytes);
+                return value;
+            }
+
+            ESM::RefNum refNum()
+            {
+                ESM::RefNum result;
+                result.mIndex = static_cast<std::uint32_t>(get(4));
+                result.mContentFile = static_cast<std::int32_t>(static_cast<std::uint32_t>(get(4)));
+                return result;
+            }
+
+            Respawns::Clock::time_point time()
+            {
+                return Respawns::Clock::time_point(std::chrono::seconds(static_cast<std::int64_t>(get(8))));
+            }
+        };
+
+        constexpr std::uint32_t format = 0x32505352; // "RSP2"
     }
 
     std::vector<std::byte> Respawns::encode() const
     {
         std::vector<std::byte> data;
-        const auto put = [&](std::uint64_t value, int bytes) {
-            for (int i = 0; i < bytes; ++i)
-                data.push_back(static_cast<std::byte>((value >> (8 * i)) & 0xff));
-        };
+        put(data, format, 4);
+        put(data, mPending.size(), 4);
         for (const auto& [refNum, pending] : mPending)
         {
-            put(refNum.mIndex, 4);
-            put(static_cast<std::uint32_t>(refNum.mContentFile), 4);
-            put(static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::seconds>(pending.mDue.time_since_epoch()).count()),
-                8);
-            put(pending.mKinds, 1);
+            putRefNum(data, refNum);
+            putTime(data, pending.mDue);
+            put(data, pending.mKinds, 1);
+            put(data, pending.mInFront ? 1 : 0, 1);
+        }
+        put(data, mGoods.size(), 4);
+        for (const auto& [refNum, goods] : mGoods)
+        {
+            putRefNum(data, refNum);
+            putTime(data, goods.mDue);
+            put(data, goods.mItems.size(), 4);
+            for (const auto& [item, count] : goods.mItems)
+            {
+                const std::string id = item.serializeText();
+                put(data, id.size(), 2);
+                for (char c : id)
+                    data.push_back(static_cast<std::byte>(c));
+                put(data, static_cast<std::uint32_t>(count), 4);
+            }
         }
         return data;
     }
@@ -282,23 +550,38 @@ namespace OMWServer
     void Respawns::decode(std::span<const std::byte> data)
     {
         mPending.clear();
-        const auto get = [&](std::size_t at, int bytes) {
-            std::uint64_t value = 0;
-            for (int i = 0; i < bytes; ++i)
-                value |= std::to_integer<std::uint64_t>(data[at + i]) << (8 * i);
-            return value;
-        };
-        constexpr std::size_t size = 17;
-        for (std::size_t at = 0; at + size <= data.size(); at += size)
+        mGoods.clear();
+        Reader r{ data };
+        if (!r.has(8) || r.get(4) != format)
+            return; // older format: drop the waits, objects reset at their next change
+        for (std::uint64_t n = r.get(4); n > 0 && r.has(18); --n)
         {
-            ESM::RefNum refNum;
-            refNum.mIndex = static_cast<std::uint32_t>(get(at, 4));
-            refNum.mContentFile = static_cast<std::int32_t>(static_cast<std::uint32_t>(get(at + 4, 4)));
+            const ESM::RefNum refNum = r.refNum();
             Pending pending;
-            pending.mDue
-                = Clock::time_point(std::chrono::seconds(static_cast<std::int64_t>(get(at + 8, 8))));
-            pending.mKinds = static_cast<std::uint8_t>(get(at + 16, 1));
+            pending.mDue = r.time();
+            pending.mKinds = static_cast<std::uint8_t>(r.get(1));
+            pending.mInFront = r.get(1) != 0;
             mPending[refNum] = pending;
+        }
+        if (!r.has(4))
+            return;
+        for (std::uint64_t n = r.get(4); n > 0 && r.has(20); --n)
+        {
+            const ESM::RefNum refNum = r.refNum();
+            Goods goods;
+            goods.mDue = r.time();
+            for (std::uint64_t items = r.get(4); items > 0 && r.has(2); --items)
+            {
+                const std::size_t length = static_cast<std::size_t>(r.get(2));
+                if (!r.has(length + 4))
+                    return;
+                std::string id(length, '\0');
+                for (char& c : id)
+                    c = static_cast<char>(r.get(1));
+                const int count = static_cast<int>(static_cast<std::uint32_t>(r.get(4)));
+                goods.mItems.emplace_back(ESM::RefId::deserializeText(id), count);
+            }
+            mGoods[refNum] = std::move(goods);
         }
     }
 }

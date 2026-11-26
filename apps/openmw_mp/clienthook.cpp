@@ -401,14 +401,20 @@ namespace OMWMp
             applyInventory(*inventory);
         else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
         {
-            // Respawned on the server
+            // Respawned on the server: show it again, fading in if it was gone here
             MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
             for (const Protocol::RefNum& refNum : restored->mObjects)
             {
                 mRemoved.erase(key(refNum));
                 const MWWorld::Ptr ptr = worldModel.getPtr(ESM::RefNum{ refNum.mIndex, refNum.mContentFile });
-                if (!ptr.isEmpty() && ptr.isInCell() && ptr.mRef->isDeleted())
+                if (ptr.isEmpty() || !ptr.isInCell())
+                    continue;
+                const bool gone = ptr.mRef->isDeleted()
+                    || (ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead());
+                if (ptr.mRef->isDeleted())
                     MWBase::Environment::get().getWorld()->undeleteObject(ptr);
+                if (gone)
+                    mFading[key(refNum)] = now();
             }
         }
         else if (const auto* removed = std::get_if<Protocol::ObjectsRemoved>(&message))
@@ -1036,6 +1042,31 @@ namespace OMWMp
                 ref.setLockLevel(lock.first);
                 ref.setLocked(lock.second);
             }
+        }
+    }
+
+    void ClientHook::updateFades()
+    {
+        // Fade respawns in over 2 s. Runs after mechanics, which set actor fades each frame.
+        constexpr double fadeSeconds = 2.0;
+        if (mFading.empty())
+            return;
+        const double at = now();
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (auto it = mFading.begin(); it != mFading.end();)
+        {
+            const ESM::RefNum refNum{ static_cast<std::uint32_t>(it->first & 0xffffffffu),
+                static_cast<std::int32_t>(it->first >> 32) };
+            const float fade = static_cast<float>(std::clamp((at - it->second) / fadeSeconds, 0.0, 1.0));
+            const MWWorld::Ptr ptr = worldModel.getPtr(refNum);
+            if (!ptr.isEmpty() && ptr.isInCell())
+                if (MWRender::Animation* animation = world.getAnimation(ptr))
+                    animation->setAlpha(fade, 1.f);
+            if (fade >= 1.f)
+                it = mFading.erase(it);
+            else
+                ++it;
         }
     }
 
@@ -1681,6 +1712,7 @@ namespace OMWMp
         input.mJumps = mJumps;
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
+        updateFades();
         // Physics hasn't run yet; the server takes this position so its body doesn't drift
         input.mPosition = toWire(position.asVec3());
         input.mFlags |= Protocol::Input::sReported;

@@ -4,17 +4,20 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include <components/esm/refid.hpp>
 #include <components/esm3/refnum.hpp>
+
+#include "../openmw/mwworld/ptr.hpp"
 
 namespace MWWorld
 {
     class CellStore;
-    class Ptr;
 }
 
 namespace OMWServer
@@ -22,16 +25,26 @@ namespace OMWServer
     class LootRules;
 
     /// Brings back content that changed: killed actors, taken items, opened locks.
-    /// It comes back when its cell next loads; what players added stays.
+    /// 60 minutes; friendly actors and quest enemies 15. What players added stays.
     class Respawns
     {
     public:
         using Clock = std::chrono::system_clock;
 
+        struct Players
+        {
+            /// Someone is looting the body, or stands where the actor comes back
+            std::function<bool(const MWWorld::Ptr& actor)> mInTheWay;
+            /// A player is in this cell
+            std::function<bool(const ESM::RefId& cell)> mIn;
+        };
+
         explicit Respawns(const LootRules& loot)
             : mLoot(loot)
         {
         }
+
+        void setPlayers(Players players) { mPlayers = std::move(players); }
 
         /// 60 normally, less for tests
         void setMinuteSeconds(double seconds) { mMinuteSeconds = seconds; }
@@ -44,6 +57,15 @@ namespace OMWServer
 
         /// Called as a cell loads, before it enters the scene. Returns what came back.
         std::vector<ESM::RefNum> restore(MWWorld::CellStore& cell, Clock::time_point now);
+
+        struct Restored
+        {
+            std::vector<ESM::RefNum> mObjects;
+            std::vector<MWWorld::Ptr> mContainers; // refilled in place
+        };
+
+        /// What is due and may come back in view, in loaded cells. Call every few seconds.
+        Restored restoreInPlace(Clock::time_point now);
 
         std::size_t pendingCount() const { return mPending.size(); }
 
@@ -65,16 +87,31 @@ namespace OMWServer
         {
             Clock::time_point mDue;
             std::uint8_t mKinds = 0;
+            bool mInFront = true; // may come back in view
+        };
+
+        // What a friendly actor carried, not wore. Given back later.
+        struct Goods
+        {
+            Clock::time_point mDue;
+            std::vector<std::pair<ESM::RefId, int>> mItems;
         };
 
         void stamp(const MWWorld::Ptr& ptr, Kind kind, Clock::time_point now);
-        Clock::duration delay(const MWWorld::Ptr& ptr, Kind kind) const;
-        void restoreActor(const MWWorld::Ptr& ptr) const;
+        int minutes(const MWWorld::Ptr& ptr, Kind kind) const;
+        bool mayComeBackInFront(const MWWorld::Ptr& ptr, Kind kind) const;
+        bool lockFree(const MWWorld::Ptr& ptr) const;
+        bool reviveInScene(const MWWorld::Ptr& ptr) const;
+        void reviveLoading(const MWWorld::Ptr& ptr) const;
         void restoreContainer(const MWWorld::Ptr& ptr) const;
+        void afterRevival(const MWWorld::Ptr& ptr, Clock::time_point now);
+        void giveGoodsBack(const MWWorld::Ptr& ptr, Goods& goods) const;
 
         const LootRules& mLoot;
+        Players mPlayers;
         double mMinuteSeconds = 60.0;
         std::map<ESM::RefNum, Pending> mPending;
+        std::map<ESM::RefNum, Goods> mGoods;
         bool mChanged = false;
     };
 }

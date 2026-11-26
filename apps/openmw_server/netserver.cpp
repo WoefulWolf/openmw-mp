@@ -410,16 +410,12 @@ namespace OMWServer
                 mRespawns.decode(*respawns);
             Log(Debug::Info) << "Respawn: " << mRespawns.pendingCount() << " objects wait to come back";
             // What is due comes back as a cell loads, before it enters the scene.
+            mRespawns.setPlayers(Respawns::Players{
+                .mInTheWay = [this](const MWWorld::Ptr& actor) { return inTheWayOfRespawn(actor); },
+                .mIn = [this](const ESM::RefId& cell) { return anyoneIn(cell); },
+            });
             MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
-                const std::vector<ESM::RefNum> restored = mRespawns.restore(cell, Respawns::Clock::now());
-                if (restored.empty())
-                    return;
-                Protocol::ObjectsRestored message;
-                for (const ESM::RefNum& refNum : restored)
-                    message.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
-                for (const auto& [connection, player] : mPlayers)
-                    if (player.mWelcomed)
-                        send(connection, message, Net::Delivery::Reliable);
+                tellRestored(mRespawns.restore(cell, Respawns::Clock::now()));
             });
         }
         catch (const std::exception& e)
@@ -2516,6 +2512,58 @@ namespace OMWServer
         for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
             if (cell != own)
                 mRespawns.notice(*cell, Respawns::Clock::now());
+        // Respawns that can happen with players around
+        const Respawns::Restored restored = mRespawns.restoreInPlace(Respawns::Clock::now());
+        tellRestored(restored.mObjects);
+        for (const MWWorld::Ptr& container : restored.mContainers)
+            sendContainerToViewers(container);
+    }
+
+    void NetServer::tellRestored(const std::vector<ESM::RefNum>& restored)
+    {
+        if (restored.empty())
+            return;
+        // Clients fade back in what they still hide
+        Protocol::ObjectsRestored message;
+        for (const ESM::RefNum& refNum : restored)
+            message.mObjects.push_back({ refNum.mIndex, refNum.mContentFile });
+        for (const auto& [connection, player] : mPlayers)
+            if (player.mWelcomed)
+                send(connection, message, Net::Delivery::Reliable);
+    }
+
+    bool NetServer::inTheWayOfRespawn(const MWWorld::Ptr& actor) const
+    {
+        const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+        const osg::Vec3f spot = actor.getCellRef().getPosition().asVec3();
+        const MWWorld::CellStore* origin = actor.getCell()->getOriginCell(actor);
+        constexpr float bodyWidth = 64.f;
+        for (const auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            if (player.mOpenContainer == refNum)
+                return true; // looting the body
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty() || origin == nullptr
+                || body.getCell()->getCell()->getWorldSpace() != origin->getCell()->getWorldSpace())
+                continue;
+            const osg::Vec3f at = body.getRefData().getPosition().asVec3();
+            if (std::hypot(at.x() - spot.x(), at.y() - spot.y()) < bodyWidth && std::abs(at.z() - spot.z()) < 128.f)
+                return true; // standing where it comes back
+        }
+        return false;
+    }
+
+    bool NetServer::anyoneIn(const ESM::RefId& cell) const
+    {
+        for (const auto& [connection, player] : mPlayers)
+        {
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (!body.isEmpty() && body.getCell()->getCell()->getId() == cell)
+                return true;
+        }
+        return false;
     }
 
     bool NetServer::keepForOthers(const PendingRemoval& removal)

@@ -68,6 +68,7 @@ namespace OMWMp
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
+        void updateFades();
         void applyPhase();
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
         std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
@@ -146,6 +147,7 @@ namespace OMWMp
         std::map<std::uint64_t, Multiplayer::Protocol::ActorEquipment> mPendingEquipment;
         void applyPendingEquipment();
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
+        std::map<std::uint64_t, double> mFading; // respawned objects fading in, since when
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;
         std::map<std::uint64_t, std::uint64_t> mLocalToServer;

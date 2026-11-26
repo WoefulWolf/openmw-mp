@@ -388,6 +388,11 @@ namespace OMWServer
         bool keepForOthers(const PendingRemoval& removal);
         /// The taken copy gets a new refnum so the content's original can respawn
         void freeTakenRefNum(const PendingRemoval& removal);
+        /// Respawned objects that clients still hide
+        void tellRestored(const std::vector<ESM::RefNum>& restored);
+        /// Someone is looting the body or standing on its respawn spot
+        bool inTheWayOfRespawn(const MWWorld::Ptr& actor) const;
+        bool anyoneIn(const ESM::RefId& cell) const;
         LootRules mLoot;
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;

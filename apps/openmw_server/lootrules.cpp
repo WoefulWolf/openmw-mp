@@ -98,8 +98,9 @@ namespace OMWServer
         mQuest.clear();
         mContentLocks.clear();
         mContentCounts.clear();
-        mNames.clear();
-        mDungeons.clear();
+        mQuestActors.clear();
+        mJournalScripts.clear();
+        mDangerous.clear();
 
         // Every content reference by RefNum; a later file's deletion or replacement wins
         struct Placed
@@ -135,8 +136,8 @@ namespace OMWServer
                             continue;
                         }
                         placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
-                        if (!cell.isExterior() && isHostile(store, ref.mRefID))
-                            mDungeons.insert(cell.mId);
+                        if (isHostile(store, ref.mRefID))
+                            mDangerous.insert(cell.mId);
                         if (ref.mLockLevel != 0 || ref.mIsLocked)
                             mContentLocks[ref.mRefNum] = { ref.mLockLevel, ref.mIsLocked };
                         else
@@ -201,21 +202,28 @@ namespace OMWServer
         }
 
         // Named by a script or dialogue and unique: a quest item
-        std::unordered_set<std::string>& names = mNames;
+        std::unordered_set<std::string> names;
         for (const ESM::Script& script : store.get<ESM::Script>())
+        {
             collectNames(script.mScriptText, names);
+            // Actors named by a journal script are quest actors
+            if (Misc::StringUtils::lowerCase(script.mScriptText).find("journal") != std::string::npos)
+            {
+                mJournalScripts.insert(script.mId);
+                collectNames(script.mScriptText, mQuestActors);
+            }
+        }
         for (const ESM::Dialogue& dialogue : store.get<ESM::Dialogue>())
         {
             for (const ESM::DialInfo& info : dialogue.mInfo)
             {
                 collectNames(info.mResultScript, names);
-                if (!info.mActor.empty())
-                    names.insert(Misc::StringUtils::lowerCase(info.mActor.toString()));
                 for (const ESM::DialogueCondition& condition : info.mSelects)
                 {
-                    if (condition.mFunction == ESM::DialogueCondition::Function_Item
-                        || condition.mFunction == ESM::DialogueCondition::Function_Dead)
+                    if (condition.mFunction == ESM::DialogueCondition::Function_Item)
                         names.insert(Misc::StringUtils::lowerCase(condition.mVariable));
+                    else if (condition.mFunction == ESM::DialogueCondition::Function_Dead)
+                        mQuestActors.insert(Misc::StringUtils::lowerCase(condition.mVariable));
                 }
             }
         }
@@ -231,7 +239,7 @@ namespace OMWServer
 
         const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
         Log(Debug::Info) << "Loot: " << placed.size() << " references read; " << mUnique.size() << " unique items, "
-                         << mQuest.size() << " of them quest items; " << mDungeons.size() << " dungeons ("
+                         << mQuest.size() << " of them quest items; " << mDangerous.size() << " cells with hostiles ("
                          << took.count() << " ms)";
     }
 
@@ -241,9 +249,10 @@ namespace OMWServer
         return found == mContentCounts.end() ? 0 : found->second;
     }
 
-    bool LootRules::isNamed(const ESM::RefId& id) const
+    bool LootRules::isQuestActor(const ESM::RefId& record, const ESM::RefId& script) const
     {
-        return mNames.contains(Misc::StringUtils::lowerCase(id.toString()));
+        return mQuestActors.contains(Misc::StringUtils::lowerCase(record.toString()))
+            || (!script.empty() && mJournalScripts.contains(script));
     }
 
     bool LootRules::isHostile(const MWWorld::ESMStore& store, const ESM::RefId& record)

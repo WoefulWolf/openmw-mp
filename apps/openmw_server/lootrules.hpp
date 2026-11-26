@@ -47,11 +47,11 @@ namespace OMWServer
         /// 0 if the reference isn't an item
         int contentCount(const ESM::RefNum& refNum) const;
 
-        /// Named by a script or dialogue: quest-important for an actor
-        bool isNamed(const ESM::RefId& id) const;
+        /// Dialogue checks its death, a journal script names it, or its script updates the journal
+        bool isQuestActor(const ESM::RefId& record, const ESM::RefId& script) const;
 
-        /// An interior with a hostile actor in the content
-        bool isDungeon(const ESM::RefId& cell) const { return mDungeons.contains(cell); }
+        /// Has a hostile actor from the content: a dungeon, camp or lair
+        bool isDangerous(const ESM::RefId& cell) const { return mDangerous.contains(cell); }
 
         /// Fight 70 or more, or a levelled creature
         static bool isHostile(const MWWorld::ESMStore& store, const ESM::RefId& record);
@@ -64,8 +64,9 @@ namespace OMWServer
         std::unordered_set<ESM::RefId> mQuest;
         std::map<ESM::RefNum, std::pair<int, bool>> mContentLocks;
         std::map<ESM::RefNum, int> mContentCounts; // of items placed in the world
-        std::unordered_set<std::string> mNames; // lower case
-        std::set<ESM::RefId> mDungeons;
+        std::unordered_set<std::string> mQuestActors; // lower case
+        std::unordered_set<ESM::RefId> mJournalScripts;
+        std::set<ESM::RefId> mDangerous;
     };
 }
 
