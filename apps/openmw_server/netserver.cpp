@@ -778,7 +778,12 @@ namespace OMWServer
         {
             // Unreliable and unordered: only a newer input replaces the current one
             if (player.mWelcomed && input->mSequence > player.mInput.mSequence)
+            {
                 player.mInput = *input;
+                player.mForwardSum += input->mForward;
+                player.mRightSum += input->mRight;
+                ++player.mInputsSinceTick;
+            }
         }
     }
 
@@ -2879,6 +2884,15 @@ namespace OMWServer
             if (body.isEmpty())
                 continue;
             const Protocol::Input& input = player.mInput;
+            float forward = input.mForward;
+            float right = input.mRight;
+            if (player.mInputsSinceTick > 0)
+            {
+                forward = player.mForwardSum / static_cast<float>(player.mInputsSinceTick);
+                right = player.mRightSum / static_cast<float>(player.mInputsSinceTick);
+            }
+            player.mForwardSum = player.mRightSum = 0.f;
+            player.mInputsSinceTick = 0;
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
             MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
             if (stats.isDead() || input.mTeleports != player.mTeleports)
@@ -2890,8 +2904,8 @@ namespace OMWServer
             }
             // Pitch aims shots and swings; actors' bodies only turn with the yaw.
             world.rotateObject(body, osg::Vec3f(input.mPitch, 0.f, input.mYaw), MWBase::RotationFlag_none);
-            movement.mPosition[0] = input.mRight;
-            movement.mPosition[1] = input.mForward;
+            movement.mPosition[0] = right;
+            movement.mPosition[1] = forward;
             player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
             movement.mPosition[2] = player.mJumpedThisTick ? 1.f : 0.f;
             player.mJumpsDone = input.mJumps;

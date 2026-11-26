@@ -78,6 +78,16 @@ namespace OMWMp
         float mLargestSnap = 0.f;
         double mSnapsSince = 0.0;
         double mSlowFrameLogged = 0.0;
+        // Scene changes per second, logged in osg::Timer time to match against stutters
+        struct SceneEvents
+        {
+            std::array<int, 32> mMessages{};
+            int mPlaced = 0, mEnabled = 0, mDisabled = 0, mDeleted = 0, mDoorTurns = 0, mActorsBack = 0,
+                mPuppetsMade = 0, mPuppetsMoved = 0, mEquipment = 0;
+        };
+        SceneEvents mSceneEvents;
+        double mSceneEventsSince = 0.0;
+        void logSceneEvents();
         std::optional<double> mDisagreeingSince; // prediction off by more than the dead zone since
         void noteCorrection(bool snap, float size, const osg::Vec3f& server);
         int mFramesSincePhase = 0;

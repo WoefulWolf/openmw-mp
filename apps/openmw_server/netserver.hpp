@@ -155,6 +155,10 @@ namespace OMWServer
             std::string mName;
             RemotePlayers::Id mBody = 0;
             Multiplayer::Protocol::Input mInput;
+            // Summed since the last tick, which moves by the mean
+            float mForwardSum = 0.f;
+            float mRightSum = 0.f;
+            int mInputsSinceTick = 0;
             std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;

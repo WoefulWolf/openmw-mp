@@ -9,6 +9,8 @@
 #include <components/esm3/esmreader.hpp>
 
 #include <chrono>
+
+#include <osg/Timer>
 #include <cmath>
 #include <stdexcept>
 #include <thread>
@@ -341,6 +343,8 @@ namespace OMWMp
 
     void ClientHook::handle(Protocol::ServerMessage&& message)
     {
+        if (!std::holds_alternative<Protocol::Snapshot>(message) && message.index() < mSceneEvents.mMessages.size())
+            ++mSceneEvents.mMessages[message.index()];
         if (const auto* reply = std::get_if<Protocol::DialogueReply>(&message))
         {
             if (mDialogue)
@@ -512,6 +516,7 @@ namespace OMWMp
             drawActors(renderTime);
             mark();
         }
+        logSceneEvents();
         const double total = marks[marked - 1] - marks[0];
         if (total > 0.002 && marks[0] - mSlowFrameLogged > 0.5)
         {
@@ -674,6 +679,7 @@ namespace OMWMp
             return;
         }
         mPendingEquipment.erase(key(equipment.mActor));
+        ++mSceneEvents.mEquipment;
         if (!actor.getClass().hasInventoryStore(actor))
             return;
         MWWorld::InventoryStore& inventory = actor.getClass().getInventoryStore(actor);
@@ -969,6 +975,7 @@ namespace OMWMp
             cell = &worldModel.getCell(ESM::RefId::deserializeText(placed.mCell));
         MWWorld::ManualRef ref(world.getStore(), record, placed.mCount);
         const MWWorld::Ptr copy = world.placeObject(ref.getPtr(), cell, position);
+        ++mSceneEvents.mPlaced;
         worldModel.registerPtr(copy);
         const ESM::RefNum local = copy.getCellRef().getRefNum();
         const std::uint64_t localKey = key(Protocol::RefNum{ local.mIndex, local.mContentFile });
@@ -990,9 +997,15 @@ namespace OMWMp
             if (ptr.isEmpty() || !ptr.isInCell() || ptr.getRefData().isEnabled() == enabled)
                 continue;
             if (enabled)
+            {
                 world.enable(ptr);
+                ++mSceneEvents.mEnabled;
+            }
             else
+            {
                 world.disable(ptr);
+                ++mSceneEvents.mDisabled;
+            }
         }
         for (const auto& [object, lock] : mLocks)
         {
@@ -1022,7 +1035,10 @@ namespace OMWMp
                 static_cast<std::int32_t>(removed >> 32) };
             const MWWorld::Ptr ptr = worldModel.getPtr(refNum);
             if (!ptr.isEmpty() && ptr.isInCell() && !ptr.mRef->isDeleted())
+            {
                 MWBase::Environment::get().getWorld()->deleteObject(ptr);
+                ++mSceneEvents.mDeleted;
+            }
         }
     }
 
@@ -1235,6 +1251,7 @@ namespace OMWMp
                     const ESM::Position& rotation = door.getRefData().getPosition();
                     world.rotateObject(door, osg::Vec3f(rotation.rot[0], rotation.rot[1], state.mYaw),
                         MWBase::RotationFlag_none);
+                    ++mSceneEvents.mDoorTurns;
                 }
             }
             else if (serverState == MWWorld::DoorState::Idle
@@ -1243,6 +1260,7 @@ namespace OMWMp
                 const ESM::Position& rotation = door.getRefData().getPosition();
                 world.rotateObject(door, osg::Vec3f(rotation.rot[0], rotation.rot[1], state.mYaw),
                     MWBase::RotationFlag_none);
+                ++mSceneEvents.mDoorTurns;
             }
         }
     }
@@ -1361,6 +1379,7 @@ namespace OMWMp
             }
             // Made while this player was between places
             body = world.moveObject(body, cell, sample->mPosition);
+            ++mSceneEvents.mPuppetsMoved;
         }
 
         if (body.isEmpty() || !body.isInCell())
@@ -1382,6 +1401,7 @@ namespace OMWMp
             position.rot[1] = 0;
             position.rot[2] = sample->mYaw;
             body = world.placeObject(ref.getPtr(), cell, position);
+            ++mSceneEvents.mPuppetsMade;
             puppet.mRefNum = body.getCellRef().getRefNum();
             world.addRemotePlayer(body); // players pass through players
             puppet.mEquipmentChanged = true; // dress the new body
@@ -1547,6 +1567,28 @@ namespace OMWMp
             applyActorEquipment(equipment);
     }
 
+    void ClientHook::logSceneEvents()
+    {
+        const double at = osg::Timer::instance()->time_s();
+        if (at - mSceneEventsSince < 1.0)
+            return;
+        const SceneEvents& e = mSceneEvents;
+        std::string messages;
+        for (std::size_t i = 0; i < e.mMessages.size(); ++i)
+            if (e.mMessages[i] > 0)
+                messages += (messages.empty() ? "" : " ") + std::to_string(i) + "x" + std::to_string(e.mMessages[i]);
+        if (!messages.empty() || e.mPlaced || e.mEnabled || e.mDisabled || e.mDeleted || e.mDoorTurns || e.mActorsBack
+            || e.mPuppetsMade || e.mPuppetsMoved || e.mEquipment)
+            Log(Debug::Info) << "Multiplayer: scene at t=" << static_cast<int>(mSceneEventsSince * 1000) << "-"
+                             << static_cast<int>(at * 1000) << " ms: messages [" << messages << "], placed " << e.mPlaced
+                             << ", enabled " << e.mEnabled << ", disabled " << e.mDisabled << ", deleted " << e.mDeleted
+                             << ", door turns " << e.mDoorTurns << ", actors back in view " << e.mActorsBack
+                             << ", puppets made " << e.mPuppetsMade << ", moved " << e.mPuppetsMoved
+                             << ", equipment " << e.mEquipment;
+        mSceneEvents = SceneEvents();
+        mSceneEventsSince = at;
+    }
+
     void ClientHook::drawActors(double renderTime)
     {
         applyPendingEquipment();
@@ -1569,7 +1611,10 @@ namespace OMWMp
                 && actor.getCell()->isExterior())
             {
                 if (MWWorld::CellStore* cell = activeExteriorCellAt(sample->mPosition))
+                {
                     actor = MWBase::Environment::get().getWorld()->moveObject(actor, cell, sample->mPosition);
+                    ++mSceneEvents.mActorsBack;
+                }
             }
             if (sample && !actor.isEmpty() && actor.isInCell() && scene.isCellActive(*actor.getCell()))
             {
