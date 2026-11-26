@@ -4,6 +4,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,9 @@ namespace OMWMp
         using ServerRef = std::function<Multiplayer::Protocol::RefNum(const MWWorld::Ptr&)>;
 
         RemoteDialogueManager(Send send, ServerRef serverRef);
+
+        /// The window opens only if the server answers with a greeting
+        void requestTalk(const MWWorld::Ptr& actor);
 
         void apply(const Multiplayer::Protocol::DialogueReply& reply);
 
@@ -62,6 +66,8 @@ namespace OMWMp
 
         Send mSend;
         ServerRef mServerRef;
+        std::optional<ESM::RefNum> mRequested; // local ref, until the window opens
+        std::optional<Multiplayer::Protocol::DialogueReply> mGreeting;
         bool mActive = false;
         Multiplayer::Protocol::RefNum mSpeaker;
         ResponseCallback* mCallback = nullptr; // the window's

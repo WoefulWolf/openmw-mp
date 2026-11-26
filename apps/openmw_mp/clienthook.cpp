@@ -194,6 +194,9 @@ namespace OMWMp
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
 
+        // The server spawns levelled creatures; never roll them here, even in the first cells
+        MWClass::CreatureLevList::setSpawning(false);
+
         // The server decides where the character starts
         MWBase::Environment::get().getStateManager()->newGame(true);
         ESM::Position position;
@@ -212,9 +215,6 @@ namespace OMWMp
         // Morrowind scripts run on the server per character; Lua stays on for the UI
         if (MWBase::Environment::get().getWorld()->getScriptsEnabled())
             MWBase::Environment::get().getWorld()->toggleScripts();
-
-        // Levelled creatures come from the server, not rolled again here
-        MWClass::CreatureLevList::setSpawning(false);
 
         // The server runs the AI; actors follow its snapshots
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
@@ -1001,7 +1001,8 @@ namespace OMWMp
             && (objectRefNum.hasContentFile()
                 || mLocalToServer.contains(key(Protocol::RefNum{ objectRefNum.mIndex, objectRefNum.mContentFile }))))
         {
-            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Dialogue, object);
+            // The server decides whether it talks; creatures and fighters don't
+            mDialogue->requestTalk(object);
             return true;
         }
         if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object) && !container)

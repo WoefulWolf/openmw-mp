@@ -7,6 +7,7 @@
 #include "../openmw/mwgui/dialogue.hpp"
 #include "../openmw/mwgui/mode.hpp"
 #include "../openmw/mwworld/cellref.hpp"
+#include "../openmw/mwworld/worldmodel.hpp"
 
 namespace OMWMp
 {
@@ -33,8 +34,28 @@ namespace OMWMp
         reset();
     }
 
+    void RemoteDialogueManager::requestTalk(const MWWorld::Ptr& actor)
+    {
+        reset();
+        mGreeting.reset();
+        mSpeaker = mServerRef(actor);
+        mRequested = actor.getCellRef().getRefNum();
+        mSend(Protocol::Talk{ mSpeaker });
+    }
+
     bool RemoteDialogueManager::startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback)
     {
+        if (mGreeting && mServerRef(actor).mIndex == mSpeaker.mIndex
+            && mServerRef(actor).mContentFile == mSpeaker.mContentFile)
+        {
+            // Opened by requestTalk
+            const Protocol::DialogueReply greeting = std::move(*mGreeting);
+            mGreeting.reset();
+            mActive = true;
+            mCallback = callback;
+            apply(greeting);
+            return true;
+        }
         reset();
         mSpeaker = mServerRef(actor);
         mActive = true;
@@ -97,9 +118,30 @@ namespace OMWMp
 
     void RemoteDialogueManager::apply(const Protocol::DialogueReply& reply)
     {
-        if (!mActive || reply.mActor.mIndex != mSpeaker.mIndex || reply.mActor.mContentFile != mSpeaker.mContentFile)
+        if (reply.mActor.mIndex != mSpeaker.mIndex || reply.mActor.mContentFile != mSpeaker.mContentFile)
             return; // a conversation we already left
         MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (!mActive && mRequested)
+        {
+            // Only a greeting opens the window
+            const ESM::RefNum requested = *mRequested;
+            mRequested.reset();
+            if (reply.mStatus != Protocol::DialogueReply::sStarted)
+            {
+                for (const Protocol::DialogueReply::Response& response : reply.mResponses)
+                    windows.messageBox(response.mText);
+                reset();
+                return;
+            }
+            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(requested);
+            if (actor.isEmpty())
+                return;
+            mGreeting = reply;
+            windows.pushGuiMode(MWGui::GM_Dialogue, actor);
+            return;
+        }
+        if (!mActive)
+            return;
         if (reply.mStatus == Protocol::DialogueReply::sRefused || reply.mStatus == Protocol::DialogueReply::sEnded)
         {
             for (const Protocol::DialogueReply::Response& response : reply.mResponses)
