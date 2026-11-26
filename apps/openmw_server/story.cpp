@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include <components/misc/strings/algorithm.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm/fourcc.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -265,6 +266,11 @@ namespace OMWServer
         undo.mDiaryTo = mJournal.getEntries().size();
         for (const auto& [id, value] : valuesOf(mGlobals))
         {
+            // Time that passed stays passed
+            if (std::any_of(calendar.begin(), calendar.end(), [&](const MWWorld::GlobalVariableName name) {
+                    return Misc::StringUtils::ciEqual(name.getValue(), id.getRefIdString());
+                }))
+                continue;
             const auto was = before.mGlobals.find(id);
             if (was != before.mGlobals.end() && !(was->second == value))
                 undo.mGlobals[id] = was->second;

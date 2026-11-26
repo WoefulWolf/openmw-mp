@@ -1574,6 +1574,9 @@ namespace OMWServer
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         if (player.mTalkingTo)
             dialogue.goodbyeSelected(); // a new conversation ends the one before
+        player.mTalkingTo.reset();
+        player.mConversationStory = before.mStory;
+        player.mConversationSpeakerLocals = before.mSpeakerLocals;
         DialogueCollector said;
         const bool started = dialogue.startDialogue(speaker, &said);
         afterStep(player, body, before);
@@ -1705,7 +1708,10 @@ namespace OMWServer
         }
         if (started.empty())
             return;
-        const Story::Undo undo = player.mStory->changesSince(before.mStory);
+        // In a conversation, undo the escort offer too, as if the character never asked
+        const bool inConversation = player.mConversationStory && (player.mTalkingTo || before.mSpeaker.isSet());
+        const Story::Undo undo
+            = player.mStory->changesSince(inConversation ? *player.mConversationStory : before.mStory);
         for (const MWWorld::Ptr& actor : started)
         {
             const ESM::RefNum follower = actor.getCellRef().getRefNum();
@@ -1722,13 +1728,14 @@ namespace OMWServer
             escort.mHome = was.mPosition;
             escort.mUndo = undo;
             if (follower == before.mSpeaker)
-                escort.mFollowerLocals = before.mSpeakerLocals;
+                escort.mFollowerLocals
+                    = inConversation ? player.mConversationSpeakerLocals : before.mSpeakerLocals;
             else if (const auto copy = player.mStory->objectLocals().find(follower);
                      copy != player.mStory->objectLocals().end())
                 escort.mFollowerLocals = copy->second.mLocals;
             Log(Debug::Info) << "Story: " << actor.getCellRef().getRefId() << " follows " << player.mName << " ("
                              << undo.mQuests.size() << " quests, " << undo.mGlobals.size()
-                             << " globals changed by that step)";
+                             << " globals changed by " << (inConversation ? "that conversation)" : "that step)");
             mEscorts.push_back(std::move(escort));
         }
     }

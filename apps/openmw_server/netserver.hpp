@@ -188,6 +188,9 @@ namespace OMWServer
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
             std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
+            // At conversation start: an escort it starts is undone back to here
+            std::optional<Story::Snapshot> mConversationStory;
+            std::optional<MWScript::Locals> mConversationSpeakerLocals;
             std::vector<std::string> mNotices; // sent at the end of the tick
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             std::optional<std::uint64_t> mSentPhase; // same for the phase
