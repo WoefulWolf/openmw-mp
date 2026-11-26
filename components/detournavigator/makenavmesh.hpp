@@ -6,8 +6,10 @@
 
 #include <components/esm/refid.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <span>
+#include <vector>
 
 class dtNavMesh;
 struct rcConfig;
@@ -35,6 +37,21 @@ namespace DetourNavigator
     {
         const auto expectedTilesCount = std::ceil(osg::PI * osg::square(getDistance(changedTile, playerTile)));
         return expectedTilesCount <= maxTiles;
+    }
+
+    /// The navmesh is kept around each player's tile, each with a share of the tiles
+    struct PlayerTiles
+    {
+        std::vector<TilePosition> mCentres;
+        int mMaxTiles = 0; // around each centre
+
+        friend bool operator==(const PlayerTiles&, const PlayerTiles&) = default;
+    };
+
+    inline bool shouldAddTile(const TilePosition& changedTile, const PlayerTiles& players)
+    {
+        return std::any_of(players.mCentres.begin(), players.mCentres.end(),
+            [&](const TilePosition& centre) { return shouldAddTile(changedTile, centre, players.mMaxTiles); });
     }
 
     inline bool isEmpty(const RecastMesh& recastMesh)

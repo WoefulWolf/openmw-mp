@@ -161,6 +161,10 @@ namespace
                 lowestPoint = std::min(lowestPoint, static_cast<float>(aabbMin.z()));
             }
 
+            // Multiplayer: navmesh is kept for one worldspace only
+            if (!navigator.takesWorldspace(ptr.getCell()->getCell()->getWorldSpace()))
+                return;
+
             const DetourNavigator::ObjectTransform objectTransform{ ptr.getRefData().getPosition(),
                 ptr.getCellRef().getScale() };
 
@@ -397,19 +401,23 @@ namespace MWWorld
 
         const auto cellX = cell->getCell()->getGridX();
         const auto cellY = cell->getCell()->getGridY();
+        // Nothing was added for a worldspace the navmesh doesn't keep
+        const bool navigated = mNavigator.takesWorldspace(cell->getCell()->getWorldSpace());
 
         if (cell->getCell()->isExterior())
         {
-            mNavigator.removeHeightfield(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
+            if (navigated)
+                mNavigator.removeHeightfield(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
             mPhysics->removeHeightField(cellX, cellY);
         }
 
-        if (cell->getCell()->hasWater())
+        if (cell->getCell()->hasWater() && navigated)
             mNavigator.removeWater(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
 
         ESM::visit(ESM::VisitOverload{
                        [&](const ESM::Cell& c) {
-                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
+                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c);
+                               pathgrid != nullptr && navigated)
                                mNavigator.removePathgrid(*pathgrid);
                        },
                        [&](const ESM4::Cell& /*c*/) {},
@@ -445,6 +453,8 @@ namespace MWWorld
         const MWWorld::Cell& cellVariant = *cell.getCell();
         ESM::RefId worldspace = cellVariant.getWorldSpace();
         ESM::ExteriorCellLocation cellIndex(cellX, cellY, worldspace);
+        // Multiplayer: navmesh is kept for one worldspace only
+        const bool navigated = mNavigator.takesWorldspace(worldspace);
 
         if (cellVariant.isExterior())
         {
@@ -464,7 +474,7 @@ namespace MWWorld
                 mPhysics->addHeightField(defaultHeight.data(), cellX, cellY, worldsize, verts,
                     ESM::Land::DEFAULT_HEIGHT, ESM::Land::DEFAULT_HEIGHT, std::move(land));
             }
-            if (mPhysics->getHeightField(cellX, cellY))
+            if (mPhysics->getHeightField(cellX, cellY) && navigated)
             {
                 const osg::Vec2i cellPosition(cellX, cellY);
                 const HeightfieldShape shape = [&]() -> HeightfieldShape {
@@ -488,7 +498,8 @@ namespace MWWorld
 
         ESM::visit(ESM::VisitOverload{
                        [&](const ESM::Cell& c) {
-                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
+                           if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c);
+                               pathgrid != nullptr && navigated)
                                mNavigator.addPathgrid(c, *pathgrid);
                        },
                        [&](const ESM4::Cell& /*c*/) {},
@@ -515,7 +526,10 @@ namespace MWWorld
             mPhysics->enableWater(waterLevel);
             mRendering.setWaterHeight(waterLevel);
 
-            if (cellVariant.isExterior())
+            if (!navigated)
+            {
+            }
+            else if (cellVariant.isExterior())
             {
                 if (mPhysics->getHeightField(cellX, cellY))
                     mNavigator.addWater(

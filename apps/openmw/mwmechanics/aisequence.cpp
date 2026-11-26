@@ -5,11 +5,14 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/actoridconverter.hpp>
+#include <components/detournavigator/navigator.hpp>
 #include <components/esm3/aisequence.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/cell.hpp"
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "actorutil.hpp"
 #include "aiactivate.hpp"
@@ -255,6 +258,10 @@ namespace MWMechanics
             // Players don't use this.
             return;
         }
+
+        // Navmesh queries are for this actor's worldspace
+        MWBase::Environment::get().getWorld()->getNavigator()->setQueriesFor(
+            actor.getCell()->getCell()->getWorldSpace());
 
         if (mResetFriendlyHits)
         {

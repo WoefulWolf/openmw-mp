@@ -155,15 +155,32 @@ namespace DetourNavigator
         ++mSize;
     }
 
-    std::optional<JobIt> SpatialJobQueue::pop(TilePosition playerTile)
+    std::optional<JobIt> SpatialJobQueue::pop(const PlayerTiles& players)
     {
-        const IndexPoint point(playerTile.x(), playerTile.y());
-        const auto it = mIndex.qbegin(boost::geometry::index::nearest(point, 1));
+        // The job nearest to any player.
+        std::optional<IndexValue> nearest;
+        float nearestDistance = 0;
+        const auto consider = [&](const TilePosition& centre) {
+            const IndexPoint point(centre.x(), centre.y());
+            const auto it = mIndex.qbegin(boost::geometry::index::nearest(point, 1));
+            if (it == mIndex.qend())
+                return;
+            const float distance = getDistance(TilePosition(it->first.get<0>(), it->first.get<1>()), centre);
+            if (!nearest.has_value() || distance < nearestDistance)
+            {
+                nearest = *it;
+                nearestDistance = distance;
+            }
+        };
+        if (players.mCentres.empty())
+            consider(TilePosition(0, 0));
+        for (const TilePosition& centre : players.mCentres)
+            consider(centre);
 
-        if (it == mIndex.qend())
+        if (!nearest.has_value())
             return std::nullopt;
 
-        const UpdatingMap::iterator mapIt = it->second;
+        const UpdatingMap::iterator mapIt = nearest->second;
         std::deque<JobIt>& tileJobs = mapIt->second;
         JobIt result = tileJobs.front();
         tileJobs.pop_front();
@@ -172,18 +189,18 @@ namespace DetourNavigator
 
         if (tileJobs.empty())
         {
+            mIndex.remove(*nearest);
             mValues.erase(mapIt);
-            mIndex.remove(*it);
         }
 
         return result;
     }
 
-    void SpatialJobQueue::update(TilePosition playerTile, int maxTiles, std::vector<JobIt>& removing)
+    void SpatialJobQueue::update(const PlayerTiles& players, std::vector<JobIt>& removing)
     {
         for (auto it = mValues.begin(); it != mValues.end();)
         {
-            if (shouldAddTile(it->first, playerTile, maxTiles))
+            if (shouldAddTile(it->first, players))
             {
                 ++it;
                 continue;
@@ -231,7 +248,7 @@ namespace DetourNavigator
         mUpdating.push(job);
     }
 
-    std::optional<JobIt> JobQueue::pop(TilePosition playerTile, std::chrono::steady_clock::time_point now)
+    std::optional<JobIt> JobQueue::pop(const PlayerTiles& players, std::chrono::steady_clock::time_point now)
     {
         if (!mRemoving.empty())
         {
@@ -240,7 +257,7 @@ namespace DetourNavigator
             return result;
         }
 
-        if (const std::optional<JobIt> result = mUpdating.pop(playerTile))
+        if (const std::optional<JobIt> result = mUpdating.pop(players))
             return result;
 
         if (mDelayed.empty() || mDelayed.front()->mProcessTime > now)
@@ -251,16 +268,16 @@ namespace DetourNavigator
         return result;
     }
 
-    void JobQueue::update(TilePosition playerTile, int maxTiles, std::chrono::steady_clock::time_point now)
+    void JobQueue::update(const PlayerTiles& players, std::chrono::steady_clock::time_point now)
     {
-        mUpdating.update(playerTile, maxTiles, mRemoving);
+        mUpdating.update(players, mRemoving);
 
         while (!mDelayed.empty() && mDelayed.front()->mProcessTime <= now)
         {
             const JobIt job = mDelayed.front();
             mDelayed.pop_front();
 
-            if (shouldAddTile(job->mChangedTile, playerTile, maxTiles))
+            if (shouldAddTile(job->mChangedTile, players))
             {
                 mUpdating.push(job);
             }
@@ -291,13 +308,13 @@ namespace DetourNavigator
     }
 
     void AsyncNavMeshUpdater::post(const AgentBounds& agentBounds, const SharedNavMeshCacheItem& navMeshCacheItem,
-        const TilePosition& playerTile, ESM::RefId worldspace, const std::map<TilePosition, ChangeType>& changedTiles)
+        const PlayerTiles& players, ESM::RefId worldspace, const std::map<TilePosition, ChangeType>& changedTiles)
     {
         bool playerTileChanged = false;
         {
-            auto locked = mPlayerTile.lock();
-            playerTileChanged = *locked != playerTile;
-            *locked = playerTile;
+            auto locked = mPlayerTiles.lock();
+            playerTileChanged = *locked != players;
+            *locked = players;
         }
 
         if (!playerTileChanged && changedTiles.empty())
@@ -307,8 +324,9 @@ namespace DetourNavigator
 
         if (playerTileChanged)
         {
-            Log(Debug::Debug) << "Player tile has been changed to " << playerTile;
-            mWaiting.update(playerTile, mSettings.get().mMaxTilesNumber);
+            Log(Debug::Debug) << "Player tiles have been changed: " << players.mCentres.size() << " centres, "
+                              << players.mMaxTiles << " tiles around each";
+            mWaiting.update(players);
         }
 
         for (const auto& [changedTile, changeType] : changedTiles)
@@ -344,7 +362,7 @@ namespace DetourNavigator
         lock.unlock();
 
         if (playerTileChanged && mDbWorker != nullptr)
-            mDbWorker->update(playerTile);
+            mDbWorker->update(players);
     }
 
     void AsyncNavMeshUpdater::wait(WaitConditionType waitConditionType, Loading::Listener* listener)
@@ -384,16 +402,20 @@ namespace DetourNavigator
         std::size_t prevJobsLeft = initialJobsLeft;
         std::size_t jobsDone = 0;
         std::size_t jobsLeft = 0;
-        const TilePosition playerPosition = *mPlayerTile.lockConst();
+        const PlayerTiles players = *mPlayerTiles.lockConst();
+        const auto isTooClose = [&] {
+            return std::any_of(players.mCentres.begin(), players.mCentres.end(), [&](const TilePosition& centre) {
+                return isAbsentTileTooClose(centre, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles);
+            });
+        };
         const auto isDone = [&] {
             jobsLeft = mJobs.size();
             if (jobsLeft == 0)
                 return true;
-            return !isAbsentTileTooClose(playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles);
+            return !isTooClose();
         };
         std::unique_lock<std::mutex> lock(mMutex);
-        if (!isAbsentTileTooClose(playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles)
-            || mJobs.empty())
+        if (!isTooClose() || mJobs.empty())
             return;
         const Loading::ScopedLoad load(listener);
         if (listener != nullptr)
@@ -512,9 +534,9 @@ namespace DetourNavigator
         if (!navMeshCacheItem)
             return JobStatus::Done;
 
-        const auto playerTile = *mPlayerTile.lockConst();
+        const PlayerTiles players = *mPlayerTiles.lockConst();
 
-        if (!shouldAddTile(job.mChangedTile, playerTile, mSettings.get().mMaxTilesNumber))
+        if (!shouldAddTile(job.mChangedTile, players))
         {
             Log(Debug::Debug) << "Ignore add tile by job " << job.mId << ": too far from player";
             job.mChangeType = ChangeType::remove;
@@ -721,11 +743,11 @@ namespace DetourNavigator
         if (shouldStop)
             return mJobs.end();
 
-        const TilePosition playerTile = *mPlayerTile.lockConst();
+        const PlayerTiles players = *mPlayerTiles.lockConst();
 
         JobIt job = mJobs.end();
 
-        if (const std::optional<JobIt> nextJob = mWaiting.pop(playerTile))
+        if (const std::optional<JobIt> nextJob = mWaiting.pop(players))
             job = *nextJob;
 
         if (job == mJobs.end())
@@ -827,7 +849,7 @@ namespace DetourNavigator
         if (mShouldStop)
             return std::nullopt;
 
-        if (const std::optional<JobIt> job = mReading.pop(mPlayerTile))
+        if (const std::optional<JobIt> job = mReading.pop(mPlayerTiles))
             return job;
 
         if (mWriting.empty())
@@ -839,10 +861,10 @@ namespace DetourNavigator
         return job;
     }
 
-    void DbJobQueue::update(TilePosition playerTile)
+    void DbJobQueue::update(const PlayerTiles& players)
     {
         const std::lock_guard lock(mMutex);
-        mPlayerTile = playerTile;
+        mPlayerTiles = players;
     }
 
     void DbJobQueue::stop()

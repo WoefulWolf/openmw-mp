@@ -6,6 +6,8 @@
 
 #include <osgViewer/Viewer>
 
+#include <components/detournavigator/navigator.hpp>
+#include <components/esm3/loadcell.hpp>
 #include <components/compiler/extensions0.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <stdexcept>
@@ -278,6 +280,8 @@ namespace OMWServer
         Log(Debug::Info) << "startup: content ready";
         mWorld->init(Debug::Error, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue);
         mEnvironment.setWorldScene(mWorld->getWorldScene());
+        // Outside navmesh around each player, not the server's own; interiors use pathgrids
+        mWorld->getNavigator()->setCentres(ESM::Cell::sDefaultWorldspaceId, {}, nullptr);
         // One preloaded cell per tick so grid changes don't stall
         mWorld->getWorldScene().setIncrementalCellLoading(true, 5.0);
         mWorld->setupPlayer();
@@ -546,7 +550,8 @@ namespace OMWServer
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });
             // Startup scripts run in each character's story instead, never once for the world
             mScriptManager->getGlobalScripts().clear();
-            // Navmesh is only around the server's own player; elsewhere go straight where no path
+            // Navmesh is only around players outside and takes a while to build, so actors go
+            // straight where nothing paths, as the engine does without a navmesh.
             MWMechanics::PathFinder::setStraightWhenUnpathed(true);
             // The client fills in the player's own key binding
             MWScript::setActionBindingHook([](std::string_view action) {

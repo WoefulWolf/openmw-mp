@@ -5,10 +5,12 @@
 #include "navmeshmanager.hpp"
 #include "updateguard.hpp"
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace DetourNavigator
 {
@@ -59,6 +61,13 @@ namespace DetourNavigator
 
         void update(const osg::Vec3f& playerPosition, const UpdateGuard* guard) override;
 
+        void setCentres(
+            const ESM::RefId& worldspace, const std::vector<osg::Vec3f>& centres, const UpdateGuard* guard) override;
+
+        bool takesWorldspace(const ESM::RefId& worldspace) const override;
+
+        void setQueriesFor(const ESM::RefId& worldspace) override;
+
         void wait(WaitConditionType waitConditionType, Loading::Listener* listener) override;
 
         SharedNavMeshCacheItem getNavMesh(const AgentBounds& agentBounds) const override;
@@ -77,6 +86,10 @@ namespace DetourNavigator
         Settings mSettings;
         NavMeshManager mNavMeshManager;
         std::optional<TilePosition> mLastPlayerPosition;
+        // Set by setCentres
+        std::optional<ESM::RefId> mKeptWorldspace;
+        std::vector<osg::Vec3f> mCentres;
+        std::atomic_bool mQueriesElsewhere{ false };
         std::map<AgentBounds, std::size_t> mAgents;
         std::unordered_map<ObjectId, ObjectId> mAvoidIds;
         std::unordered_map<ObjectId, ObjectId> mWaterIds;

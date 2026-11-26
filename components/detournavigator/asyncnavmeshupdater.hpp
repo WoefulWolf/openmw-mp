@@ -4,10 +4,12 @@
 #include "agentbounds.hpp"
 #include "changetype.hpp"
 #include "guardednavmeshcacheitem.hpp"
+#include "makenavmesh.hpp"
 #include "navmeshcacheitem.hpp"
 #include "navmeshdb.hpp"
 #include "navmeshtilescache.hpp"
 #include "offmeshconnectionsmanager.hpp"
+#include "settings.hpp"
 #include "sharednavmeshcacheitem.hpp"
 #include "stats.hpp"
 #include "tilecachedrecastmeshmanager.hpp"
@@ -76,9 +78,11 @@ namespace DetourNavigator
 
         void push(JobIt job);
 
-        std::optional<JobIt> pop(TilePosition playerTile);
+        std::optional<JobIt> pop(const PlayerTiles& players);
 
-        void update(TilePosition playerTile, int maxTiles, std::vector<JobIt>& removing);
+        std::optional<JobIt> pop(TilePosition playerTile) { return pop(PlayerTiles{ { playerTile }, 0 }); }
+
+        void update(const PlayerTiles& players, std::vector<JobIt>& removing);
 
     private:
         using IndexPoint = boost::geometry::model::point<int, 2, boost::geometry::cs::cartesian>;
@@ -109,10 +113,23 @@ namespace DetourNavigator
         void push(JobIt job, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
         std::optional<JobIt> pop(
-            TilePosition playerTile, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+            const PlayerTiles& players, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+        void update(
+            const PlayerTiles& players, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+        // Around one player
+        std::optional<JobIt> pop(
+            TilePosition playerTile, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now())
+        {
+            return pop(PlayerTiles{ { playerTile }, 0 }, now);
+        }
 
         void update(TilePosition playerTile, int maxTiles,
-            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now())
+        {
+            update(PlayerTiles{ { playerTile }, maxTiles }, now);
+        }
 
     private:
         std::vector<JobIt> mRemoving;
@@ -136,7 +153,7 @@ namespace DetourNavigator
 
         std::optional<JobIt> pop();
 
-        void update(TilePosition playerTile);
+        void update(const PlayerTiles& players);
 
         void stop();
 
@@ -147,7 +164,7 @@ namespace DetourNavigator
         std::condition_variable mHasJob;
         SpatialJobQueue mReading;
         std::deque<JobIt> mWriting;
-        TilePosition mPlayerTile;
+        PlayerTiles mPlayerTiles;
         bool mShouldStop = false;
     };
 
@@ -165,7 +182,7 @@ namespace DetourNavigator
 
         void enqueueJob(JobIt job);
 
-        void update(TilePosition playerTile) { mQueue.update(playerTile); }
+        void update(const PlayerTiles& players) { mQueue.update(players); }
 
         void stop();
 
@@ -199,8 +216,16 @@ namespace DetourNavigator
         ~AsyncNavMeshUpdater();
 
         void post(const AgentBounds& agentBounds, const SharedNavMeshCacheItem& navMeshCacheItem,
+            const PlayerTiles& players, ESM::RefId worldspace, const std::map<TilePosition, ChangeType>& changedTiles);
+
+        // Around one player
+        void post(const AgentBounds& agentBounds, const SharedNavMeshCacheItem& navMeshCacheItem,
             const TilePosition& playerTile, ESM::RefId worldspace,
-            const std::map<TilePosition, ChangeType>& changedTiles);
+            const std::map<TilePosition, ChangeType>& changedTiles)
+        {
+            post(agentBounds, navMeshCacheItem, PlayerTiles{ { playerTile }, mSettings.get().mMaxTilesNumber },
+                worldspace, changedTiles);
+        }
 
         void wait(WaitConditionType waitConditionType, Loading::Listener* listener);
 
@@ -224,7 +249,7 @@ namespace DetourNavigator
         std::list<Job> mJobs;
         JobQueue mWaiting;
         std::set<std::tuple<AgentBounds, TilePosition>> mPushed;
-        Misc::ScopeGuarded<TilePosition> mPlayerTile;
+        Misc::ScopeGuarded<PlayerTiles> mPlayerTiles;
         NavMeshTilesCache mNavMeshTilesCache;
         Misc::ScopeGuarded<std::set<std::tuple<AgentBounds, TilePosition>>> mProcessingTiles;
         std::map<std::tuple<AgentBounds, TilePosition>, std::chrono::steady_clock::time_point> mLastUpdates;

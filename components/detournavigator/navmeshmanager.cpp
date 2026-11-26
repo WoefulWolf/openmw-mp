@@ -13,6 +13,8 @@
 
 #include <osg/io_utils>
 
+#include <algorithm>
+
 #include <DetourNavMesh.h>
 
 namespace
@@ -85,15 +87,49 @@ namespace DetourNavigator
 
     NavMeshManager::NavMeshManager(const Settings& settings, std::unique_ptr<NavMeshDb>&& db)
         : mSettings(settings)
-        , mMaxRadius(getMaxRadius(settings.mMaxTilesNumber))
         , mRecastMeshManager(settings.mRecast)
         , mOffMeshConnectionsManager(settings.mRecast)
         , mAsyncNavMeshUpdater(settings, mRecastMeshManager, mOffMeshConnectionsManager, std::move(db))
     {
     }
 
+    PlayerTiles NavMeshManager::makePlayerTiles(const std::vector<osg::Vec3f>& playerPositions) const
+    {
+        PlayerTiles result;
+        for (const osg::Vec3f& position : playerPositions)
+        {
+            const TilePosition tile = toNavMeshTilePosition(mSettings.mRecast, position);
+            if (std::find(result.mCentres.begin(), result.mCentres.end(), tile) == result.mCentres.end())
+                result.mCentres.push_back(tile);
+        }
+        // Centres share the tiles, so the total never exceeds what the navmesh holds
+        result.mMaxTiles
+            = std::max(1, mSettings.mMaxTilesNumber / std::max(1, static_cast<int>(result.mCentres.size())));
+        return result;
+    }
+
+    TilesPositionsRange NavMeshManager::makeRange(ESM::RefId worldspace,
+        const std::optional<CellGridBounds>& cellGridBounds, const PlayerTiles& players) const
+    {
+        std::optional<TilesPositionsRange> result;
+        const int radius = getMaxRadius(players.mMaxTiles);
+        for (const TilePosition& centre : players.mCentres)
+        {
+            const TilesPositionsRange range
+                = DetourNavigator::makeRange(mSettings, worldspace, cellGridBounds, radius, centre);
+            result = result.has_value() ? getUnion(*result, range) : range;
+        }
+        return result.value_or(TilesPositionsRange{});
+    }
+
     void NavMeshManager::updateBounds(ESM::RefId worldspace, const std::optional<CellGridBounds>& cellGridBounds,
         const osg::Vec3f& playerPosition, const UpdateGuard* guard)
+    {
+        updateBounds(worldspace, cellGridBounds, std::vector<osg::Vec3f>{ playerPosition }, guard);
+    }
+
+    void NavMeshManager::updateBounds(ESM::RefId worldspace, const std::optional<CellGridBounds>& cellGridBounds,
+        const std::vector<osg::Vec3f>& playerPositions, const UpdateGuard* guard)
     {
         if (worldspace != mWorldspace)
         {
@@ -103,9 +139,7 @@ namespace DetourNavigator
             mWorldspace = worldspace;
         }
 
-        const TilePosition playerTile = toNavMeshTilePosition(mSettings.mRecast, playerPosition);
-
-        mRecastMeshManager.setRange(makeRange(mSettings, worldspace, cellGridBounds, mMaxRadius, playerTile), guard);
+        mRecastMeshManager.setRange(makeRange(worldspace, cellGridBounds, makePlayerTiles(playerPositions)), guard);
         mCellGridBounds = cellGridBounds;
     }
 
@@ -153,7 +187,7 @@ namespace DetourNavigator
         if (cached != mCache.end())
             return;
         mCache.emplace(agentBounds, std::make_shared<GuardedNavMeshCacheItem>(++mGenerationCounter, mSettings));
-        mPlayerTile.reset();
+        mPlayerTiles.reset();
         Log(Debug::Debug) << "cache add for agent=" << agentBounds;
     }
 
@@ -165,7 +199,7 @@ namespace DetourNavigator
         if (!resetIfUnique(it->second))
             return false;
         mCache.erase(agentBounds);
-        mPlayerTile.reset();
+        mPlayerTiles.reset();
         return true;
     }
 
@@ -192,27 +226,31 @@ namespace DetourNavigator
 
     void NavMeshManager::update(const osg::Vec3f& playerPosition, const UpdateGuard* guard)
     {
-        const TilePosition playerTile = toNavMeshTilePosition(mSettings.mRecast, playerPosition);
-        if (mLastRecastMeshManagerRevision == mRecastMeshManager.getRevision() && mPlayerTile.has_value()
-            && *mPlayerTile == playerTile)
+        update(std::vector<osg::Vec3f>{ playerPosition }, guard);
+    }
+
+    void NavMeshManager::update(const std::vector<osg::Vec3f>& playerPositions, const UpdateGuard* guard)
+    {
+        PlayerTiles players = makePlayerTiles(playerPositions);
+        if (mLastRecastMeshManagerRevision == mRecastMeshManager.getRevision() && mPlayerTiles.has_value()
+            && *mPlayerTiles == players)
             return;
         mLastRecastMeshManagerRevision = mRecastMeshManager.getRevision();
-        mPlayerTile = playerTile;
-        mRecastMeshManager.setRange(makeRange(mSettings, mWorldspace, mCellGridBounds, mMaxRadius, playerTile), guard);
+        mRecastMeshManager.setRange(makeRange(mWorldspace, mCellGridBounds, players), guard);
+        mPlayerTiles = std::move(players);
         const auto changedTiles = mRecastMeshManager.takeChangedTiles(guard);
         const TilesPositionsRange range = mRecastMeshManager.getLimitedObjectsRange();
         for (const auto& [agentBounds, cached] : mCache)
-            update(agentBounds, playerTile, range, cached, changedTiles);
+            update(agentBounds, *mPlayerTiles, range, cached, changedTiles);
     }
 
-    void NavMeshManager::update(const AgentBounds& agentBounds, const TilePosition& playerTile,
+    void NavMeshManager::update(const AgentBounds& agentBounds, const PlayerTiles& players,
         const TilesPositionsRange& range, const SharedNavMeshCacheItem& cached,
         const std::map<osg::Vec2i, ChangeType>& changedTiles)
     {
         std::map<osg::Vec2i, ChangeType> tilesToPost;
-        const int maxTiles = mSettings.mMaxTilesNumber;
         for (const auto& [k, v] : changedTiles)
-            if (shouldAddTile(k, playerTile, maxTiles))
+            if (shouldAddTile(k, players))
                 tilesToPost.emplace(k, v);
         {
             const auto locked = cached->lockConst();
@@ -220,7 +258,7 @@ namespace DetourNavigator
             getTilesPositions(range, [&](const TilePosition& tile) {
                 if (changedTiles.find(tile) != changedTiles.end() || locked->isEmptyTile(tile))
                     return;
-                const bool shouldAdd = shouldAddTile(tile, playerTile, maxTiles);
+                const bool shouldAdd = shouldAddTile(tile, players);
                 const bool presentInNavMesh = navMesh.getTileAt(tile.x(), tile.y(), 0) != nullptr;
                 if (shouldAdd && !presentInNavMesh)
                     tilesToPost.emplace(tile, ChangeType::add);
@@ -228,12 +266,12 @@ namespace DetourNavigator
                     tilesToPost.emplace(tile, ChangeType::remove);
             });
             locked->forEachTilePosition([&](const TilePosition& tile) {
-                if (!shouldAddTile(tile, playerTile, maxTiles))
+                if (!shouldAddTile(tile, players))
                     tilesToPost.emplace(tile, ChangeType::remove);
             });
         }
-        mAsyncNavMeshUpdater.post(agentBounds, cached, playerTile, mWorldspace, tilesToPost);
-        Log(Debug::Debug) << "Cache update posted for agent=" << agentBounds << " playerTile=" << playerTile
+        mAsyncNavMeshUpdater.post(agentBounds, cached, players, mWorldspace, tilesToPost);
+        Log(Debug::Debug) << "Cache update posted for agent=" << agentBounds << " centres=" << players.mCentres.size()
                           << " recastMeshManagerRevision=" << mLastRecastMeshManagerRevision;
     }
 

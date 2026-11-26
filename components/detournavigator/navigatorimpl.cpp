@@ -36,7 +36,30 @@ namespace DetourNavigator
     void NavigatorImpl::updateBounds(ESM::RefId worldspace, const std::optional<CellGridBounds>& cellGridBounds,
         const osg::Vec3f& playerPosition, const UpdateGuard* guard)
     {
-        mNavMeshManager.updateBounds(worldspace, cellGridBounds, playerPosition, guard);
+        if (mKeptWorldspace.has_value())
+            mNavMeshManager.updateBounds(*mKeptWorldspace, std::nullopt, mCentres, guard);
+        else
+            mNavMeshManager.updateBounds(worldspace, cellGridBounds, playerPosition, guard);
+    }
+
+    void NavigatorImpl::setCentres(
+        const ESM::RefId& worldspace, const std::vector<osg::Vec3f>& centres, const UpdateGuard* guard)
+    {
+        if (mKeptWorldspace == worldspace && mCentres == centres)
+            return;
+        mKeptWorldspace = worldspace;
+        mCentres = centres;
+        mNavMeshManager.updateBounds(worldspace, std::nullopt, mCentres, guard);
+    }
+
+    bool NavigatorImpl::takesWorldspace(const ESM::RefId& worldspace) const
+    {
+        return !mKeptWorldspace.has_value() || *mKeptWorldspace == worldspace;
+    }
+
+    void NavigatorImpl::setQueriesFor(const ESM::RefId& worldspace)
+    {
+        mQueriesElsewhere = !takesWorldspace(worldspace);
     }
 
     void NavigatorImpl::addObject(
@@ -147,7 +170,10 @@ namespace DetourNavigator
     void NavigatorImpl::update(const osg::Vec3f& playerPosition, const UpdateGuard* guard)
     {
         removeUnusedNavMeshes();
-        mNavMeshManager.update(playerPosition, guard);
+        if (mKeptWorldspace.has_value())
+            mNavMeshManager.update(mCentres, guard);
+        else
+            mNavMeshManager.update(playerPosition, guard);
     }
 
     void NavigatorImpl::wait(WaitConditionType waitConditionType, Loading::Listener* listener)
@@ -157,6 +183,8 @@ namespace DetourNavigator
 
     SharedNavMeshCacheItem NavigatorImpl::getNavMesh(const AgentBounds& agentBounds) const
     {
+        if (mQueriesElsewhere)
+            return {};
         return mNavMeshManager.getNavMesh(agentBounds);
     }
 

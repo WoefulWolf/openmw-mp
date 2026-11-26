@@ -7,6 +7,11 @@
 #include <stdexcept>
 
 #include <components/debug/debuglog.hpp>
+#include <components/detournavigator/navigator.hpp>
+#include <components/detournavigator/guardednavmeshcacheitem.hpp>
+#include <components/misc/guarded.hpp>
+#include <components/detournavigator/navmeshcacheitem.hpp>
+#include <components/detournavigator/stats.hpp>
 #include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadnpc.hpp>
@@ -214,6 +219,43 @@ namespace OMWServer
         }
         if (changed)
             publishGrids();
+        updateNavigator();
+    }
+
+    void RemotePlayers::updateNavigator()
+    {
+        // Navmesh around each player outside, sharing tiles
+        std::vector<osg::Vec3f> centres;
+        for (const Body& body : mBodies)
+        {
+            const MWWorld::Ptr ptr = find(body.mId);
+            if (!ptr.isEmpty() && ptr.getCell()->isExterior()
+                && ptr.getCell()->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId)
+                centres.push_back(ptr.getRefData().getPosition().asVec3());
+        }
+        DetourNavigator::Navigator& navigator = *MWBase::Environment::get().getWorld()->getNavigator();
+        {
+            const auto start = std::chrono::steady_clock::now();
+            const DetourNavigator::ScopedUpdateGuard guard = navigator.makeUpdateGuard();
+            navigator.setCentres(ESM::Cell::sDefaultWorldspaceId, centres, guard.get());
+            const auto spent = std::chrono::steady_clock::now() - start;
+            if (spent > std::chrono::milliseconds(2))
+                Log(Debug::Info) << "Navmesh: moving its centres took "
+                                 << std::chrono::duration_cast<std::chrono::microseconds>(spent).count() << " us";
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (centres.empty() || now - mNavigatorLogged < std::chrono::seconds(10))
+            return;
+        mNavigatorLogged = now;
+        std::size_t tiles = 0;
+        for (const auto& [agent, navMesh] : navigator.getNavMeshes())
+            navMesh->lockConst()->forEachTilePosition([&](const auto&) { ++tiles; });
+        const DetourNavigator::Stats stats = navigator.getStats();
+        Log(Debug::Info) << "Navmesh: " << centres.size() << " players outside; " << tiles << " tiles for "
+                         << navigator.getNavMeshes().size() << " kinds of actor, " << stats.mUpdater.mJobs
+                         << " jobs waiting; " << stats.mRecast.mObjects << " objects, " << stats.mRecast.mHeightfields
+                         << " heightfields";
     }
 
     void RemotePlayers::publishGrids()

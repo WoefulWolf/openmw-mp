@@ -1,6 +1,7 @@
 #ifndef OPENMW_SERVER_REMOTEPLAYERS_H
 #define OPENMW_SERVER_REMOTEPLAYERS_H
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -64,11 +65,13 @@ namespace OMWServer
         void place(Body& body);
         MWWorld::CellStore& spawnCell(const Body& body) const;
         void publishGrids();
+        void updateNavigator();
         const Body* get(Id id) const;
 
         std::vector<Body> mBodies;
         Id mNextId = 1;
         ESM::RefId mStartClass;
+        std::chrono::steady_clock::time_point mNavigatorLogged;
     };
 }
 

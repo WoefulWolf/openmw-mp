@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "cellgridbounds.hpp"
 #include "heightfieldshape.hpp"
@@ -171,6 +172,18 @@ namespace DetourNavigator
          * @param playerPosition setup initial point to order build tiles of navmesh.
          */
         virtual void update(const osg::Vec3f& playerPosition, const UpdateGuard* guard) = 0;
+
+        /// @brief setCentres keeps navmesh for this worldspace only, around each centre
+        virtual void setCentres(
+            const ESM::RefId& /*worldspace*/, const std::vector<osg::Vec3f>& /*centres*/, const UpdateGuard* /*guard*/)
+        {
+        }
+
+        /// @brief takesWorldspace tells whether this worldspace's cells go into the navmesh
+        virtual bool takesWorldspace(const ESM::RefId& /*worldspace*/) const { return true; }
+
+        /// @brief setQueriesFor: queries about an unkept worldspace find no navmesh
+        virtual void setQueriesFor(const ESM::RefId& /*worldspace*/) {}
 
         /**
          * @brief wait locks thread until tiles are updated from last update call based on passed condition type.
