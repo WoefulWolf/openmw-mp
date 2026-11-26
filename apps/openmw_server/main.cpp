@@ -45,7 +45,7 @@ namespace
             "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines")(
             "port", bpo::value<int>()->default_value(25565), "UDP port players connect to, 0 for no networking")(
             "spawn", bpo::value<std::string>()->default_value("Seyda Neen"),
-            "exterior location where joining players appear")(
+            "exterior location where joining players appear: a town, a cell \"x,y\", or a position \"x,y,z\"")(
             "door-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town goes through the nearest load door and back")(
             "item-test", bpo::value<std::string>()->default_value(""),

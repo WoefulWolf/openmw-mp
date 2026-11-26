@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <iterator>
 #include <stdexcept>
 
 #include <components/debug/debuglog.hpp>
@@ -27,8 +29,14 @@ namespace OMWServer
 
     RemotePlayers::Id RemotePlayers::requestSpawn(const std::string& name, const std::string& location)
     {
-        ESM::Position position;
-        if (MWBase::Environment::get().getWorld()->findExteriorPosition(location, position).empty())
+        ESM::Position position{};
+        // "x,y,z" is an exact exterior position; otherwise a town or cell, at its marker or centre
+        float exact[3];
+        int read = 0;
+        if (std::sscanf(location.c_str(), "%f,%f,%f%n", &exact[0], &exact[1], &exact[2], &read) == 3
+            && read == static_cast<int>(location.size()))
+            std::copy(std::begin(exact), std::end(exact), position.pos);
+        else if (MWBase::Environment::get().getWorld()->findExteriorPosition(location, position).empty())
             throw std::runtime_error("Unknown exterior location for a remote player: " + location);
 
         Body body;
