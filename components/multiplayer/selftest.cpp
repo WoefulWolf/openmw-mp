@@ -113,9 +113,11 @@ namespace
         input.mFlags = Protocol::Input::sRun;
         input.mStance = 1;
         input.mAttacks = 7;
+        input.mPosition = { -32400.5f, 31700.f, 1420.25f };
         const auto decodedInput = std::get<Protocol::Input>(Protocol::decodeClient(Protocol::encode(input)));
         check(decodedInput.mSequence == 42 && decodedInput.mYaw == 1.5f && decodedInput.mFlags == 1 && decodedInput.mStance == 1
-                && decodedInput.mAttacks == 7,
+                && decodedInput.mAttacks == 7 && decodedInput.mPosition.mX == -32400.5f
+                && decodedInput.mPosition.mZ == 1420.25f,
             "input round trip");
 
         Protocol::Snapshot snapshot;

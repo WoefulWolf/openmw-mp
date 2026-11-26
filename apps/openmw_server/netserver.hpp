@@ -81,6 +81,10 @@ namespace OMWServer
         /// Call before mechanics
         void applyInputs();
 
+        /// Accepts client-reported positions that pass speed, collision and jump checks, else corrects
+        /// the client. Call after physics, before the world update.
+        void settleReportedMoves();
+
         /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
         void respawnDead();
 
@@ -155,10 +159,15 @@ namespace OMWServer
             std::string mName;
             RemotePlayers::Id mBody = 0;
             Multiplayer::Protocol::Input mInput;
-            // Summed since the last tick, which moves by the mean
-            float mForwardSum = 0.f;
-            float mRightSum = 0.f;
-            int mInputsSinceTick = 0;
+            // Client-reported moves; client and server animation movement drift apart otherwise
+            float mMoveBudget = 0.f; // distance reports may still move the body; refills with speed
+            std::optional<std::chrono::steady_clock::time_point> mBudgetRefilled;
+            std::uint32_t mSettledInput = 0; // last input whose position was checked
+            bool mTookReport = false; // body placed at the report this tick; the snapshot acks the previous input
+            std::optional<osg::Vec3f> mLastReported; // the next move is charged from here
+            int mRefusedMoves = 0; // since the last log line
+            const char* mRefusedWhy = nullptr;
+            std::chrono::steady_clock::time_point mRefusedLogged;
             std::uint8_t mJumpsDone = 0; // compared with mInput.mJumps
             bool mJumpedThisTick = false;
             std::vector<Multiplayer::Protocol::InventoryItem> mSentInventory;
@@ -360,6 +369,8 @@ namespace OMWServer
             std::optional<MWScript::Locals> mSpeakerLocals;
         };
         ConversationStep beforeStep(const Player& player, const MWWorld::Ptr& speaker, const MWWorld::Ptr& body) const;
+        /// Reason the reported move is refused, or nullptr
+        const char* refuseReportedMove(const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to) const;
         void afterStep(const Player& player, const MWWorld::Ptr& body, ConversationStep& before);
         void releaseEscorts(Player& player); // undo and send home its followers
         void sendHome(Escort& escort, const MWWorld::Ptr& follower, bool instantly);

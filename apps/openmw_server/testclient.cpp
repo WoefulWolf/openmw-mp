@@ -88,6 +88,8 @@ int main(int argc, char** argv)
     bool fighter = false; // walk up to the nearest NPC or creature and keep swinging at it
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
+    // --report-walk: units a second; reports its own positions like a real client
+    float reportSpeed = 0.f;
     std::string castSpell; // --fight with this spell ready instead of a weapon
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
@@ -183,6 +185,8 @@ int main(int argc, char** argv)
             castSpell = value;
         else if (key == "--fight-range")
             fightRange = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--report-walk")
+            reportSpeed = static_cast<float>(std::atof(value.c_str()));
     }
 
     std::string error;
@@ -205,6 +209,13 @@ int main(int argc, char** argv)
     std::uint32_t sequence = 0;
     std::size_t snapshots = 0;
     std::size_t staleAcks = 0;
+    // --report-walk: reported positions by input, and how the server took them
+    std::optional<Protocol::Vec3> reportFrom;
+    std::uint8_t reportTeleports = 0;
+    std::map<std::uint32_t, Protocol::Vec3> reports;
+    std::size_t reportAnswers = 0;
+    std::size_t reportClose = 0;
+    float reportMaxGap = 0.f;
     std::uint8_t jumps = 0;
     auto nextJump = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(jumpEvery + 2));
     // Height gained within a second of each jump, proving the server performed it
@@ -665,6 +676,22 @@ int main(int argc, char** argv)
                             ++spread.mIdles[std::min<std::uint8_t>(a.mIdle, 9)];
                         }
                     }
+                    if (const auto reported = reports.find(s->mAckedInput); reported != reports.end())
+                    {
+                        const float gap = std::hypot(s->mPosition.mX - reported->second.mX,
+                            s->mPosition.mY - reported->second.mY, s->mPosition.mZ - reported->second.mZ);
+                        ++reportAnswers;
+                        reportClose += gap <= 16.f;
+                        reportMaxGap = std::max(reportMaxGap, gap);
+                        if (reportAnswers <= 3 || gap > 16.f)
+                            std::printf("%s: REPORT input %u reported (%.0f, %.0f, %.0f), the body is at (%.0f, %.0f, %.0f)\n",
+                                name.c_str(), s->mAckedInput, reported->second.mX, reported->second.mY,
+                                reported->second.mZ, s->mPosition.mX, s->mPosition.mY, s->mPosition.mZ);
+                        // Corrected like a client: walk on from where the server has the body
+                        if (gap > 16.f)
+                            reportFrom = Protocol::Vec3{ s->mPosition.mX, s->mPosition.mY, s->mPosition.mZ };
+                    }
+                    reports.erase(reports.begin(), reports.upper_bound(s->mAckedInput));
                     last = *s;
                     ++snapshots;
                     if (watchActor != 0)
@@ -934,7 +961,8 @@ int main(int argc, char** argv)
             if (turn != 0)
                 yaw = std::remainder(yaw + turn * 0.033f, 6.2831853f);
             input.mYaw = yaw;
-            input.mForward = (dropper || picker || observer) ? 0.f : 1.f;
+            // A reporting walker sends no movement input; only its reports move it
+            input.mForward = (dropper || picker || observer || reportSpeed > 0.f) ? 0.f : 1.f;
             input.mFlags = Protocol::Input::sRun;
             if (jumpEvery > 0 && now >= nextJump && !jumpStarted)
             {
@@ -1004,6 +1032,24 @@ int main(int argc, char** argv)
                     }
                 }
             }
+            if (reportSpeed > 0.f)
+            {
+                // Walk on from where the last input left the player, at the server's last height
+                if (reportTeleports != last.mTeleports)
+                    reportFrom.reset(); // moved by the server: walk on from where it put the body
+                reportTeleports = last.mTeleports;
+                if (!reportFrom)
+                    reportFrom = Protocol::Vec3{ last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ };
+                else
+                {
+                    reportFrom->mX += std::sin(input.mYaw) * reportSpeed * 0.033f;
+                    reportFrom->mY += std::cos(input.mYaw) * reportSpeed * 0.033f;
+                    reportFrom->mZ = last.mPosition.mZ;
+                }
+                input.mPosition = *reportFrom;
+                input.mFlags |= Protocol::Input::sReported;
+                reports[input.mSequence - 1] = *reportFrom;
+            }
             endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
             nextInput += std::chrono::milliseconds(33);
         }
@@ -1047,6 +1093,11 @@ int main(int argc, char** argv)
                 spread.mSamples, idles.empty() ? " no idles" : idles.c_str());
         }
     }
+    if (reportSpeed > 0.f)
+        std::printf("%s: REPORT %zu snapshots answered reports, %zu within 16 units of them, at most %.0f off; "
+                    "moved %.0f\n",
+            name.c_str(), reportAnswers, reportClose, reportMaxGap,
+            std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY));
     if (watchActor != 0)
         std::printf("%s: WATCH actor %u was in %zu of %zu snapshots, last at (%.0f, %.0f)\n", name.c_str(), watchActor,
             watchSeen, snapshots, watchLast ? watchLast->mX : 0.f, watchLast ? watchLast->mY : 0.f);

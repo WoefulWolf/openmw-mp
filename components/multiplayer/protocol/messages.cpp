@@ -1,6 +1,7 @@
 #include "messages.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "codec.hpp"
 
@@ -111,6 +112,7 @@ namespace Multiplayer::Protocol
                 w.write(m.mTeleports);
                 w.write(m.mStance);
                 w.write(m.mAttacks);
+                writeVec3(w, m.mPosition);
             }
 
             void operator()(const Activate& m) const
@@ -582,6 +584,9 @@ namespace Multiplayer::Protocol
                 if (m.mStance > 2)
                     throw DecodeError("stance out of range");
                 m.mAttacks = r.read<std::uint8_t>();
+                m.mPosition = readVec3(r);
+                if (!std::isfinite(m.mPosition.mX) || !std::isfinite(m.mPosition.mY) || !std::isfinite(m.mPosition.mZ))
+                    throw DecodeError("position not finite");
                 result = m;
                 break;
             }

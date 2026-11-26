@@ -98,6 +98,11 @@ namespace OMWMp
             return { v.mX, v.mY, v.mZ };
         }
 
+        Protocol::Vec3 toWire(const osg::Vec3f& v)
+        {
+            return { v.x(), v.y(), v.z() };
+        }
+
         std::map<std::string, int> countsOf(MWWorld::ContainerStore& store)
         {
             std::map<std::string, int> counts;
@@ -1661,6 +1666,9 @@ namespace OMWMp
         input.mJumps = mJumps;
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
+        // Physics hasn't run yet; the server takes this position so its body doesn't drift
+        input.mPosition = toWire(position.asVec3());
+        input.mFlags |= Protocol::Input::sReported;
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(input)), Net::Delivery::Unreliable);
     }
 }

@@ -444,7 +444,11 @@ namespace OMWServer
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::Physics);
                 if (running)
+                {
                     mWorld->updatePhysics(dt, paused, statsEpoch, tickNumber, frameStats);
+                    if (mNetServer)
+                        mNetServer->settleReportedMoves();
+                }
             }
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::World);

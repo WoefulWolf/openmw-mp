@@ -27,6 +27,7 @@
 #include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadmisc.hpp>
 #include <components/esm3/loadprob.hpp>
 #include <components/esm3/loadrepa.hpp>
@@ -36,6 +37,7 @@
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadskil.hpp>
 #include <components/esm/attr.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
@@ -48,6 +50,7 @@
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwmechanics/magiceffects.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwrender/animation.hpp"
@@ -70,6 +73,8 @@
 #include "../openmw/mwworld/globals.hpp"
 #include "../openmw/mwworld/livecellref.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
+#include "../openmw/mwphysics/collisiontype.hpp"
+#include "../openmw/mwphysics/raycasting.hpp"
 
 #include "remoteplayers.hpp"
 
@@ -84,6 +89,22 @@ namespace OMWServer
         {
             return { v.x(), v.y(), v.z() };
         }
+
+        osg::Vec3f fromWire(const Protocol::Vec3& v)
+        {
+            return { v.mX, v.mY, v.mZ };
+        }
+
+        // Reports may outpace the body's run speed a bit: animation speed varies over a stride.
+        // Unused allowance banks up for inputs that arrive bunched.
+        constexpr float reportedSpeedSlack = 1.25f;
+        constexpr float reportedSpeedAllowance = 40.f; // units per second
+        constexpr float reportedSaving = 0.5f; // seconds
+        constexpr float reportedSavingMinimum = 64.f; // units
+        // Wall check rays: at the waist and just above the highest step the physics climbs
+        constexpr float reportedLowRay = 48.f;
+        // Slack on top of the jump height (slopes, ledges)
+        constexpr float reportedJumpMargin = 64.f;
 
         // The body's own cell, the 3x3 grid around it outside, or its interior
         bool inView(const MWWorld::CellStore& cell, const MWWorld::Ptr& body,
@@ -780,9 +801,6 @@ namespace OMWServer
             if (player.mWelcomed && input->mSequence > player.mInput.mSequence)
             {
                 player.mInput = *input;
-                player.mForwardSum += input->mForward;
-                player.mRightSum += input->mRight;
-                ++player.mInputsSinceTick;
             }
         }
     }
@@ -2884,15 +2902,6 @@ namespace OMWServer
             if (body.isEmpty())
                 continue;
             const Protocol::Input& input = player.mInput;
-            float forward = input.mForward;
-            float right = input.mRight;
-            if (player.mInputsSinceTick > 0)
-            {
-                forward = player.mForwardSum / static_cast<float>(player.mInputsSinceTick);
-                right = player.mRightSum / static_cast<float>(player.mInputsSinceTick);
-            }
-            player.mForwardSum = player.mRightSum = 0.f;
-            player.mInputsSinceTick = 0;
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
             MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
             if (stats.isDead() || input.mTeleports != player.mTeleports)
@@ -2904,8 +2913,8 @@ namespace OMWServer
             }
             // Pitch aims shots and swings; actors' bodies only turn with the yaw.
             world.rotateObject(body, osg::Vec3f(input.mPitch, 0.f, input.mYaw), MWBase::RotationFlag_none);
-            movement.mPosition[0] = right;
-            movement.mPosition[1] = forward;
+            movement.mPosition[0] = input.mRight;
+            movement.mPosition[1] = input.mForward;
             player.mJumpedThisTick = input.mJumps != player.mJumpsDone;
             movement.mPosition[2] = player.mJumpedThisTick ? 1.f : 0.f;
             player.mJumpsDone = input.mJumps;
@@ -2920,6 +2929,109 @@ namespace OMWServer
             const bool pressed = input.mAttacks != player.mAttacksDone;
             player.mAttacksDone = input.mAttacks;
             stats.setAttackingOrSpell((input.mFlags & Protocol::Input::sAttack) != 0 || pressed);
+        }
+    }
+
+    const char* NetServer::refuseReportedMove(const Player& player, const MWWorld::Ptr& body, const osg::Vec3f& to) const
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWWorld::Class& cls = body.getClass();
+        const MWMechanics::CreatureStats& stats = cls.getCreatureStats(body);
+        if (stats.isDead() || stats.getKnockedDown() || stats.isParalyzed() || cls.getMaxSpeed(body) <= 0.f)
+            return "cannot move";
+        const osg::Vec3f from = body.getRefData().getPosition().asVec3();
+        // Charged from the last report taken: the server's physics may have moved the body since
+        const osg::Vec3f charged = to - player.mLastReported.value_or(from);
+        if (charged.length() > player.mMoveBudget)
+            return "too fast";
+
+        const MWPhysics::RayCastingInterface& rays = *world.getRayCasting();
+        const int solid = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+            | MWPhysics::CollisionType_Door;
+        const osg::Vec3f halfExtents = world.getHalfExtents(body);
+        for (const float height : { halfExtents.z(), std::min(reportedLowRay, halfExtents.z() * 1.5f) })
+        {
+            const osg::Vec3f up(0.f, 0.f, height);
+            if (rays.castRay(from + up, to + up, solid).mHit)
+                return "through a wall";
+        }
+
+        const bool floats = world.isFlying(body) || world.isSwimming(body)
+            || stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude() > 0;
+        if (to.z() > from.z() && !floats)
+        {
+            // No higher than a jump goes
+            const float jump = cls.getJump(body);
+            const float reach = jump * jump / (2.f * Constants::GravityUnits) + reportedJumpMargin;
+            const osg::Vec3f waist(0.f, 0.f, halfExtents.z());
+            const MWPhysics::RayCastingResult ground
+                = rays.castRay(to + waist, to - osg::Vec3f(0.f, 0.f, reach), solid);
+            if (!ground.mHit)
+                return "too high";
+        }
+        return nullptr;
+    }
+
+    void NetServer::settleReportedMoves()
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& [connection, player] : mPlayers)
+        {
+            player.mTookReport = false;
+            if (!player.mWelcomed)
+                continue;
+            MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const MWWorld::Class& cls = body.getClass();
+            const float speed
+                = std::max(cls.getMaxSpeed(body), cls.getRunSpeed(body)) * reportedSpeedSlack + reportedSpeedAllowance;
+            // By real elapsed time, not the tick's: a slow tick bunches inputs up
+            const float saving = std::max(speed * reportedSaving, reportedSavingMinimum);
+            const float elapsed = player.mBudgetRefilled
+                ? std::chrono::duration<float>(now - *player.mBudgetRefilled).count()
+                : reportedSaving;
+            player.mBudgetRefilled = now;
+            player.mMoveBudget = std::min(player.mMoveBudget + speed * elapsed, saving);
+
+            const Protocol::Input& input = player.mInput;
+            // Each report once; none made before the last door or script teleport.
+            if ((input.mFlags & Protocol::Input::sReported) == 0 || input.mSequence == player.mSettledInput)
+                continue;
+            player.mSettledInput = input.mSequence;
+            if (input.mTeleports != player.mTeleports)
+            {
+                player.mLastReported.reset();
+                continue;
+            }
+
+            const osg::Vec3f to = fromWire(input.mPosition);
+            if (const char* why = refuseReportedMove(player, body, to))
+            {
+                // Server physics stands; correct the client and charge its next reports from there
+                ++player.mRefusedMoves;
+                player.mRefusedWhy = why;
+                if (now - player.mRefusedLogged >= std::chrono::seconds(5))
+                {
+                    Log(Debug::Info) << "Network: refused " << player.mName << "'s reported move "
+                                     << player.mRefusedMoves << " times in the last 5 s, last " << why << " (to "
+                                     << static_cast<int>(to.x()) << ", " << static_cast<int>(to.y()) << ", "
+                                     << static_cast<int>(to.z()) << "; " << static_cast<int>(
+                                            (to - player.mLastReported.value_or(body.getRefData().getPosition().asVec3())).length())
+                                     << " units, " << static_cast<int>(player.mMoveBudget) << " allowed at "
+                                     << static_cast<int>(speed) << " a second)";
+                    player.mRefusedMoves = 0;
+                    player.mRefusedLogged = now;
+                }
+                player.mLastReported.reset();
+                continue;
+            }
+            player.mMoveBudget -= (to - player.mLastReported.value_or(body.getRefData().getPosition().asVec3())).length();
+            if (to != body.getRefData().getPosition().asVec3())
+                body = world.moveObject(body, to);
+            player.mLastReported = to;
+            player.mTookReport = true;
         }
     }
 
@@ -3020,7 +3132,8 @@ namespace OMWServer
 
             Protocol::Snapshot snapshot;
             snapshot.mTick = tick;
-            snapshot.mAckedInput = player.mInput.mSequence;
+            // A body placed at the report matches the client after the previous input
+            snapshot.mAckedInput = player.mInput.mSequence - (player.mTookReport ? 1 : 0);
             snapshot.mPosition = toWire(position);
             snapshot.mYaw = body.getRefData().getPosition().rot[2];
             if (!body.getCell()->isExterior())

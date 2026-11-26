@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 25;
+    constexpr std::uint16_t protocolVersion = 26;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -72,7 +72,7 @@ namespace Multiplayer::Protocol
         std::string mDeleteCharacter; // Character name typed again: delete it instead of joining
     };
 
-    /// The server moves the body; the client only predicts
+    /// The server moves the body and accepts mPosition if its checks allow the move
     struct Input
     {
         std::uint32_t mSequence = 0;
@@ -88,6 +88,8 @@ namespace Multiplayer::Protocol
         std::uint8_t mStance = 0; // MWMechanics::DrawState: 0 nothing, 1 weapon, 2 spell
         // Wrapping count like mJumps, so a click shorter than a tick still attacks
         std::uint8_t mAttacks = 0;
+        // With sReported: where input mSequence - 1 left the player, checked against server physics
+        Vec3 mPosition;
 
         static constexpr std::uint8_t sRun = 1 << 0;
         static constexpr std::uint8_t sJump = 1 << 1; // PlayerState: jumped since the last snapshot
@@ -96,6 +98,7 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sDead = 1 << 4; // PlayerState only
         static constexpr std::uint8_t sHit = 1 << 5; // PlayerState only: recoiling
         static constexpr std::uint8_t sKnockdown = 1 << 6; // PlayerState only
+        static constexpr std::uint8_t sReported = 1 << 7; // Input only: mPosition is set
     };
 
     /// The server checks and does it; the client does nothing itself
