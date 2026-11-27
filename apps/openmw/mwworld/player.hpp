@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 
 #include "../mwworld/livecellref.hpp"
 
@@ -10,6 +11,7 @@
 
 #include <components/esm/attr.hpp>
 #include <components/esm/refid.hpp>
+#include <components/esm3/refnum.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadskil.hpp>
 
@@ -46,6 +48,8 @@ namespace MWWorld
 
         int mCurrentCrimeId; // the id assigned witnesses
         int mPaidCrimeId; // the last id paid off (0 bounty)
+        std::map<int, ESM::RefNum> mCrimeOffenders; // remote players' crimes by id
+        std::set<int> mPaidCrimes; // remote players' crimes paid off
 
         typedef std::map<ESM::RefId, ESM::RefId> PreviousItems; // previous equipped items, needed for bound spells
         PreviousItems mPreviousItems;
@@ -146,6 +150,16 @@ namespace MWWorld
         int getNewCrimeId(); // get new id for witnesses
         void recordCrimeId(); // record the paid crime id when bounty is 0
         int getCrimeId() const; // get the last paid crime id
+
+        /// Multiplayer: tracks remote offenders by crime id, so each pays off only their own
+        int getNewCrimeId(const MWWorld::Ptr& offender);
+        void recordCrimeId(const MWWorld::Ptr& offender);
+        bool isCrimePaid(int id) const;
+        /// Unpaid remote crimes by id, and paid ones kept for witnesses yet to calm
+        std::map<int, ESM::RefNum>& crimeOffenders() { return mCrimeOffenders; }
+        std::set<int>& paidCrimes() { return mPaidCrimes; }
+        int getLastCrimeId() const { return mCurrentCrimeId; }
+        void setLastCrimeId(int id) { mCurrentCrimeId = id; }
 
         void setPreviousItem(const ESM::RefId& boundItemId, const ESM::RefId& previousItemId);
         ESM::RefId getPreviousItem(const ESM::RefId& boundItemId);

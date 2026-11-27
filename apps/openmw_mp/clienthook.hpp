@@ -150,6 +150,7 @@ namespace OMWMp
         void applyPendingEquipment();
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
         std::map<std::uint64_t, double> mFading; // respawned objects fading in, since when
+        std::optional<std::pair<double, std::string>> mJailMessage; // shown as the screen fades back in
         // Cell -> when its respawns are due, or 0 while it waits for the cell to empty
         std::map<std::string, double> mResetTimes;
         std::map<std::uint64_t, double> mFriendlyTimes; // dead friendly actors: respawn time, or 0

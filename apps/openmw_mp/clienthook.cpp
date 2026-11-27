@@ -23,6 +23,8 @@
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddoor.hpp>
+#include <components/esm3/loadskil.hpp>
+#include <components/l10n/manager.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
@@ -459,6 +461,34 @@ namespace OMWMp
             mFriendlyTimes.clear();
             for (const Protocol::ResetTimes::Actor& actor : times->mActors)
                 mFriendlyTimes[key(actor.mRefNum)] = actor.mSeconds == 0 ? 0.0 : at + actor.mSeconds;
+        }
+        else if (const auto* jail = std::get_if<Protocol::JailSentence>(&message))
+        {
+            // Like the vanilla jail screen: fade out while the server moves the body
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            windows.removeGuiMode(MWGui::GM_Dialogue);
+            windows.fadeScreenOut(0.5f);
+            windows.fadeScreenIn(0.5f, false, 1.f);
+            const auto l10n = MWBase::Environment::get().getL10nManager()->getContext("Mechanics");
+            std::string text = l10n->formatMessage("ReleasedFromPrison", { "days" }, { static_cast<int>(jail->mDays) });
+            std::map<int, std::pair<int, int>> skills; // by index: value now, total change
+            for (const Protocol::JailSentence::Skill& skill : jail->mSkills)
+            {
+                auto& [value, change] = skills[skill.mSkill];
+                value = skill.mValue;
+                change += skill.mChange;
+            }
+            const MWWorld::Store<ESM::Skill>& store = MWBase::Environment::get().getESMStore()->get<ESM::Skill>();
+            for (const auto& [index, skill] : skills)
+            {
+                const ESM::Skill* record = store.search(ESM::Skill::indexToRefId(index));
+                if (record == nullptr || skill.second == 0)
+                    continue;
+                text += "\n"
+                    + l10n->formatMessage(skill.second > 0 ? "SkillIncreasedTo" : "SkillDecreasedTo",
+                        { "skill", "level" }, { icu::UnicodeString::fromUTF8(record->mName), skill.first });
+            }
+            mJailMessage = std::make_pair(now() + 1.5, std::move(text));
         }
         else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
         {
@@ -1775,6 +1805,12 @@ namespace OMWMp
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
         updateFades();
+        if (mJailMessage && now() >= mJailMessage->first)
+        {
+            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
+                mJailMessage->second, { "#{Interface:OK}" });
+            mJailMessage.reset();
+        }
         // Physics hasn't run yet; the server takes this position so its body doesn't drift
         input.mPosition = toWire(position.asVec3());
         input.mFlags |= Protocol::Input::sReported;

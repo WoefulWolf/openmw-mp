@@ -3568,7 +3568,7 @@ namespace MWWorld
 
     void World::updateDialogueGlobals()
     {
-        MWWorld::Ptr player = getPlayerPtr();
+        MWWorld::Ptr player = MWMechanics::getPlayer(); // the one talking
         int bounty = player.getClass().getNpcStats(player).getBounty();
         int playerGold = player.getClass().getContainerStore(player).count(ContainerStore::sGoldId);
 
@@ -3586,13 +3586,13 @@ namespace MWWorld
             turnIn = std::max(1, turnIn);
         }
 
-        mGlobalVariables[Globals::sPCHasCrimeGold].setInteger((bounty <= playerGold) ? 1 : 0);
+        storyGlobals()[Globals::sPCHasCrimeGold].setInteger((bounty <= playerGold) ? 1 : 0);
 
-        mGlobalVariables[Globals::sPCHasGoldDiscount].setInteger((discount <= playerGold) ? 1 : 0);
-        mGlobalVariables[Globals::sCrimeGoldDiscount].setInteger(discount);
+        storyGlobals()[Globals::sPCHasGoldDiscount].setInteger((discount <= playerGold) ? 1 : 0);
+        storyGlobals()[Globals::sCrimeGoldDiscount].setInteger(discount);
 
-        mGlobalVariables[Globals::sCrimeGoldTurnIn].setInteger(turnIn);
-        mGlobalVariables[Globals::sPCHasTurnIn].setInteger((turnIn <= playerGold) ? 1 : 0);
+        storyGlobals()[Globals::sCrimeGoldTurnIn].setInteger(turnIn);
+        storyGlobals()[Globals::sPCHasTurnIn].setInteger((turnIn <= playerGold) ? 1 : 0);
     }
 
     void World::confiscateStolenItems(const Ptr& ptr)
@@ -3620,8 +3620,23 @@ namespace MWWorld
             Log(Debug::Warning) << "Failed to confiscate items: no stolen_goods container found";
     }
 
+    namespace
+    {
+        std::function<void(const MWWorld::Ptr&)> sJailHook;
+    }
+
+    void World::setJailHook(std::function<void(const MWWorld::Ptr& player)> hook)
+    {
+        sJailHook = std::move(hook);
+    }
+
     void World::goToJail()
     {
+        if (sJailHook && isRemotePlayer(MWMechanics::getPlayer()))
+        {
+            sJailHook(MWMechanics::getPlayer());
+            return;
+        }
         const MWWorld::Ptr player = getPlayerPtr();
         if (!mGoToJail)
         {

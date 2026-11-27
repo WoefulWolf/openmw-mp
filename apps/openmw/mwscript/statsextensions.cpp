@@ -455,7 +455,7 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWBase::World* world = MWBase::Environment::get().getWorld();
-                MWWorld::Ptr player = world->getPlayerPtr();
+                MWWorld::Ptr player = MWMechanics::getPlayer(); // the script's character
                 runtime.push(static_cast<Interpreter::Type_Float>(player.getClass().getNpcStats(player).getBounty()));
             }
         };
@@ -466,14 +466,14 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWBase::World* world = MWBase::Environment::get().getWorld();
-                MWWorld::Ptr player = world->getPlayerPtr();
+                MWWorld::Ptr player = MWMechanics::getPlayer(); // the script's character
 
                 int bounty = static_cast<int>(runtime[0].mFloat);
                 runtime.pop();
                 player.getClass().getNpcStats(player).setBounty(bounty);
 
                 if (bounty == 0)
-                    MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId();
+                    MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId(MWMechanics::getPlayer());
             }
         };
 
@@ -483,13 +483,13 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWBase::World* world = MWBase::Environment::get().getWorld();
-                MWWorld::Ptr player = world->getPlayerPtr();
+                MWWorld::Ptr player = MWMechanics::getPlayer(); // the script's character
                 int bounty = std::max(
                     0, static_cast<int>(runtime[0].mFloat) + player.getClass().getNpcStats(player).getBounty());
                 player.getClass().getNpcStats(player).setBounty(bounty);
                 runtime.pop();
                 if (bounty == 0)
-                    MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId();
+                    MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId(MWMechanics::getPlayer());
             }
         };
 

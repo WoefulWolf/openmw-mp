@@ -8,6 +8,7 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/globals.hpp"
+#include "../openmw/mwworld/player.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
 #include "savefile.hpp"
@@ -58,7 +59,7 @@ namespace OMWServer
 
     std::vector<std::byte> encodeWorld(const std::vector<std::string>& contentFiles)
     {
-        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
         SaveWriter save(contentFiles);
         ESM::ESMWriter& writer = save.writer();
         writer.startRecord(recordWorld);
@@ -67,6 +68,11 @@ namespace OMWServer
         writer.writeHNT("DAY_", world.getGlobalInt(MWWorld::Globals::sDay));
         writer.writeHNT("MONT", world.getGlobalInt(MWWorld::Globals::sMonth));
         writer.writeHNT("YEAR", world.getGlobalInt(MWWorld::Globals::sYear));
+        // Last crime id and those paid off. Unpaid ones are saved with each character.
+        MWWorld::Player& crimes = world.getPlayer();
+        writer.writeHNT("CRIM", static_cast<std::int32_t>(crimes.getLastCrimeId()));
+        for (const int id : crimes.paidCrimes())
+            writer.writeHNT("CRPD", static_cast<std::int32_t>(id));
         writer.endRecord(recordWorld);
         return save.finish();
     }
@@ -92,6 +98,15 @@ namespace OMWServer
             reader.getHNT(day, "DAY_");
             reader.getHNT(month, "MONT");
             reader.getHNT(year, "YEAR");
+            std::int32_t lastCrime = 0;
+            if (reader.getHNOT("CRIM", lastCrime))
+                world.getPlayer().setLastCrimeId(lastCrime);
+            while (reader.isNextSub("CRPD"))
+            {
+                std::int32_t id = 0;
+                reader.getHT(id);
+                world.getPlayer().paidCrimes().insert(id);
+            }
             world.setGlobalInt(MWWorld::Globals::sYear, year);
             world.setGlobalInt(MWWorld::Globals::sMonth, month);
             world.setGlobalInt(MWWorld::Globals::sDay, day);

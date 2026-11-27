@@ -1207,7 +1207,7 @@ namespace MWMechanics
                 else
                     creatureStats.getAiSequence().stack(AiPursue(player), ptr);
                 creatureStats.setAlarmed(true);
-                npcStats.setCrimeId(world->getPlayer().getNewCrimeId());
+                npcStats.setCrimeId(world->getPlayer().getNewCrimeId(player));
             }
         }
         }
@@ -1216,7 +1216,7 @@ namespace MWMechanics
         if (npcStats.getCrimeId() != -1)
         {
             // if you've paid for your crimes and I haven't noticed
-            if (npcStats.getCrimeId() <= world->getPlayer().getCrimeId())
+            if (world->getPlayer().isCrimePaid(npcStats.getCrimeId()))
             {
                 // Calm witness down
                 if (ptr.getClass().isClass(ptr, "Guard"))

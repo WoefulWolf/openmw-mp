@@ -91,6 +91,7 @@ int main(int argc, char** argv)
     float fightRange = 110.f; // --fight: how close to stand before attacking
     std::uint32_t fightActor = 0; // --fight-actor: by reference index, instead of the nearest
     bool resist = false; // --resist: say goodbye when a guard arrests this character
+    std::string answerChoice; // --answer: answer the choice that contains this (any case), else the first
     // --report-walk: units a second; reports its own positions like a real client
     float reportSpeed = 0.f;
     float reportClimb = 0.f; // --report-climb: units a second of rise while walking, like a cheat
@@ -191,6 +192,8 @@ int main(int argc, char** argv)
             fightRange = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--resist")
             resist = value != "0";
+        else if (key == "--answer")
+            answerChoice = value;
         else if (key == "--fight-actor")
             fightActor = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
         else if (key == "--report-walk")
@@ -362,6 +365,15 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* jail = std::get_if<Protocol::JailSentence>(&message))
+                {
+                    std::string skills;
+                    for (const Protocol::JailSentence::Skill& skill : jail->mSkills)
+                        skills += (skills.empty() ? "" : ", ") + std::to_string(skill.mSkill) + (skill.mChange > 0 ? "+" : "-")
+                            + "=" + std::to_string(skill.mValue);
+                    std::printf("%s: JAIL %u days; skills %s\n", name.c_str(), static_cast<unsigned>(jail->mDays),
+                        skills.empty() ? "unchanged" : skills.c_str());
+                }
                 else if (const auto* times = std::get_if<Protocol::ResetTimes>(&message))
                 {
                     for (const Protocol::ResetTimes::Cell& cell : times->mCells)
@@ -480,7 +492,8 @@ int main(int argc, char** argv)
                         talkAgainAt = Clock::now() + std::chrono::seconds(3);
                         pendingAction.reset();
                     }
-                    else if (reply->mStatus != Protocol::DialogueReply::sEnded)
+                    else if (reply->mStatus != Protocol::DialogueReply::sEnded
+                        && !(reply->mStatus == Protocol::DialogueReply::sForced && resist))
                     {
                         std::string topics;
                         for (std::size_t i = 0; i < reply->mTopics.size() && i < 8; ++i)
@@ -533,9 +546,26 @@ int main(int argc, char** argv)
                         }
                         else if (!reply->mChoices.empty())
                         {
+                            const auto lower = [](std::string text) {
+                                for (char& c : text)
+                                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                                return text;
+                            };
+                            std::string offered;
+                            for (const auto& c : reply->mChoices)
+                                offered += (offered.empty() ? "" : " | ") + c.first;
+                            std::printf("%s:   CHOICES %s\n", name.c_str(), offered.c_str());
+                            auto choice = reply->mChoices.begin();
+                            if (!answerChoice.empty())
+                            {
+                                const auto wanted = std::find_if(reply->mChoices.begin(), reply->mChoices.end(),
+                                    [&](const auto& c) { return lower(c.first).find(lower(answerChoice)) != std::string::npos; });
+                                if (wanted != reply->mChoices.end())
+                                    choice = wanted;
+                            }
                             next.mKind = Protocol::DialogueAction::sChoice;
-                            next.mChoice = reply->mChoices.front().second;
-                            std::printf("%s: answers \"%s\"\n", name.c_str(), reply->mChoices.front().first.c_str());
+                            next.mChoice = choice->second;
+                            std::printf("%s: answers \"%s\"\n", name.c_str(), choice->first.c_str());
                             ++answered;
                         }
                         else if (!reply->mGoodbye && asked < 3 && asked < static_cast<int>(reply->mTopics.size()))

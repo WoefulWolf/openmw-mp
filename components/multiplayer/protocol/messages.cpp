@@ -47,6 +47,7 @@ namespace Multiplayer::Protocol
             LockStates = 122,
             ObjectsRestored = 123,
             ResetTimes = 124,
+            JailSentence = 125,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -532,6 +533,19 @@ namespace Multiplayer::Protocol
                 }
             }
 
+            void operator()(const JailSentence& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::JailSentence));
+                w.write(m.mDays);
+                w.write(static_cast<std::uint16_t>(m.mSkills.size()));
+                for (const JailSentence::Skill& skill : m.mSkills)
+                {
+                    w.write(skill.mSkill);
+                    w.write(skill.mValue);
+                    w.write(skill.mChange);
+                }
+            }
+
             void operator()(const ObjectsRestored& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::ObjectsRestored));
@@ -582,6 +596,11 @@ namespace Multiplayer::Protocol
             for (const ResetTimes::Cell& cell : times->mCells)
                 if (cell.mCell.size() > maxRecordIdLength)
                     throw std::length_error("cell id too long for the wire format");
+        }
+        if (const auto* jail = std::get_if<JailSentence>(&message))
+        {
+            if (jail->mSkills.size() > maxRemovedObjects)
+                throw std::length_error("too many skill changes for one message");
         }
         if (const auto* restored = std::get_if<ObjectsRestored>(&message))
         {
@@ -1115,6 +1134,20 @@ namespace Multiplayer::Protocol
                     actor.mRefNum.mIndex = r.read<std::uint32_t>();
                     actor.mRefNum.mContentFile = r.read<std::int32_t>();
                     actor.mSeconds = r.read<std::uint32_t>();
+                }
+                result = std::move(m);
+                break;
+            }
+            case Type::JailSentence:
+            {
+                JailSentence m;
+                m.mDays = r.read<std::uint16_t>();
+                m.mSkills.resize(r.readCount(maxRemovedObjects));
+                for (JailSentence::Skill& skill : m.mSkills)
+                {
+                    skill.mSkill = r.read<std::uint8_t>();
+                    skill.mValue = r.read<std::int32_t>();
+                    skill.mChange = r.read<std::int8_t>();
                 }
                 result = std::move(m);
                 break;

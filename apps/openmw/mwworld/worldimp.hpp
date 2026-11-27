@@ -633,6 +633,9 @@ namespace MWWorld
 
         void goToJail() override;
 
+        /// Multiplayer: a remote player's jailing goes to the server, not the jail screen
+        static void setJailHook(std::function<void(const MWWorld::Ptr& player)> hook);
+
         /// Spawn a random creature from a levelled list next to the player
         void spawnRandomCreature(const ESM::RefId& creatureList) override;
 

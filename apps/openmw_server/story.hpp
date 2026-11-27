@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <components/esm3/refnum.hpp>
+#include <components/esm3/stolenitems.hpp>
 #include <components/esm/refid.hpp>
 
 #include "../openmw/mwdialogue/dialoguemanagerimp.hpp"
@@ -74,6 +75,10 @@ namespace OMWServer
         /// How many of each quest item it took its own copy of, by holder and item
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
 
+        /// Unpaid crime ids, as of the last save
+        std::set<int>& crimes() { return mCrimes; }
+        ESM::StolenItems& stolenItems() { return mStolenItems; }
+
         /// Quests, diary and globals before a dialogue step, so the step can be undone
         struct Snapshot
         {
@@ -128,6 +133,8 @@ namespace OMWServer
         std::map<ESM::RefNum, ESM::RefNum> mCopies;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
         std::map<ESM::RefId, int> mDeathCounts;
+        std::set<int> mCrimes;
+        ESM::StolenItems mStolenItems;
         bool mRead = false;
     };
 

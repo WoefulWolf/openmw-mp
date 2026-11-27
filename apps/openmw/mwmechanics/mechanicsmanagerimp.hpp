@@ -37,6 +37,9 @@ namespace MWMechanics
         typedef std::map<Owner, int> OwnerMap; // < Owner, number of stolen items with this id from this owner >
         typedef std::map<ESM::RefId, OwnerMap> StolenItemsMap;
         StolenItemsMap mStolenItems;
+        std::map<ESM::RefNum, StolenItemsMap> mRemoteStolenItems;
+
+        StolenItemsMap& stolenItemsFor(const MWWorld::Ptr& player);
 
     public:
         void buildPlayer();
@@ -218,6 +221,9 @@ namespace MWMechanics
 
         /// Has the player stolen this item from the given owner?
         bool isItemStolenFrom(const ESM::RefId& itemid, const MWWorld::Ptr& ptr) override;
+
+        void writeStolenItems(const ESM::RefNum& player, ESM::StolenItems& items) const override;
+        void readStolenItems(const ESM::RefNum& player, const ESM::StolenItems& items) override;
 
         bool isBoundItem(const MWWorld::Ptr& item) override;
 

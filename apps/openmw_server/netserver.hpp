@@ -207,6 +207,8 @@ namespace OMWServer
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
             std::optional<ESM::RefNum> mArrestedBy; // guard in an arrest conversation
+            int mJailDays = 0; // served once the conversation ends
+            std::optional<std::chrono::steady_clock::time_point> mJailAt; // moved to prison at this time
             std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
             // At conversation start: an escort it starts is undone back to here
             std::optional<Story::Snapshot> mConversationStory;
@@ -403,8 +405,18 @@ namespace OMWServer
         static void keepDead(Player& player, const ESM::RefNum& actor, const ESM::RefId& record);
         /// The first guard arrests; the rest wait. False unless the target is a player's body
         bool arrest(const MWWorld::Ptr& guard, const MWWorld::Ptr& target);
-        /// Unpaid, every pursuing guard attacks
-        void endArrest(Player& player);
+        /// Serves the sentence, else every pursuing guard attacks
+        void endArrest(Multiplayer::Net::ConnectionId connection, Player& player);
+        /// As vanilla: bounty, crimes and stolen goods go now; days are served after the conversation
+        void sentenceToJail(const MWWorld::Ptr& body);
+        /// A random skill changes per day; the client fades out before the move
+        void serveSentence(Multiplayer::Net::ConnectionId connection, Player& player);
+        /// Once the screen is dark
+        void moveToPrisons();
+        /// Crimes and stolen goods go into the story to save and back onto each new body
+        void keepCrimes(Player& player, const MWWorld::Ptr& body);
+        void restoreCrimes(Player& player, const MWWorld::Ptr& body);
+        void forgetCrimes(const ESM::RefNum& body);
         /// Walking away from the arresting guard counts as resisting
         void watchArrests();
         LootRules mLoot;

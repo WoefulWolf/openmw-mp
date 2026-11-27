@@ -969,11 +969,33 @@ namespace MWMechanics
         }
     }
 
+    MechanicsManager::StolenItemsMap& MechanicsManager::stolenItemsFor(const MWWorld::Ptr& player)
+    {
+        if (!player.isEmpty() && MWBase::Environment::get().getWorld()->isRemotePlayer(player))
+            return mRemoteStolenItems[player.getCellRef().getRefNum()];
+        return mStolenItems;
+    }
+
+    void MechanicsManager::writeStolenItems(const ESM::RefNum& player, ESM::StolenItems& items) const
+    {
+        const auto found = mRemoteStolenItems.find(player);
+        items.mStolenItems = found == mRemoteStolenItems.end() ? StolenItemsMap() : found->second;
+    }
+
+    void MechanicsManager::readStolenItems(const ESM::RefNum& player, const ESM::StolenItems& items)
+    {
+        if (items.mStolenItems.empty())
+            mRemoteStolenItems.erase(player);
+        else
+            mRemoteStolenItems[player] = items.mStolenItems;
+    }
+
     std::vector<std::pair<ESM::RefId, int>> MechanicsManager::getStolenItemOwners(const ESM::RefId& itemid)
     {
         std::vector<std::pair<ESM::RefId, int>> result;
-        StolenItemsMap::const_iterator it = mStolenItems.find(itemid);
-        if (it == mStolenItems.end())
+        const StolenItemsMap& stolen = stolenItemsFor(getPlayer());
+        StolenItemsMap::const_iterator it = stolen.find(itemid);
+        if (it == stolen.end())
             return result;
         else
         {
@@ -986,8 +1008,9 @@ namespace MWMechanics
 
     bool MechanicsManager::isItemStolenFrom(const ESM::RefId& itemid, const MWWorld::Ptr& ptr)
     {
-        StolenItemsMap::const_iterator it = mStolenItems.find(itemid);
-        if (it == mStolenItems.end())
+        const StolenItemsMap& stolen = stolenItemsFor(getPlayer());
+        StolenItemsMap::const_iterator it = stolen.find(itemid);
+        if (it == stolen.end())
             return false;
 
         const OwnerMap& owners = it->second;
@@ -1009,13 +1032,15 @@ namespace MWMechanics
     void MechanicsManager::confiscateStolenItemToOwner(
         const MWWorld::Ptr& player, const MWWorld::Ptr& item, const MWWorld::Ptr& victim, int count)
     {
+        const RemotePlayerScope offender(player);
         if (player != getPlayer())
             return;
 
         const ESM::RefId& itemId = item.getCellRef().getRefId();
 
-        StolenItemsMap::iterator stolenIt = mStolenItems.find(itemId);
-        if (stolenIt == mStolenItems.end())
+        StolenItemsMap& stolenItems = stolenItemsFor(player);
+        StolenItemsMap::iterator stolenIt = stolenItems.find(itemId);
+        if (stolenIt == stolenItems.end())
             return;
 
         Owner owner;
@@ -1030,9 +1055,9 @@ namespace MWMechanics
         }
 
         // decrease count of stolen items
-        int toRemove = std::min(count, mStolenItems[itemId][owner]);
-        mStolenItems[itemId][owner] -= toRemove;
-        if (mStolenItems[itemId][owner] == 0)
+        int toRemove = std::min(count, stolenItems[itemId][owner]);
+        stolenItems[itemId][owner] -= toRemove;
+        if (stolenItems[itemId][owner] == 0)
         {
             // erase owner from stolen items owners
             OwnerMap& owners = stolenIt->second;
@@ -1054,10 +1079,11 @@ namespace MWMechanics
     {
         MWWorld::ContainerStore& store = player.getClass().getContainerStore(player);
         MWWorld::ContainerStore& containerStore = targetContainer.getClass().getContainerStore(targetContainer);
+        StolenItemsMap& stolenItems = stolenItemsFor(player);
         for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
         {
-            StolenItemsMap::iterator stolenIt = mStolenItems.find(it->getCellRef().getRefId());
-            if (stolenIt == mStolenItems.end())
+            StolenItemsMap::iterator stolenIt = stolenItems.find(it->getCellRef().getRefId());
+            if (stolenIt == stolenItems.end())
                 continue;
             OwnerMap& owners = stolenIt->second;
             int itemCount = it->getCellRef().getCount();
@@ -1129,7 +1155,7 @@ namespace MWMechanics
             if (victim.isEmpty()
                 || (victim.getClass().isActor() && victim.getCellRef().getCount() > 0
                     && !victim.getClass().getCreatureStats(victim).isDead()))
-                mStolenItems[item.getCellRef().getRefId()][owner] += count;
+                stolenItemsFor(ptr)[item.getCellRef().getRefId()][owner] += count;
         }
         if (alarm)
         {
@@ -1291,7 +1317,7 @@ namespace MWMechanics
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
             neighbors.push_back(victim);
 
-        int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId();
+        int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId(player);
 
         // What amount of provocation did this crime generate?
         // Controls whether witnesses will engage combat with the criminal.

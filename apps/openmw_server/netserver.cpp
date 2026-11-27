@@ -36,6 +36,8 @@
 #include <components/esm/util.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadskil.hpp>
+#include <components/esm3/loadgmst.hpp>
+#include <components/misc/rng.hpp>
 #include <components/esm/attr.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/strings/lower.hpp>
@@ -66,6 +68,8 @@
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwbase/scriptmanager.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/player.hpp"
+#include "../openmw/mwworld/worldimp.hpp"
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
@@ -328,6 +332,7 @@ namespace OMWServer
     NetServer::~NetServer()
     {
         MWMechanics::AiPursue::setArrestHook({});
+        MWWorld::World::setJailHook({});
         MWWorld::CellStore::setRespawnHook({});
     }
 
@@ -422,6 +427,7 @@ namespace OMWServer
             });
             MWMechanics::AiPursue::setArrestHook(
                 [this](const MWWorld::Ptr& guard, const MWWorld::Ptr& target) { return arrest(guard, target); });
+            MWWorld::World::setJailHook([this](const MWWorld::Ptr& body) { sentenceToJail(body); });
             MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
                 tellRestored(mRespawns.restore(cell, Respawns::Clock::now()));
             });
@@ -530,6 +536,7 @@ namespace OMWServer
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         if (body.isEmpty() || !player.mWelcomed)
             return std::nullopt;
+        keepCrimes(player, body);
         std::vector<std::byte> data
             = encodeCharacter(captureCharacter(body), MWBase::Environment::get().getWorld()->getContentFiles(),
                 player.mStory.get());
@@ -1217,18 +1224,29 @@ namespace OMWServer
                 welcome.mCell = body.getCell()->getCell()->getId().serializeText();
             send(connection, welcome, Net::Delivery::Reliable);
             player.mWelcomed = true;
+            restoreCrimes(player, body);
             MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
             for (const std::string& item : mSettings.mStartItems)
             {
                 if (player.mReturning)
                     break;
-                const ESM::RefId id = ESM::RefId::stringRefId(item);
+                // RECORD or RECORD:COUNT
+                std::string record = item;
+                int count = 1;
+                if (const std::size_t colon = item.rfind(':'); colon != std::string::npos && colon + 1 < item.size()
+                    && item.find_first_not_of("0123456789", colon + 1) == std::string::npos)
+                {
+                    record = item.substr(0, colon);
+                    count = std::max(1, std::atoi(item.c_str() + colon + 1));
+                }
+                const ESM::RefId id = ESM::RefId::stringRefId(record);
                 if (MWBase::Environment::get().getESMStore()->find(id) == 0)
-                    Log(Debug::Warning) << "Network: no item " << item << " to start with";
+                    Log(Debug::Warning) << "Network: no item " << record << " to start with";
                 else
                 {
-                    store.add(id, 1, false);
-                    Log(Debug::Info) << "Network: " << player.mName << " starts with " << id;
+                    store.add(id, count, false);
+                    Log(Debug::Info) << "Network: " << player.mName << " starts with " << id
+                                     << (count > 1 ? " x" + std::to_string(count) : std::string());
                 }
             }
 
@@ -1579,7 +1597,8 @@ namespace OMWServer
             reply.mActor = { speaker.mIndex, speaker.mContentFile };
             reply.mStatus = status;
             reply.mResponses = std::move(said.mResponses);
-            if (status == Protocol::DialogueReply::sStarted || status == Protocol::DialogueReply::sContinued)
+            if (status == Protocol::DialogueReply::sStarted || status == Protocol::DialogueReply::sContinued
+                || status == Protocol::DialogueReply::sForced)
             {
                 for (const std::string& topic : dialogue.getAvailableTopics())
                 {
@@ -1677,8 +1696,8 @@ namespace OMWServer
             dialogue.goodbyeSelected();
             player.mTalkingTo.reset();
             send(connection, dialogueReply(refNum, Protocol::DialogueReply::sEnded, said), Net::Delivery::Reliable);
-            if (player.mArrestedBy == refNum)
-                endArrest(player);
+            if (player.mArrestedBy == refNum || player.mJailDays > 0)
+                endArrest(connection, player);
             return;
         }
         ConversationStep before = beforeStep(player, speaker, body);
@@ -2110,6 +2129,8 @@ namespace OMWServer
         {
             Log(Debug::Error) << "Storage: cannot save " << player.mName << ": " << e.what();
         }
+        if (const MWWorld::Ptr body = mBodies.find(player.mBody); !body.isEmpty())
+            forgetCrimes(body.getCellRef().getRefNum());
         mBodies.remove(player.mBody);
         if (!player.mWelcomed)
             return;
@@ -3098,9 +3119,128 @@ namespace OMWServer
         return false;
     }
 
-    void NetServer::endArrest(Player& player)
+    void NetServer::sentenceToJail(const MWWorld::Ptr& body)
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (mBodies.find(player.mBody) != body)
+                continue;
+            MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
+            const int bounty = stats.getBounty();
+            stats.setBounty(0);
+            MWBase::World& world = *MWBase::Environment::get().getWorld();
+            world.getPlayer().recordCrimeId(body);
+            world.confiscateStolenItems(body);
+            static const int daysMod = MWBase::Environment::get()
+                                           .getESMStore()
+                                           ->get<ESM::GameSetting>()
+                                           .find("iDaysinPrisonMod")
+                                           ->mValue.getInteger();
+            player.mJailDays = std::max(1, bounty / std::max(1, daysMod));
+            Log(Debug::Info) << "Crime: " << player.mName << " goes to jail for " << player.mJailDays
+                             << " days (bounty " << bounty << ")";
+            return;
+        }
+    }
+
+    void NetServer::serveSentence(Net::ConnectionId connection, Player& player)
+    {
+        const int days = player.mJailDays;
+        player.mJailDays = 0;
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || days <= 0)
+            return;
+        // As vanilla jail (playerskillhandlers.lua): Security and Sneak rise, others fall, one a day.
+        // World time doesn't pass; it's shared.
+        MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
+        Protocol::JailSentence sentence;
+        sentence.mDays = static_cast<std::uint16_t>(std::min(days, 0xffff));
+        auto& prng = MWBase::Environment::get().getWorld()->getPrng();
+        for (int day = 0; day < days; ++day)
+        {
+            const int index = Misc::Rng::rollDice(ESM::Skill::Length, prng);
+            const ESM::RefId skill = ESM::Skill::indexToRefId(index);
+            const bool rises = skill == ESM::Skill::Security || skill == ESM::Skill::Sneak;
+            MWMechanics::SkillValue& value = stats.getSkill(skill);
+            const float base = value.getBase();
+            if ((rises && base >= 100) || (!rises && base <= 0))
+                continue;
+            value.setBase(base + (rises ? 1.f : -1.f));
+            sentence.mSkills.push_back({ static_cast<std::uint8_t>(index),
+                static_cast<std::int32_t>(value.getBase()), static_cast<std::int8_t>(rises ? 1 : -1) });
+        }
+        std::string changed;
+        for (const auto& skill : sentence.mSkills)
+            changed += std::string(changed.empty() ? "" : ", ") + ESM::Skill::indexToRefId(skill.mSkill).toDebugString()
+                + (skill.mChange > 0 ? " +1" : " -1");
+        Log(Debug::Info) << "Crime: " << player.mName << " serves " << days << " days in jail"
+                         << (changed.empty() ? std::string() : "; " + changed);
+        send(connection, sentence, Net::Delivery::Reliable);
+        // The client fades out first; then the body moves.
+        player.mJailAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+    }
+
+    void NetServer::moveToPrisons()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mJailAt || now < *player.mJailAt)
+                continue;
+            player.mJailAt.reset();
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty())
+                continue;
+            const MWWorld::ConstPtr marker = world.getClosestMarker(body, ESM::RefId::stringRefId("prisonmarker"));
+            if (marker.isEmpty())
+            {
+                Log(Debug::Warning) << "Crime: no prison marker for " << player.mName << "; released in place";
+                continue;
+            }
+            MWWorld::ActionTeleport(marker.mCell->getCell()->getId(), marker.getRefData().getPosition(), false)
+                .execute(body);
+            Log(Debug::Info) << "Crime: " << player.mName << " released from jail at " << marker.mCell->getCell()->getId();
+        }
+    }
+
+    void NetServer::keepCrimes(Player& player, const MWWorld::Ptr& body)
+    {
+        if (!player.mStory)
+            return;
+        const ESM::RefNum refNum = body.getCellRef().getRefNum();
+        std::set<int>& crimes = player.mStory->crimes();
+        crimes.clear();
+        for (const auto& [id, offender] : MWBase::Environment::get().getWorld()->getPlayer().crimeOffenders())
+            if (offender == refNum)
+                crimes.insert(id);
+        MWBase::Environment::get().getMechanicsManager()->writeStolenItems(refNum, player.mStory->stolenItems());
+    }
+
+    void NetServer::restoreCrimes(Player& player, const MWWorld::Ptr& body)
+    {
+        if (!player.mStory)
+            return;
+        const ESM::RefNum refNum = body.getCellRef().getRefNum();
+        MWWorld::Player& crimes = MWBase::Environment::get().getWorld()->getPlayer();
+        for (const int id : player.mStory->crimes())
+            if (!crimes.paidCrimes().contains(id))
+                crimes.crimeOffenders()[id] = refNum;
+        MWBase::Environment::get().getMechanicsManager()->readStolenItems(refNum, player.mStory->stolenItems());
+    }
+
+    void NetServer::forgetCrimes(const ESM::RefNum& body)
+    {
+        std::map<int, ESM::RefNum>& offenders = MWBase::Environment::get().getWorld()->getPlayer().crimeOffenders();
+        std::erase_if(offenders, [&](const auto& crime) { return crime.second == body; });
+        MWBase::Environment::get().getMechanicsManager()->readStolenItems(body, ESM::StolenItems());
+    }
+
+    void NetServer::endArrest(Net::ConnectionId connection, Player& player)
     {
         player.mArrestedBy.reset();
+        if (player.mJailDays > 0)
+            serveSentence(connection, player);
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         if (body.isEmpty() || body.getClass().getNpcStats(body).getBounty() <= 0)
             return; // paid or served
@@ -3153,7 +3293,7 @@ namespace OMWServer
                     Net::Delivery::Reliable);
                 player.mTalkingTo.reset();
             }
-            endArrest(player);
+            endArrest(connection, player);
         }
     }
 
@@ -3384,6 +3524,7 @@ namespace OMWServer
 
     void NetServer::respawnDead()
     {
+        moveToPrisons();
         const auto now = std::chrono::steady_clock::now();
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         for (auto& [connection, player] : mPlayers)

@@ -1,6 +1,7 @@
 #ifndef GAME_MWBASE_MECHANICSMANAGER_H
 #define GAME_MWBASE_MECHANICSMANAGER_H
 
+#include <components/esm3/refnum.hpp>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -26,6 +27,7 @@ namespace ESM
     class RefId;
     class ESMReader;
     class ESMWriter;
+    struct StolenItems;
 }
 
 namespace MWMechanics
@@ -288,6 +290,10 @@ namespace MWBase
 
         /// Has the player stolen this item from the given owner?
         virtual bool isItemStolenFrom(const ESM::RefId& itemid, const MWWorld::Ptr& ptr) = 0;
+
+        /// Multiplayer: a remote player's stolen goods; an empty record clears them
+        virtual void writeStolenItems(const ESM::RefNum& player, ESM::StolenItems& items) const = 0;
+        virtual void readStolenItems(const ESM::RefNum& player, const ESM::StolenItems& items) = 0;
 
         virtual bool isBoundItem(const MWWorld::Ptr& item) = 0;
         virtual bool isAllowedToUse(const MWWorld::Ptr& ptr, const MWWorld::Ptr& target, MWWorld::Ptr& victim) = 0;

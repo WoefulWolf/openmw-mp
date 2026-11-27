@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 31;
+    constexpr std::uint16_t protocolVersion = 32;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -374,6 +374,19 @@ namespace Multiplayer::Protocol
         std::vector<Actor> mActors; // Friendly actors, shown on their bodies
     };
 
+    /// The client fades out, the server moves the body to prison, then the client fades back in
+    struct JailSentence
+    {
+        std::uint16_t mDays = 1;
+        struct Skill
+        {
+            std::uint8_t mSkill = 0; // ESM::Skill index
+            std::int32_t mValue = 0; // New base value
+            std::int8_t mChange = 0; // +1 or -1
+        };
+        std::vector<Skill> mSkills; // One per day served
+    };
+
     /// Sent when placed and for each cell coming into view. mRefNum is the server's.
     struct ObjectPlaced
     {
@@ -495,7 +508,7 @@ namespace Multiplayer::Protocol
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes>;
+        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

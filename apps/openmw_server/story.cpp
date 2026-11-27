@@ -57,6 +57,9 @@ namespace OMWServer
         constexpr std::uint32_t recordObjectCopy = ESM::fourCC("MPOC");
         // Actor and count
         constexpr std::uint32_t recordDeathCount = ESM::fourCC("MPDC");
+        constexpr std::uint32_t recordCrimes = ESM::fourCC("MPCR");
+        // As vanilla saves the player's
+        constexpr std::uint32_t recordStolenItems = ESM::fourCC("MPST");
 
         // A nested scope would restore the wrong state
         bool sInScope = false;
@@ -141,6 +144,19 @@ namespace OMWServer
             writer.writeHNT("COUN", static_cast<std::int32_t>(count));
             writer.endRecord(recordDeathCount);
         }
+        if (!mCrimes.empty())
+        {
+            writer.startRecord(recordCrimes);
+            for (const int id : mCrimes)
+                writer.writeHNT("CRID", static_cast<std::int32_t>(id));
+            writer.endRecord(recordCrimes);
+        }
+        if (!mStolenItems.mStolenItems.empty())
+        {
+            writer.startRecord(recordStolenItems);
+            mStolenItems.write(writer);
+            writer.endRecord(recordStolenItems);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -208,6 +224,17 @@ namespace OMWServer
                 mDeathCounts[actor] = count;
                 break;
             }
+            case recordCrimes:
+                while (reader.isNextSub("CRID"))
+                {
+                    std::int32_t id = 0;
+                    reader.getHT(id);
+                    mCrimes.insert(id);
+                }
+                break;
+            case recordStolenItems:
+                mStolenItems.load(reader);
+                break;
             case recordQuestCopy:
             {
                 ESM::RefNum refNum = reader.getFormId(true, "FRMR");

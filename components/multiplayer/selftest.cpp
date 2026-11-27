@@ -278,6 +278,16 @@ namespace
                 && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse" && decodedTimes.mActors.size() == 1
                 && decodedTimes.mActors[0].mRefNum.mIndex == 128964 && decodedTimes.mActors[0].mSeconds == 900,
             "reset times round trip");
+
+        Protocol::JailSentence jail;
+        jail.mDays = 3;
+        jail.mSkills.push_back({ 18, 31, 1 });
+        jail.mSkills.push_back({ 4, 44, -1 });
+        const auto decodedJail
+            = std::get<Protocol::JailSentence>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(jail))));
+        check(decodedJail.mDays == 3 && decodedJail.mSkills.size() == 2 && decodedJail.mSkills[0].mSkill == 18
+                && decodedJail.mSkills[1].mValue == 44 && decodedJail.mSkills[1].mChange == -1,
+            "jail sentence round trip");
     }
 
     void testRejects()

@@ -429,6 +429,43 @@ namespace MWWorld
         return mPaidCrimeId;
     }
 
+    int Player::getNewCrimeId(const MWWorld::Ptr& offender)
+    {
+        const int id = getNewCrimeId();
+        if (!offender.isEmpty() && MWBase::Environment::get().getWorld()->isRemotePlayer(offender))
+            mCrimeOffenders[id] = offender.getCellRef().getRefNum();
+        return id;
+    }
+
+    void Player::recordCrimeId(const MWWorld::Ptr& offender)
+    {
+        if (offender.isEmpty() || !MWBase::Environment::get().getWorld()->isRemotePlayer(offender))
+        {
+            recordCrimeId();
+            return;
+        }
+        const ESM::RefNum refNum = offender.getCellRef().getRefNum();
+        for (auto it = mCrimeOffenders.begin(); it != mCrimeOffenders.end();)
+        {
+            if (it->second == refNum)
+            {
+                mPaidCrimes.insert(it->first);
+                it = mCrimeOffenders.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+
+    bool Player::isCrimePaid(int id) const
+    {
+        if (mPaidCrimes.contains(id))
+            return true;
+        if (mCrimeOffenders.contains(id))
+            return false;
+        return id <= mPaidCrimeId;
+    }
+
     void Player::setPreviousItem(const ESM::RefId& boundItemId, const ESM::RefId& previousItemId)
     {
         mPreviousItems[boundItemId] = previousItemId;

@@ -1393,7 +1393,7 @@ namespace MWScript
                 player.getClass().getNpcStats(player).setBounty(0);
                 MWBase::World* world = MWBase::Environment::get().getWorld();
                 world->confiscateStolenItems(player);
-                world->getPlayer().recordCrimeId();
+                world->getPlayer().recordCrimeId(player);
                 world->getPlayer().setDrawState(MWMechanics::DrawState::Nothing);
             }
         };
@@ -1405,7 +1405,7 @@ namespace MWScript
             {
                 MWWorld::Ptr player = MWMechanics::getPlayer();
                 player.getClass().getNpcStats(player).setBounty(0);
-                MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId();
+                MWBase::Environment::get().getWorld()->getPlayer().recordCrimeId(player);
             }
         };
 
