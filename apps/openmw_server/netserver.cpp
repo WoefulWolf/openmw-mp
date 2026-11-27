@@ -1244,7 +1244,7 @@ namespace OMWServer
             }
             Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
             // Reset times for door tooltips
-            if (!mSentResetTimes.empty())
+            if (!mSentResetTimes.empty() || !mSentFriendlyTimes.empty())
                 send(connection, resetTimes(), Net::Delivery::Reliable);
             if (player.mStory)
             {
@@ -2528,9 +2528,11 @@ namespace OMWServer
             loaded.insert(cell->getCell()->getId());
         const auto nowReal = Respawns::Clock::now();
         std::erase_if(times, [&](const auto& entry) { return entry.second <= nowReal && !loaded.contains(entry.first); });
-        if (times != mSentResetTimes)
+        std::map<ESM::RefNum, Respawns::Clock::time_point> friendly = mRespawns.friendlyTimes();
+        if (times != mSentResetTimes || friendly != mSentFriendlyTimes)
         {
             mSentResetTimes = std::move(times);
+            mSentFriendlyTimes = std::move(friendly);
             const Protocol::ResetTimes message = resetTimes();
             for (const auto& [connection, player] : mPlayers)
                 if (player.mWelcomed)
@@ -2548,6 +2550,14 @@ namespace OMWServer
                 break;
             const auto left = std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
             message.mCells.push_back({ cell.serializeText(), static_cast<std::uint32_t>(std::max<long long>(0, left)) });
+        }
+        for (const auto& [refNum, due] : mSentFriendlyTimes)
+        {
+            if (message.mActors.size() >= Protocol::maxRemovedObjects)
+                break;
+            const auto left = std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
+            message.mActors.push_back(
+                { { refNum.mIndex, refNum.mContentFile }, static_cast<std::uint32_t>(std::max<long long>(0, left)) });
         }
         return message;
     }

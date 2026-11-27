@@ -271,10 +271,12 @@ namespace
         Protocol::ResetTimes times;
         times.mCells.push_back({ "#-2 -9", 3600 });
         times.mCells.push_back({ "Seyda Neen, Arrille's Tradehouse", 0 });
+        times.mActors.push_back({ { 128964, 1 }, 900 });
         const auto decodedTimes
             = std::get<Protocol::ResetTimes>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(times))));
         check(decodedTimes.mCells.size() == 2 && decodedTimes.mCells[0].mSeconds == 3600
-                && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse",
+                && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse" && decodedTimes.mActors.size() == 1
+                && decodedTimes.mActors[0].mRefNum.mIndex == 128964 && decodedTimes.mActors[0].mSeconds == 900,
             "reset times round trip");
     }
 

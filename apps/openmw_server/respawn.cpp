@@ -130,6 +130,8 @@ namespace OMWServer
         it->second.mDue = std::max(it->second.mDue, due);
         it->second.mKinds |= kind;
         it->second.mInFront = it->second.mInFront && inFront;
+        if (kind == Kind_Actor && isFriendly(ptr))
+            it->second.mFriendly = true;
         mChanged = true;
         // A friendly actor's goods come back later
         if (kind == Kind_Actor && isFriendly(ptr))
@@ -391,12 +393,21 @@ namespace OMWServer
         std::map<ESM::RefId, Clock::time_point> times;
         for (const auto& [refNum, pending] : mPending)
         {
-            if (pending.mCell.empty())
+            if (pending.mCell.empty() || pending.mFriendly)
                 continue;
             const auto [it, added] = times.try_emplace(pending.mCell, pending.mDue);
             if (!added)
                 it->second = std::max(it->second, pending.mDue);
         }
+        return times;
+    }
+
+    std::map<ESM::RefNum, Respawns::Clock::time_point> Respawns::friendlyTimes() const
+    {
+        std::map<ESM::RefNum, Clock::time_point> times;
+        for (const auto& [refNum, pending] : mPending)
+            if (pending.mFriendly)
+                times.emplace(refNum, pending.mDue);
         return times;
     }
 
@@ -530,7 +541,8 @@ namespace OMWServer
         };
 
         constexpr std::uint32_t formatWithoutCells = 0x32505352; // "RSP2"
-        constexpr std::uint32_t format = 0x33505352; // "RSP3", adds cells
+        constexpr std::uint32_t formatWithoutFriendly = 0x33505352; // "RSP3", adds cells
+        constexpr std::uint32_t format = 0x34505352; // "RSP4", adds friendly actors
 
         void putString(std::vector<std::byte>& data, const std::string& text)
         {
@@ -552,6 +564,7 @@ namespace OMWServer
             put(data, pending.mKinds, 1);
             put(data, pending.mInFront ? 1 : 0, 1);
             putString(data, pending.mCell.serializeText());
+            put(data, pending.mFriendly ? 1 : 0, 1);
         }
         put(data, mGoods.size(), 4);
         for (const auto& [refNum, goods] : mGoods)
@@ -579,7 +592,7 @@ namespace OMWServer
         if (!r.has(8))
             return;
         const std::uint64_t stored = r.get(4);
-        if (stored != format && stored != formatWithoutCells)
+        if (stored != format && stored != formatWithoutFriendly && stored != formatWithoutCells)
             return; // older format: drop the waits, objects reset at their next change
         for (std::uint64_t n = r.get(4); n > 0 && r.has(18); --n)
         {
@@ -588,7 +601,7 @@ namespace OMWServer
             pending.mDue = r.time();
             pending.mKinds = static_cast<std::uint8_t>(r.get(1));
             pending.mInFront = r.get(1) != 0;
-            if (stored == format && r.has(2))
+            if (stored != formatWithoutCells && r.has(2))
             {
                 const std::size_t length = static_cast<std::size_t>(r.get(2));
                 if (!r.has(length))
@@ -598,6 +611,8 @@ namespace OMWServer
                     c = static_cast<char>(r.get(1));
                 pending.mCell = ESM::RefId::deserializeText(id);
             }
+            if (stored == format && r.has(1))
+                pending.mFriendly = r.get(1) != 0;
             mPending[refNum] = pending;
         }
         if (!r.has(4))

@@ -69,8 +69,8 @@ namespace OMWMp
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
         void updateFades();
-        /// Respawn line for a door tooltip
-        std::string resetLine(const MWWorld::ConstPtr& door) const;
+        /// Respawn line for a door or friendly body tooltip
+        std::string respawnLine(const MWWorld::ConstPtr& object) const;
         void applyPhase();
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
         std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
@@ -152,6 +152,7 @@ namespace OMWMp
         std::map<std::uint64_t, double> mFading; // respawned objects fading in, since when
         // Cell -> when its respawns are due, or 0 while it waits for the cell to empty
         std::map<std::string, double> mResetTimes;
+        std::map<std::uint64_t, double> mFriendlyTimes; // dead friendly actors: respawn time, or 0
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;
         std::map<std::uint64_t, std::uint64_t> mLocalToServer;

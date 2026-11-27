@@ -522,6 +522,13 @@ namespace Multiplayer::Protocol
                     w.writeString(cell.mCell);
                     w.write(cell.mSeconds);
                 }
+                w.write(static_cast<std::uint16_t>(m.mActors.size()));
+                for (const ResetTimes::Actor& actor : m.mActors)
+                {
+                    w.write(actor.mRefNum.mIndex);
+                    w.write(actor.mRefNum.mContentFile);
+                    w.write(actor.mSeconds);
+                }
             }
 
             void operator()(const ObjectsRestored& m) const
@@ -569,8 +576,8 @@ namespace Multiplayer::Protocol
         }
         if (const auto* times = std::get_if<ResetTimes>(&message))
         {
-            if (times->mCells.size() > maxRemovedObjects)
-                throw std::length_error("too many cells for one message");
+            if (times->mCells.size() > maxRemovedObjects || times->mActors.size() > maxRemovedObjects)
+                throw std::length_error("too many cells or actors for one message");
             for (const ResetTimes::Cell& cell : times->mCells)
                 if (cell.mCell.size() > maxRecordIdLength)
                     throw std::length_error("cell id too long for the wire format");
@@ -1099,6 +1106,13 @@ namespace Multiplayer::Protocol
                 {
                     cell.mCell = r.readString(maxRecordIdLength);
                     cell.mSeconds = r.read<std::uint32_t>();
+                }
+                m.mActors.resize(r.readCount(maxRemovedObjects));
+                for (ResetTimes::Actor& actor : m.mActors)
+                {
+                    actor.mRefNum.mIndex = r.read<std::uint32_t>();
+                    actor.mRefNum.mContentFile = r.read<std::int32_t>();
+                    actor.mSeconds = r.read<std::uint32_t>();
                 }
                 result = std::move(m);
                 break;

@@ -281,6 +281,21 @@ namespace MWWorld
         throw std::runtime_error("class does not have any inventory icon");
     }
 
+    namespace
+    {
+        std::function<std::string(const ConstPtr&)> sToolTipExtra;
+    }
+
+    void Class::setToolTipExtra(std::function<std::string(const ConstPtr&)> extra)
+    {
+        sToolTipExtra = std::move(extra);
+    }
+
+    std::string Class::getToolTipExtra(const ConstPtr& ptr)
+    {
+        return sToolTipExtra ? sToolTipExtra(ptr) : std::string();
+    }
+
     MWGui::ToolTipInfo Class::getToolTipInfo(const ConstPtr& ptr, int count) const
     {
         throw std::runtime_error("class does not have a tool tip");

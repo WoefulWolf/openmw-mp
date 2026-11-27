@@ -69,8 +69,10 @@ namespace OMWServer
 
         std::size_t pendingCount() const { return mPending.size(); }
 
-        /// When each cell is fully reset
+        /// When each cell is fully reset. Friendly actors show their timer on their bodies instead.
         std::map<ESM::RefId, Clock::time_point> resetTimes() const;
+
+        std::map<ESM::RefNum, Clock::time_point> friendlyTimes() const;
 
         bool takeChanged() { return std::exchange(mChanged, false); }
 
@@ -92,6 +94,7 @@ namespace OMWServer
             std::uint8_t mKinds = 0;
             bool mInFront = true; // may come back in view
             ESM::RefId mCell; // where it changed; a body lies where it died
+            bool mFriendly = false;
         };
 
         // What a friendly actor carried, not wore. Given back later.

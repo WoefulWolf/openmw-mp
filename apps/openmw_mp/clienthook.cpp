@@ -184,17 +184,40 @@ namespace OMWMp
         , mLogin(std::move(login))
         , mContentFiles(std::move(contentFiles))
     {
-        MWClass::Door::setToolTipExtra([this](const MWWorld::ConstPtr& door) { return resetLine(door); });
+        MWWorld::Class::setToolTipExtra([this](const MWWorld::ConstPtr& object) { return respawnLine(object); });
     }
 
     ClientHook::~ClientHook()
     {
-        MWClass::Door::setToolTipExtra({});
+        MWWorld::Class::setToolTipExtra({});
     }
 
-    std::string ClientHook::resetLine(const MWWorld::ConstPtr& door) const
+    std::string ClientHook::respawnLine(const MWWorld::ConstPtr& object) const
     {
-        if (!door.getCellRef().getTeleport() || mResetTimes.empty())
+        // Greyed so it reads as a note, not part of the object
+        const auto line = [](const std::string& text) { return "#{fontcolourhtml=disabled}" + text; };
+        const auto inTime = [&](double due) -> std::string {
+            if (due == 0.0)
+                return {};
+            const double left = due - now();
+            if (left < 60) // or just due; the server says next whether it waits
+                return line("Respawns in less than a minute");
+            const int minutes = static_cast<int>(std::ceil(left / 60));
+            return line("Respawns in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes"));
+        };
+        if (object.getClass().isActor())
+        {
+            const ESM::RefNum refNum = object.getCellRef().getRefNum();
+            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+            if (actor.isEmpty() || !actor.getClass().getCreatureStats(actor).isDead())
+                return {};
+            const auto found = mFriendlyTimes.find(key(Protocol::RefNum{ refNum.mIndex, refNum.mContentFile }));
+            if (found == mFriendlyTimes.end())
+                return {};
+            return found->second == 0.0 ? line("Respawns soon") : inTime(found->second);
+        }
+        const MWWorld::ConstPtr& door = object;
+        if (!door.getClass().isDoor() || !door.getCellRef().getTeleport() || mResetTimes.empty())
             return {};
         // An interior by name, or the exterior cell of the destination
         ESM::RefId cell = door.getCellRef().getDestCell();
@@ -210,12 +233,8 @@ namespace OMWMp
             return {};
         // "Respawns", not "resets": player drops stay
         if (found->second == 0.0)
-            return "Respawns when everyone leaves";
-        const double left = found->second - now();
-        if (left < 60)
-            return "Respawns in less than a minute";
-        const int minutes = static_cast<int>(std::ceil(left / 60));
-        return "Respawns in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+            return line("Respawns when everyone leaves");
+        return inTime(found->second);
     }
 
     bool ClientHook::startGame()
@@ -437,6 +456,9 @@ namespace OMWMp
             const double at = now();
             for (const Protocol::ResetTimes::Cell& cell : times->mCells)
                 mResetTimes[cell.mCell] = cell.mSeconds == 0 ? 0.0 : at + cell.mSeconds;
+            mFriendlyTimes.clear();
+            for (const Protocol::ResetTimes::Actor& actor : times->mActors)
+                mFriendlyTimes[key(actor.mRefNum)] = actor.mSeconds == 0 ? 0.0 : at + actor.mSeconds;
         }
         else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
         {

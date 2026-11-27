@@ -362,6 +362,8 @@ int main(int argc, char** argv)
                 {
                     for (const Protocol::ResetTimes::Cell& cell : times->mCells)
                         std::printf("%s: RESET %s in %u s\n", name.c_str(), cell.mCell.c_str(), cell.mSeconds);
+                    for (const Protocol::ResetTimes::Actor& actor : times->mActors)
+                        std::printf("%s: RESET actor %u in %u s\n", name.c_str(), actor.mRefNum.mIndex, actor.mSeconds);
                 }
                 else if (const auto* locks = std::get_if<Protocol::LockStates>(&message))
                 {

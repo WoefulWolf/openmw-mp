@@ -560,6 +560,8 @@ namespace MWClass
 
         if (MWBase::Environment::get().getWindowManager()->getFullHelp())
             info.extra += MWGui::ToolTips::getMiscString(ref->mBase->mScript.getRefIdString(), "Script");
+        if (const std::string extra = getToolTipExtra(ptr); !extra.empty())
+            info.text = "\n" + extra;
 
         return info;
     }

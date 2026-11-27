@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 28;
+    constexpr std::uint16_t protocolVersion = 29;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -364,7 +364,13 @@ namespace Multiplayer::Protocol
             std::string mCell; // ESM::RefId text
             std::uint32_t mSeconds = 0; // Until the last of it is due; 0: due once everyone leaves
         };
-        std::vector<Cell> mCells;
+        std::vector<Cell> mCells; // Shown on the doors that lead there
+        struct Actor
+        {
+            RefNum mRefNum;
+            std::uint32_t mSeconds = 0; // 0: due once its body is free
+        };
+        std::vector<Actor> mActors; // Friendly actors, shown on their bodies
     };
 
     /// Sent when placed and for each cell coming into view. mRefNum is the server's.

@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -109,6 +110,10 @@ namespace MWWorld
         ///< @return true if this object has a tooltip when focused (default implementation: true)
 
         virtual MWGui::ToolTipInfo getToolTipInfo(const ConstPtr& ptr, int count) const;
+
+        /// Multiplayer: an extra tooltip line for doors and actors
+        static void setToolTipExtra(std::function<std::string(const ConstPtr&)> extra);
+        static std::string getToolTipExtra(const ConstPtr& ptr);
         ///< @return the content of the tool tip to be displayed. raises exception if the object has no tooltip.
 
         virtual bool showsInInventory(const ConstPtr& ptr) const;

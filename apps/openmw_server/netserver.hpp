@@ -399,6 +399,7 @@ namespace OMWServer
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;
         std::map<ESM::RefId, Respawns::Clock::time_point> mSentResetTimes; // as last sent
+        std::map<ESM::RefNum, Respawns::Clock::time_point> mSentFriendlyTimes;
         std::vector<PendingRemoval> mPendingRemovals;
     };
 }
