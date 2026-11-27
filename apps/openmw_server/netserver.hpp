@@ -273,6 +273,14 @@ namespace OMWServer
         // Its phase, else the world as it was
         bool visibleFor(const Player& player, const MWWorld::Ptr& object) const;
         std::vector<MWWorld::Ptr> foesOf(const MWWorld::Ptr& body) const;
+        // Nearest temple or shrine marker, or outside its town if wanted
+        struct WakePlace
+        {
+            MWWorld::ConstPtr mMarker; // empty: wakes where it fell
+            bool mOutside = false;
+            std::string mTown;
+        };
+        WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;
         std::string describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();

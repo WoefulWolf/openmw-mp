@@ -2521,6 +2521,9 @@ namespace OMWServer
             if (lastCell != nullptr && ((lastCell != cell && !walkedOutside) || (position - player.mLastPosition).length() > 1024.f))
             {
                 ++player.mTeleports;
+                // Charge the next reports from here
+                player.mLastReported.reset();
+                player.mGroundZ.reset();
                 Log(Debug::Info) << "Network: " << player.mName << " teleported to " << cell->getCell()->getId();
             }
             player.mLastCell = body.getCell();
@@ -3597,6 +3600,46 @@ namespace OMWServer
         }
     }
 
+    NetServer::WakePlace NetServer::wakePlace(const Player& player, const MWWorld::Ptr& body) const
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
+        const osg::Vec3f from
+            = body.getCell()->isExterior() ? body.getRefData().getPosition().asVec3() : player.mLastExterior;
+        WakePlace wake;
+        float bestDistance = std::numeric_limits<float>::max();
+        for (const std::string_view id : { "templemarker", "divinemarker" })
+        {
+            const MWWorld::ConstPtr marker = world.getClosestMarker(body, ESM::RefId::stringRefId(id));
+            if (marker.isEmpty())
+                continue;
+            // A marker found inside, through doors, is nearer than any outside.
+            const float distance
+                = marker.mCell->isExterior() ? (marker.getRefData().getPosition().asVec3() - from).length() : 0.f;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                wake.mMarker = marker;
+            }
+        }
+        // Characters guards would arrest or attack on sight come back just outside town
+        static const int wantedBounty = MWBase::Environment::get()
+                                            .getESMStore()
+                                            ->get<ESM::GameSetting>()
+                                            .find("iCrimeThreshold")
+                                            ->mValue.getInteger();
+        const MWWorld::ConstPtr& best = wake.mMarker;
+        if (!best.isEmpty() && body.getClass().getNpcStats(body).getBounty() >= wantedBounty
+            && best.mCell->isExterior() && best.mCell->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId)
+        {
+            const ESM::Cell* town = MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(
+                best.mCell->getCell()->getGridX(), best.mCell->getCell()->getGridY());
+            wake.mOutside = true;
+            wake.mTown = town != nullptr && !town->mName.empty() ? town->mName : std::string("the town");
+        }
+        return wake;
+    }
+
     void NetServer::respawnDead()
     {
         moveToPrisons();
@@ -3637,6 +3680,13 @@ namespace OMWServer
                 player.mFoes.clear();
                 Log(Debug::Info) << "Network: " << player.mName << " died"
                                  << (foes.empty() ? std::string() : "; fighting them: " + foes);
+                // Decided as the respawn below decides it
+                const WakePlace wake = wakePlace(player, body);
+                player.mNotices.push_back(wake.mOutside
+                        ? "You have died. With a price on your head, you will wake in the wilds outside " + wake.mTown
+                            + "."
+                        : wake.mMarker.isEmpty() ? std::string("You have died. You will wake where you fell.")
+                                                 : std::string("You have died. You will wake at the nearest temple or shrine."));
                 continue;
             }
             if (now - *player.mDiedAt < respawnDelay)
@@ -3706,44 +3756,17 @@ namespace OMWServer
                 continue;
             }
 
-            // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
-            const osg::Vec3f from = body.getCell()->isExterior() ? position : player.mLastExterior;
-            MWWorld::ConstPtr best;
-            float bestDistance = std::numeric_limits<float>::max();
-            for (const std::string_view id : { "templemarker", "divinemarker" })
+            const WakePlace wake = wakePlace(player, body);
+            const MWWorld::ConstPtr& best = wake.mMarker;
+            if (wake.mOutside)
             {
-                const MWWorld::ConstPtr marker = world.getClosestMarker(body, ESM::RefId::stringRefId(id));
-                if (marker.isEmpty())
-                    continue;
-                // A marker found inside, through doors, is nearer than any outside.
-                const float distance = marker.mCell->isExterior()
-                    ? (marker.getRefData().getPosition().asVec3() - from).length()
-                    : 0.f;
-                if (distance < bestDistance)
-                {
-                    bestDistance = distance;
-                    best = marker;
-                }
-            }
-            // Characters guards would arrest or attack on sight come back just outside town
-            static const int wantedBounty = MWBase::Environment::get()
-                                                .getESMStore()
-                                                ->get<ESM::GameSetting>()
-                                                .find("iCrimeThreshold")
-                                                ->mValue.getInteger();
-            const int bounty = body.getClass().getNpcStats(body).getBounty();
-            if (!best.isEmpty() && bounty >= wantedBounty && best.mCell->isExterior()
-                && best.mCell->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId)
-            {
-                const osg::Vec3f marker = best.getRefData().getPosition().asVec3();
-                const ESM::Cell* town = MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(
-                    best.mCell->getCell()->getGridX(), best.mCell->getCell()->getGridY());
-                player.mRespawnOutside = Player::RespawnOutside{ marker,
-                    town != nullptr && !town->mName.empty() ? town->mName : std::string("the town"), now };
+                player.mRespawnOutside = Player::RespawnOutside{ best.getRefData().getPosition().asVec3(),
+                    wake.mTown, now };
                 MWWorld::ActionTeleport(best.mCell->getCell()->getId(), best.getRefData().getPosition(), false)
                     .execute(body);
-                Log(Debug::Info) << "Crime: " << player.mName << " died wanted (bounty " << bounty
-                                 << "); comes back outside " << player.mRespawnOutside->mTown;
+                Log(Debug::Info) << "Crime: " << player.mName << " died wanted (bounty "
+                                 << body.getClass().getNpcStats(body).getBounty() << "); comes back outside "
+                                 << wake.mTown;
                 continue;
             }
             MWBase::Environment::get().getMechanicsManager()->resurrect(body);

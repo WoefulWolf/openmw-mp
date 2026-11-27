@@ -720,11 +720,7 @@ namespace OMWMp
             Log(Debug::Info) << "Multiplayer: respawned";
         }
         else if (snapshot.mDead && !stats.isDead())
-        {
-            MWBase::Environment::get().getWindowManager()->messageBox(
-                "You have died. You will wake at the nearest temple or shrine.");
-            Log(Debug::Info) << "Multiplayer: died";
-        }
+            Log(Debug::Info) << "Multiplayer: died"; // the server says where it will wake
         // Once per hit, as vanilla does for the player
         const std::uint8_t started = snapshot.mReactions & ~mAppliedReactions;
         if (started & Protocol::Input::sHit)
