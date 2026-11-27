@@ -1180,6 +1180,11 @@ namespace MWMechanics
         const auto& playerStats = playerClass.getNpcStats(player);
         if (playerStats.isWerewolf())
             continue;
+        // Only within the actors processing range of that player
+        const float processingRange = static_cast<float>(Settings::game().mActorsProcessingRange);
+        if ((ptr.getRefData().getPosition().asVec3() - player.getRefData().getPosition().asVec3()).length2()
+            > processingRange * processingRange)
+            continue;
 
         if (actorClass.isClass(ptr, "Guard") && !creatureStats.getAiSequence().isInPursuit()
             && !creatureStats.getAiSequence().isInCombat()

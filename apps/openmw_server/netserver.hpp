@@ -191,6 +191,9 @@ namespace OMWServer
                 osg::Vec3f mMarker; // temple or shrine marker
                 std::string mTown;
                 std::chrono::steady_clock::time_point mSince;
+                bool mAimed = false; // guards counted, body on its way
+                std::optional<osg::Vec3f> mAim; // waits here for the cells to load; empty: at the marker
+                std::vector<osg::Vec3f> mGuards;
             };
             std::optional<RespawnOutside> mRespawnOutside; // wanted: dead at the marker until a spot is found
             std::set<std::uint64_t> mFoes; // as last logged
@@ -421,8 +424,15 @@ namespace OMWServer
         void serveSentence(Multiplayer::Net::ConnectionId connection, Player& player);
         /// Once the screen is dark
         void moveToPrisons();
-        /// Nearest dry, level wilderness spot out of the guards' reach. Empty while loading (ready false)
-        std::optional<ESM::Position> spotOutsideTown(const osg::Vec3f& marker, bool& ready) const;
+        /// Nearest dry, level wilderness spot out of the guards' sight, else the farthest.
+        /// nearestGuard: distance to the nearest guard
+        std::optional<ESM::Position> spotOutsideTown(const Player::RespawnOutside& respawn, const osg::Vec3f& around,
+            float& nearestGuard) const;
+        /// From content data only, since the cells there may not be loaded
+        std::optional<osg::Vec3f> aimOutsideTown(const Player::RespawnOutside& respawn) const;
+        /// All cells around the point are loaded
+        bool cellsReadyAround(const osg::Vec3f& at) const;
+        std::vector<osg::Vec3f> activeGuards() const;
         /// Crimes and stolen goods go into the story to save and back onto each new body
         void keepCrimes(Player& player, const MWWorld::Ptr& body);
         void restoreCrimes(Player& player, const MWWorld::Ptr& body);
