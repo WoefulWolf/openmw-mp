@@ -211,6 +211,14 @@ namespace OMWServer
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
+            // Until the body arrives; a trapdoor moves it too little to notice otherwise
+            struct DoorTeleport
+            {
+                ESM::RefId mCell;
+                osg::Vec3f mTo;
+                int mTicksLeft;
+            };
+            std::optional<DoorTeleport> mDoorTeleport;
             std::string mAccountKey; // lower case
             std::optional<Login> mLogin;
             std::uint64_t mWaitCommit = 0; // account records that must be on disk before replying

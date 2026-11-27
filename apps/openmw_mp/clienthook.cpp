@@ -1669,7 +1669,15 @@ namespace OMWMp
             stats.setDrawState(stance);
         if (!status.mSpell.empty())
             stats.getSpells().setSelectedSpell(ESM::RefId::deserializeText(status.mSpell));
-        stats.setAttackingOrSpell((status.mFlags & A::sAttack) != 0);
+        // Start the server's cast once its hands are ready; only the caster's side shows
+        if ((status.mFlags & A::sCasting) == 0)
+            status.mCastPending = false;
+        else if ((status.mAppliedFlags & A::sCasting) == 0)
+            status.mCastPending = true;
+        if (status.mCastPending && MWBase::Environment::get().getMechanicsManager()->isCastingSpell(actor))
+            status.mCastPending = false;
+        stats.setAttackingOrSpell((status.mFlags & A::sAttack) != 0
+            || (status.mCastPending && stance == MWMechanics::DrawState::Spell));
 
         // Once per hit
         const std::uint8_t started = status.mFlags & ~status.mAppliedFlags;

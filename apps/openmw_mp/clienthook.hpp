@@ -143,6 +143,7 @@ namespace OMWMp
             std::uint8_t mIdle = 0; // what the server's actor plays
             std::uint8_t mAppliedIdle = 0; // last started here
             bool mAnimated = false; // animated since it came into view
+            bool mCastPending = false; // started on the server, not here yet
         };
         std::map<std::uint64_t, ActorStatus> mActorStatus;
         // For actors in cells not loaded yet, by server RefNum

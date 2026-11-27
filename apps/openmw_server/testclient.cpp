@@ -83,6 +83,7 @@ int main(int argc, char** argv)
     std::size_t watchSeen = 0;
     bool watchInView = false;
     std::optional<Protocol::Vec3> watchLast; // where the watched actor was last seen
+    std::map<std::uint64_t, bool> castingActors; // whether each actor in view was casting at the last snapshot
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
     bool juggler = false; // stand still, drop unequipped items and pick up others' drops
@@ -768,6 +769,16 @@ int main(int argc, char** argv)
                             std::printf("%s: WATCH actor %u %s\n", name.c_str(), watchActor,
                                 seen ? "comes into view" : "leaves view");
                         watchInView = seen;
+                    }
+                    // Each cast an actor starts, as clients start it.
+                    for (const Protocol::ActorState& a : s->mActors)
+                    {
+                        const std::uint64_t actorKey = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a.mRefNum.mContentFile)) << 32) | a.mRefNum.mIndex;
+                        const bool casting = (a.mFlags & Protocol::ActorState::sCasting) != 0;
+                        if (casting && !castingActors[actorKey])
+                            std::printf("%s: CAST actor %u:%d starts casting %s (stance %u)\n", name.c_str(),
+                                a.mRefNum.mIndex, a.mRefNum.mContentFile, a.mSpell.c_str(), a.mStance);
+                        castingActors[actorKey] = casting;
                     }
                     for (const Protocol::PlayerState& other : s->mPlayers)
                     {

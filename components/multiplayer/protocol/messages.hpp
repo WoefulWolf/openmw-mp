@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 32;
+    constexpr std::uint16_t protocolVersion = 33;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -296,6 +296,8 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sAttack = 1 << 3; // Swinging or casting
         static constexpr std::uint8_t sHit = 1 << 4; // Recoiling
         static constexpr std::uint8_t sKnockdown = 1 << 5;
+        // The engine clears sAttack the frame a cast starts, so casts need their own flag
+        static constexpr std::uint8_t sCasting = 1 << 6;
     };
 
     struct DynamicStats

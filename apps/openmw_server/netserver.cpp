@@ -161,6 +161,8 @@ namespace OMWServer
                 flags |= A::sHit;
             if (stats.getKnockedDown())
                 flags |= A::sKnockdown;
+            if (MWBase::Environment::get().getMechanicsManager()->isCastingSpell(actor))
+                flags |= A::sCasting;
             return flags;
         }
 
@@ -1392,6 +1394,9 @@ namespace OMWServer
         }
         Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
         player.mTouchedCells.insert(target.getCell());
+        if (door && target.getCellRef().getTeleport())
+            player.mDoorTeleport = Player::DoorTeleport{ target.getCellRef().getDestCell(),
+                target.getCellRef().getDoorDest().asVec3(), 30 };
         mActivations[refKey(target.getCellRef().getRefNum())] = { player.mId, 60 };
         if (target.getType() == ESM::Book::sRecordId)
         {
@@ -2518,7 +2523,20 @@ namespace OMWServer
             const MWWorld::CellStore* cell = body.getCell();
             const bool walkedOutside = lastCell != nullptr && lastCell->isExterior() && cell->isExterior()
                 && lastCell->getCell()->getWorldSpace() == cell->getCell()->getWorldSpace();
-            if (lastCell != nullptr && ((lastCell != cell && !walkedOutside) || (position - player.mLastPosition).length() > 1024.f))
+            // Arriving through a door is a teleport, however short
+            bool throughDoor = false;
+            if (player.mDoorTeleport)
+            {
+                const Player::DoorTeleport& through = *player.mDoorTeleport;
+                throughDoor = (position - player.mLastPosition).length() > 1.f
+                    && (position - through.mTo).length() < 128.f
+                    && cell->getCell()->getId() == through.mCell;
+                if (throughDoor || --player.mDoorTeleport->mTicksLeft <= 0)
+                    player.mDoorTeleport.reset();
+            }
+            if (lastCell != nullptr
+                && ((lastCell != cell && !walkedOutside) || (position - player.mLastPosition).length() > 1024.f
+                    || throughDoor))
             {
                 ++player.mTeleports;
                 // Charge the next reports from here
