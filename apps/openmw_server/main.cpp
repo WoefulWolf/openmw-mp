@@ -52,6 +52,9 @@ namespace
             "headless check: a test body at this town takes the nearest item")(
             "spawn-towns", bpo::value<std::string>()->default_value(""),
             "comma-separated towns: new characters start in each in turn instead of at --spawn")(
+            "chase-evade", bpo::value<bool>()->implicit_value(true)->default_value(true),
+            "an actor that gives up a chase heals and cannot be hurt until it is back; a fleeing one is not limited "
+            "(0 to turn off)")(
             "test-console", bpo::value<bool>()->implicit_value(true)->default_value(false),
             "headless tests: test clients may run console lines as their own characters (never on a public server)")(
             "respawn-minute", bpo::value<double>()->default_value(60.0),
@@ -156,6 +159,7 @@ namespace
         options.mLingerSeconds = variables["linger"].as<float>();
         options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
         options.mTestConsole = variables["test-console"].as<bool>();
+        options.mChaseEvade = variables["chase-evade"].as<bool>();
         options.mRespawnMinuteSeconds = variables["respawn-minute"].as<double>();
         for (const std::string& test : variables["story-test"].as<std::vector<std::string>>())
         {

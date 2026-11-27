@@ -548,6 +548,7 @@ namespace OMWServer
             Log(Debug::Info) << "Storage: characters are saved in " << database;
             settings.mStoryTest = mOptions.mStoryTest;
             settings.mTestConsole = mOptions.mTestConsole;
+            settings.mChaseEvade = mOptions.mChaseEvade;
             settings.mRespawnMinuteSeconds = mOptions.mRespawnMinuteSeconds;
             mNetServer = std::make_unique<NetServer>(std::move(settings), mRemotePlayers, *mStorage,
                 NetServer::StoryServices{ mEnvironment, mExtensions, mTranslationDataStorage });

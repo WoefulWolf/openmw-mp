@@ -192,6 +192,9 @@ namespace OMWServer
         constexpr float chaseLimit = 8192.f;
         // Farther than this from home counts as away, to be put back if its cell unloads
         constexpr float chaseAway = 512.f;
+        // Leg length when the way back is beyond the engine's travel limit (7168)
+        constexpr float chaseLeg = 6000.f;
+        // Good spots count only this much farther than the first one
         constexpr float respawnSpread = 3072.f;
 
         bool isTakeable(const MWWorld::Ptr& ptr)
@@ -3846,6 +3849,22 @@ namespace OMWServer
         const auto flat = [](const osg::Vec3f& a, const osg::Vec3f& b) {
             return osg::Vec2f(a.x() - b.x(), a.y() - b.y()).length();
         };
+        // Evade: restore health, magicka and fatigue every tick on the way back so hits don't stick
+        const auto makeWhole = [](const MWWorld::Ptr& actor) {
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            float lostHealth = 0.f;
+            for (int index = 0; index < 3; ++index)
+            {
+                MWMechanics::DynamicStat<float> stat = stats.getDynamic(index);
+                if (stat.getCurrent() >= stat.getModified())
+                    continue;
+                if (index == 0)
+                    lostHealth = stat.getModified() - stat.getCurrent();
+                stat.setCurrent(stat.getModified());
+                stats.setDynamic(index, stat);
+            }
+            return lostHealth;
+        };
 
         // Exterior active cells only
         for (MWWorld::CellStore* cell : scene.getActiveCells())
@@ -3857,27 +3876,52 @@ namespace OMWServer
                 if (!refNum.isSet() || world.isRemotePlayer(actor) || actor.getClass().getCreatureStats(actor).isDead())
                     return true;
                 MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
-                const std::optional<osg::Vec3f> home = wayBack(ai);
+                const std::optional<osg::Vec3f> travel = wayBack(ai);
                 const auto returning = mReturning.find(refNum);
+                // Home is kept here once away; the engine's way back may be dropped or be one leg
+                const std::optional<osg::Vec3f> home = returning != mReturning.end()
+                    ? std::optional<osg::Vec3f>(returning->second.mHome)
+                    : travel;
                 if (!home)
+                    return true;
+                const osg::Vec3f position = actor.getRefData().getPosition().asVec3();
+                const float away = flat(position, *home);
+                if (away <= chaseAway)
                 {
                     if (returning != mReturning.end())
-                        mReturning.erase(returning);
+                        mReturning.erase(returning); // back
                     return true;
                 }
-                const float away = flat(actor.getRefData().getPosition().asVec3(), *home);
-                if ((ai.isInCombat() || ai.isInPursuit()) && away > chaseLimit)
+                const bool fighting = ai.isInCombat() || ai.isInPursuit();
+                // With evade, fleeing actors aren't limited, so the limit can't save them from their killer
+                if (fighting && away > chaseLimit && !(mSettings.mChaseEvade && ai.isFleeing()))
                 {
+                    const bool again = returning != mReturning.end() && returning->second.mGaveUp;
                     ai.stopCombat();
                     ai.stopPursuit();
                     mReturning[refNum] = Returning{ *home, true };
-                    Log(Debug::Info) << "Chase: " << actor.getCellRef().getRefId() << " gives up "
-                                     << static_cast<int>(away) << " units from where it started; walks back";
+                    if (mSettings.mChaseEvade)
+                        makeWhole(actor);
+                    if (!again)
+                        Log(Debug::Info) << "Chase: " << actor.getCellRef().getRefId() << " gives up "
+                                         << static_cast<int>(away) << " units from where it started; walks back"
+                                         << (mSettings.mChaseEvade ? " (evades)" : "");
                 }
-                else if (away > chaseAway && returning == mReturning.end())
+                else if (returning == mReturning.end())
                     mReturning[refNum] = Returning{ *home, false };
-                else if (away <= chaseAway && returning != mReturning.end())
-                    mReturning.erase(returning);
+                else if (mSettings.mChaseEvade && returning->second.mGaveUp)
+                {
+                    if (const float lost = makeWhole(actor); lost >= 1.f)
+                        Log(Debug::Info) << "Chase: " << actor.getCellRef().getRefId() << " shrugs off "
+                                         << static_cast<int>(lost) << " damage on its way back";
+                }
+                // The engine drops a way back beyond the travel limit (7168, as vanilla); walk it in legs
+                if (!ai.isInCombat() && !ai.isInPursuit() && !wayBack(ai))
+                {
+                    const osg::Vec3f toHome = *home - position;
+                    const osg::Vec3f leg = away <= chaseLeg ? *home : position + toHome * (chaseLeg / toHome.length());
+                    ai.stack(MWMechanics::AiInternalTravel(leg.x(), leg.y(), leg.z()), actor, false);
+                }
                 return true;
             };
             cell->forEachType<ESM::NPC>(judge);
@@ -3906,6 +3950,7 @@ namespace OMWServer
                 ESM::positionToExteriorCellLocation(home.x(), home.y(), from->getCell()->getWorldSpace()));
             if (&to != from && to.getState() != MWWorld::CellStore::State_Loaded)
                 continue; // home not in memory: it stays, as vanilla
+            const osg::Vec3f left = actor.getRefData().getPosition().asVec3();
             MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
             ai.stopCombat();
             ai.stopPursuit();
@@ -3914,7 +3959,8 @@ namespace OMWServer
             mReleasedCells.push_back(from);
             if (&to != from)
                 mReleasedCells.push_back(&to);
-            Log(Debug::Info) << "Chase: " << moved.getCellRef().getRefId() << " was left away from home in "
+            Log(Debug::Info) << "Chase: " << moved.getCellRef().getRefId() << " was left "
+                             << static_cast<int>(flat(left, home)) << " units away from home in "
                              << from->getCell()->getId() << "; put back in " << to.getCell()->getId();
         }
     }

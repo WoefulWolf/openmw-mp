@@ -47,6 +47,8 @@ namespace OMWServer
             // Character name and a console line it runs on first join; its story is logged on every join
             std::vector<std::pair<std::string, std::string>> mStoryTest;
             bool mTestConsole = false; // lets test clients run console lines
+            // Actors giving up a chase heal and can't be hurt until home; fleeing ones aren't limited
+            bool mChaseEvade = true;
             double mRespawnMinuteSeconds = 60; // real seconds per respawn timer minute
             std::vector<std::string> mContentFiles; // load order
             float mTickRate = 30;
