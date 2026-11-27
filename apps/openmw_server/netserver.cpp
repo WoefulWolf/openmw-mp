@@ -36,6 +36,8 @@
 #include <components/esm/util.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadskil.hpp>
+#include <components/misc/strings/algorithm.hpp>
+#include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/misc/rng.hpp>
 #include <components/esm/attr.hpp>
@@ -176,6 +178,12 @@ namespace OMWServer
 
         // Long enough for the death animation to play out
         constexpr auto respawnDelay = std::chrono::seconds(6);
+        // Max wait at the marker for the cells outside town to load
+        constexpr auto respawnOutsideWait = std::chrono::seconds(10);
+        // Vanilla's alarm radius
+        constexpr float respawnGuardDistance = 2000.f;
+        // Actor processing range
+        constexpr float respawnGuardSight = 7168.f;
 
         bool isTakeable(const MWWorld::Ptr& ptr)
         {
@@ -3568,6 +3576,34 @@ namespace OMWServer
             if (now - *player.mDiedAt < respawnDelay)
                 continue;
 
+            // Wanted: dead at the marker until the cells outside town load, away from the guards
+            if (player.mRespawnOutside)
+            {
+                bool ready = false;
+                const std::optional<ESM::Position> spot = spotOutsideTown(player.mRespawnOutside->mMarker, ready);
+                if (!spot && ready == false && now - player.mRespawnOutside->mSince < respawnOutsideWait)
+                    continue;
+                const std::string town = player.mRespawnOutside->mTown;
+                player.mRespawnOutside.reset();
+                MWBase::Environment::get().getMechanicsManager()->resurrect(body);
+                player.mDiedAt.reset();
+                if (!spot)
+                {
+                    Log(Debug::Warning) << "Crime: no spot outside " << town << " for " << player.mName
+                                        << "; respawned at the marker";
+                    continue;
+                }
+                const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
+                    spot->pos[0], spot->pos[1], ESM::Cell::sDefaultWorldspaceId);
+                const ESM::RefId cell
+                    = MWBase::Environment::get().getWorldModel()->getExterior(location).getCell()->getId();
+                MWWorld::ActionTeleport(cell, *spot, false).execute(body);
+                Log(Debug::Info) << "Crime: " << player.mName << " is wanted; respawned outside " << town << " at ("
+                                 << static_cast<int>(spot->pos[0]) << ", " << static_cast<int>(spot->pos[1]) << ", "
+                                 << static_cast<int>(spot->pos[2]) << ") in " << cell;
+                continue;
+            }
+
             // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
             const osg::Vec3f from = body.getCell()->isExterior() ? position : player.mLastExterior;
             MWWorld::ConstPtr best;
@@ -3587,6 +3623,27 @@ namespace OMWServer
                     best = marker;
                 }
             }
+            // Characters guards would arrest or attack on sight come back just outside town
+            static const int wantedBounty = MWBase::Environment::get()
+                                                .getESMStore()
+                                                ->get<ESM::GameSetting>()
+                                                .find("iCrimeThreshold")
+                                                ->mValue.getInteger();
+            const int bounty = body.getClass().getNpcStats(body).getBounty();
+            if (!best.isEmpty() && bounty >= wantedBounty && best.mCell->isExterior()
+                && best.mCell->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId)
+            {
+                const osg::Vec3f marker = best.getRefData().getPosition().asVec3();
+                const ESM::Cell* town = MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(
+                    best.mCell->getCell()->getGridX(), best.mCell->getCell()->getGridY());
+                player.mRespawnOutside = Player::RespawnOutside{ marker,
+                    town != nullptr && !town->mName.empty() ? town->mName : std::string("the town"), now };
+                MWWorld::ActionTeleport(best.mCell->getCell()->getId(), best.getRefData().getPosition(), false)
+                    .execute(body);
+                Log(Debug::Info) << "Crime: " << player.mName << " died wanted (bounty " << bounty
+                                 << "); comes back outside " << player.mRespawnOutside->mTown;
+                continue;
+            }
             MWBase::Environment::get().getMechanicsManager()->resurrect(body);
             player.mDiedAt.reset();
             if (best.isEmpty())
@@ -3598,6 +3655,136 @@ namespace OMWServer
             Log(Debug::Info) << "Network: " << player.mName << " respawned at " << best.getCellRef().getRefId() << " in "
                              << best.mCell->getCell()->getId();
         }
+    }
+
+    std::optional<ESM::Position> NetServer::spotOutsideTown(const osg::Vec3f& marker, bool& ready) const
+    {
+        ready = false;
+        const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
+        const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+        MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        const ESM::ExteriorCellLocation start = ESM::positionToExteriorCellLocation(marker.x(), marker.y(), worldspace);
+        const auto nameAt = [&](int x, int y) -> std::string {
+            const ESM::Cell* cell = cells.search(x, y);
+            return cell == nullptr ? std::string() : cell->mName;
+        };
+        const auto active = [&](int x, int y) {
+            return cells.search(x, y) != nullptr && scene.isCellActive(model.getExterior({ x, y, worldspace }, false));
+        };
+        // Wait for the cells around the marker
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                if (cells.search(start.mX + dx, start.mY + dy) != nullptr && !active(start.mX + dx, start.mY + dy))
+                    return std::nullopt;
+        ready = true;
+
+        // The town: neighbouring cells with the marker cell's name (the wilderness has none)
+        const std::string town = nameAt(start.mX, start.mY);
+        std::set<std::pair<int, int>> townCells{ { start.mX, start.mY } };
+        std::vector<std::pair<int, int>> open{ { start.mX, start.mY } };
+        while (!town.empty() && !open.empty())
+        {
+            const auto [x, y] = open.back();
+            open.pop_back();
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    const std::pair<int, int> next{ x + dx, y + dy };
+                    if (std::abs(next.first - start.mX) > 4 || std::abs(next.second - start.mY) > 4
+                        || townCells.contains(next) || !Misc::StringUtils::ciEqual(nameAt(next.first, next.second), town))
+                        continue;
+                    townCells.insert(next);
+                    open.push_back(next);
+                }
+        }
+        // Grid points in the loaded wilderness around it, nearest first
+        const float cellSize = static_cast<float>(ESM::getCellSize(worldspace));
+        std::vector<osg::Vec2f> points;
+        std::set<std::pair<int, int>> wild;
+        for (const auto& [x, y] : townCells)
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    const std::pair<int, int> next{ x + dx, y + dy };
+                    if (townCells.contains(next) || wild.contains(next) || !nameAt(next.first, next.second).empty()
+                        || !active(next.first, next.second))
+                        continue;
+                    wild.insert(next);
+                    const osg::Vec2f corner = ESM::indexToPosition({ next.first, next.second, worldspace }, false);
+                    constexpr int steps = 12;
+                    for (int i = 0; i < steps; ++i)
+                        for (int j = 0; j < steps; ++j)
+                            points.push_back(corner
+                                + osg::Vec2f((i + 0.5f) * cellSize / steps, (j + 0.5f) * cellSize / steps));
+                }
+        const osg::Vec2f from(marker.x(), marker.y());
+        std::sort(points.begin(), points.end(),
+            [&](const osg::Vec2f& a, const osg::Vec2f& b) { return (a - from).length2() < (b - from).length2(); });
+
+        std::vector<osg::Vec3f> guards;
+        for (MWWorld::CellStore* cell : scene.getActiveCells())
+            cell->forEachType<ESM::NPC>([&](const MWWorld::Ptr& npc) {
+                if (npc.getRefData().isEnabled() && !npc.mRef->isDeleted() && npc.getClass().isClass(npc, "Guard")
+                    && !npc.getClass().getCreatureStats(npc).isDead())
+                    guards.push_back(npc.getRefData().getPosition().asVec3());
+                return true;
+            });
+
+        const MWPhysics::RayCastingInterface& rays = *MWBase::Environment::get().getWorld()->getRayCasting();
+        const int solid = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+            | MWPhysics::CollisionType_Door;
+        // Out of every guard's sight if possible, else the nearest far enough away
+        std::optional<ESM::Position> seen;
+        int judged = 0;
+        for (const osg::Vec2f& point : points)
+        {
+            if (std::any_of(guards.begin(), guards.end(), [&](const osg::Vec3f& guard) {
+                    return (osg::Vec2f(guard.x(), guard.y()) - point).length() < respawnGuardDistance;
+                }))
+                continue;
+            // A ray from high above must hit terrain first (no roof, rock or tree), above water, nearly level
+            const MWPhysics::RayCastingResult top = rays.castRay(
+                osg::Vec3f(point.x(), point.y(), 12000.f), osg::Vec3f(point.x(), point.y(), -4000.f), solid);
+            const MWPhysics::RayCastingResult ground
+                = rays.castRay(osg::Vec3f(point.x(), point.y(), 12000.f), osg::Vec3f(point.x(), point.y(), -4000.f),
+                    MWPhysics::CollisionType_HeightMap);
+            if (!top.mHit || !ground.mHit || std::abs(top.mHitPos.z() - ground.mHitPos.z()) > 8.f
+                || top.mHitNormal.z() < 0.85f)
+                continue;
+            const osg::Vec3f at = top.mHitPos;
+            MWWorld::CellStore& cell = model.getExterior(
+                ESM::positionToExteriorCellLocation(at.x(), at.y(), worldspace), false);
+            if (at.z() < cell.getWaterLevel() + 48.f)
+                continue;
+            // Room around it: nothing within a stride at waist height.
+            bool cramped = false;
+            for (int k = 0; k < 8 && !cramped; ++k)
+            {
+                const float angle = k * osg::PI_4;
+                const osg::Vec3f waist = at + osg::Vec3f(0.f, 0.f, 64.f);
+                cramped = rays.castRay(waist, waist + osg::Vec3f(std::cos(angle), std::sin(angle), 0.f) * 96.f, solid)
+                              .mHit;
+            }
+            if (cramped)
+                continue;
+            ESM::Position position{};
+            position.pos[0] = at.x();
+            position.pos[1] = at.y();
+            position.pos[2] = at.z() + 8.f;
+            position.rot[2] = std::atan2(marker.x() - at.x(), marker.y() - at.y()); // facing the town
+            const osg::Vec3f eyes(0.f, 0.f, 110.f);
+            const bool visible = std::any_of(guards.begin(), guards.end(), [&](const osg::Vec3f& guard) {
+                return (guard - at).length() < respawnGuardSight && !rays.castRay(guard + eyes, at + eyes, solid).mHit;
+            });
+            if (!visible)
+                return position;
+            if (!seen)
+                seen = position;
+            if (++judged >= 200)
+                break;
+        }
+        return seen;
     }
 
     void NetServer::sendSnapshots(std::uint32_t tick)

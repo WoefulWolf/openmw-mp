@@ -186,6 +186,13 @@ namespace OMWServer
             std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
             osg::Vec3f mLastExterior; // for finding the nearest temple
+            struct RespawnOutside
+            {
+                osg::Vec3f mMarker; // temple or shrine marker
+                std::string mTown;
+                std::chrono::steady_clock::time_point mSince;
+            };
+            std::optional<RespawnOutside> mRespawnOutside; // wanted: dead at the marker until a spot is found
             std::set<std::uint64_t> mFoes; // as last logged
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
@@ -413,6 +420,8 @@ namespace OMWServer
         void serveSentence(Multiplayer::Net::ConnectionId connection, Player& player);
         /// Once the screen is dark
         void moveToPrisons();
+        /// Nearest dry, level wilderness spot out of the guards' reach. Empty while loading (ready false)
+        std::optional<ESM::Position> spotOutsideTown(const osg::Vec3f& marker, bool& ready) const;
         /// Crimes and stolen goods go into the story to save and back onto each new body
         void keepCrimes(Player& player, const MWWorld::Ptr& body);
         void restoreCrimes(Player& player, const MWWorld::Ptr& body);
