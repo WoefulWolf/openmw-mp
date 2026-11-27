@@ -1,6 +1,7 @@
 #ifndef GAME_MWMECHANICS_ACTORS_H
 #define GAME_MWMECHANICS_ACTORS_H
 
+#include <functional>
 #include <list>
 #include <map>
 #include <set>
@@ -45,6 +46,9 @@ namespace MWMechanics
         std::size_t size() const { return mActors.size(); }
 
         void notifyDied(const MWWorld::Ptr& actor);
+
+        /// False: the actor starts no fights by itself; being attacked still does
+        static void setNoticeGate(std::function<bool(const MWWorld::Ptr& actor)> gate);
 
         /// Check if the target actor was detected by an observer
         /// If the observer is a non-NPC, check all actors in AI processing distance as observers

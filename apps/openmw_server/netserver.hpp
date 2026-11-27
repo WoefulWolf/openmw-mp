@@ -93,6 +93,10 @@ namespace OMWServer
         /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
         void respawnDead();
 
+        /// Actors chasing farther than chaseLimit from home give up and walk back (AiInternalTravel),
+        /// ignoring everyone until home.
+        void limitChases();
+
         /// Global scripts, once per character. Call where the engine runs them
         void runStories();
 
@@ -432,6 +436,14 @@ namespace OMWServer
         std::optional<osg::Vec3f> aimOutsideTown(const Player::RespawnOutside& respawn) const;
         /// All cells around the point are loaded
         bool cellsReadyAround(const osg::Vec3f& at) const;
+        /// Actors walking home after a fight (AiInternalTravel), put back if their cell unloads first.
+        /// mGaveUp: hit the chase limit, ignores everyone until home.
+        struct Returning
+        {
+            osg::Vec3f mHome;
+            bool mGaveUp = false;
+        };
+        std::map<ESM::RefNum, Returning> mReturning;
         std::vector<osg::Vec3f> activeGuards() const;
         /// Non-guard, non-player actors that would attack a character, with their aggro radius
         std::vector<std::pair<osg::Vec2f, float>> activeHostiles() const;

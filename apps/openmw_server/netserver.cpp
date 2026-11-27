@@ -60,6 +60,7 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwmechanics/actors.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
 #include "../openmw/mwmechanics/aipackage.hpp"
 #include "../openmw/mwmechanics/aipursue.hpp"
@@ -185,6 +186,13 @@ namespace OMWServer
         constexpr float respawnGuardClearance = 8192.f;
         // Added to a hostile's attack reach
         constexpr float respawnHostileMargin = 1024.f;
+        // Wanted characters come back at a random one of the first this many good spots
+        constexpr std::size_t respawnChoices = 16;
+        // Max chase distance outside from where a fight started (a cell; vanilla has none)
+        constexpr float chaseLimit = 8192.f;
+        // Farther than this from home counts as away, to be put back if its cell unloads
+        constexpr float chaseAway = 512.f;
+        constexpr float respawnSpread = 3072.f;
 
         bool isTakeable(const MWWorld::Ptr& ptr)
         {
@@ -342,6 +350,7 @@ namespace OMWServer
     {
         MWMechanics::AiPursue::setArrestHook({});
         MWWorld::World::setJailHook({});
+        MWMechanics::Actors::setNoticeGate({});
         MWWorld::CellStore::setRespawnHook({});
     }
 
@@ -437,6 +446,12 @@ namespace OMWServer
             MWMechanics::AiPursue::setArrestHook(
                 [this](const MWWorld::Ptr& guard, const MWWorld::Ptr& target) { return arrest(guard, target); });
             MWWorld::World::setJailHook([this](const MWWorld::Ptr& body) { sentenceToJail(body); });
+            MWMechanics::Actors::setNoticeGate([this](const MWWorld::Ptr& actor) {
+                if (mReturning.empty() || !actor.getCellRef().getRefNum().isSet())
+                    return true;
+                const auto returning = mReturning.find(actor.getCellRef().getRefNum());
+                return returning == mReturning.end() || !returning->second.mGaveUp;
+            });
             MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
                 tellRestored(mRespawns.restore(cell, Respawns::Clock::now()));
             });
@@ -3817,6 +3832,93 @@ namespace OMWServer
         return guards;
     }
 
+    void NetServer::limitChases()
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+        const auto wayBack = [](const MWMechanics::AiSequence& ai) -> std::optional<osg::Vec3f> {
+            for (const auto& package : ai)
+                if (package->getTypeId() == MWMechanics::AiPackageTypeId::InternalTravel)
+                    return package->getDestination();
+            return std::nullopt;
+        };
+        const auto flat = [](const osg::Vec3f& a, const osg::Vec3f& b) {
+            return osg::Vec2f(a.x() - b.x(), a.y() - b.y()).length();
+        };
+
+        // Exterior active cells only
+        for (MWWorld::CellStore* cell : scene.getActiveCells())
+        {
+            if (!cell->isExterior())
+                continue; // interiors stay vanilla: chase until the player leaves the cell
+            const auto judge = [&](const MWWorld::Ptr& actor) {
+                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+                if (!refNum.isSet() || world.isRemotePlayer(actor) || actor.getClass().getCreatureStats(actor).isDead())
+                    return true;
+                MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+                const std::optional<osg::Vec3f> home = wayBack(ai);
+                const auto returning = mReturning.find(refNum);
+                if (!home)
+                {
+                    if (returning != mReturning.end())
+                        mReturning.erase(returning);
+                    return true;
+                }
+                const float away = flat(actor.getRefData().getPosition().asVec3(), *home);
+                if ((ai.isInCombat() || ai.isInPursuit()) && away > chaseLimit)
+                {
+                    ai.stopCombat();
+                    ai.stopPursuit();
+                    mReturning[refNum] = Returning{ *home, true };
+                    Log(Debug::Info) << "Chase: " << actor.getCellRef().getRefId() << " gives up "
+                                     << static_cast<int>(away) << " units from where it started; walks back";
+                }
+                else if (away > chaseAway && returning == mReturning.end())
+                    mReturning[refNum] = Returning{ *home, false };
+                else if (away <= chaseAway && returning != mReturning.end())
+                    mReturning.erase(returning);
+                return true;
+            };
+            cell->forEachType<ESM::NPC>(judge);
+            cell->forEachType<ESM::Creature>(judge);
+        }
+
+        // Cell unloaded on the way back: put it home as if it had walked
+        for (auto it = mReturning.begin(); it != mReturning.end();)
+        {
+            const MWWorld::Ptr actor = model.getPtr(it->first);
+            if (actor.isEmpty() || !actor.isInCell() || actor.getClass().getCreatureStats(actor).isDead()
+                || !actor.getCell()->isExterior())
+            {
+                it = mReturning.erase(it);
+                continue;
+            }
+            if (scene.isCellActive(*actor.getCell()))
+            {
+                ++it;
+                continue;
+            }
+            const osg::Vec3f home = it->second.mHome;
+            it = mReturning.erase(it);
+            MWWorld::CellStore* from = actor.getCell();
+            MWWorld::CellStore& to = model.getExterior(
+                ESM::positionToExteriorCellLocation(home.x(), home.y(), from->getCell()->getWorldSpace()));
+            if (&to != from && to.getState() != MWWorld::CellStore::State_Loaded)
+                continue; // home not in memory: it stays, as vanilla
+            MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+            ai.stopCombat();
+            ai.stopPursuit();
+            ai.removePackagesById(MWMechanics::AiPackageTypeId::InternalTravel);
+            const MWWorld::Ptr moved = world.moveObject(actor, &to, home);
+            mReleasedCells.push_back(from);
+            if (&to != from)
+                mReleasedCells.push_back(&to);
+            Log(Debug::Info) << "Chase: " << moved.getCellRef().getRefId() << " was left away from home in "
+                             << from->getCell()->getId() << "; put back in " << to.getCell()->getId();
+        }
+    }
+
     std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles() const
     {
         // As vanilla isAggressive: Fight plus iFightDistanceBase minus fFightDistanceMultiplier per unit
@@ -3931,13 +4033,19 @@ namespace OMWServer
         const MWPhysics::RayCastingInterface& rays = *MWBase::Environment::get().getWorld()->getRayCasting();
         const int solid
             = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
-        // Out of every guard's sight, else the farthest from them
+        // Pick at random among good spots near the nearest one so nobody camps it and two characters
+        // don't land together; else the spot farthest from the guards.
+        std::vector<std::pair<ESM::Position, float>> good;
+        float firstGood = 0.f;
         std::optional<ESM::Position> farthest;
         float farthestGuard = 0.f;
         for (const osg::Vec2f& point : points)
         {
+            if (!good.empty()
+                && (good.size() >= respawnChoices || (point - from).length() > firstGood + respawnSpread))
+                break;
             const float guard = nearestOf(guards, point);
-            if (farthest && guard <= farthestGuard)
+            if (guard < respawnGuardClearance && (!good.empty() || (farthest && guard <= farthestGuard)))
                 continue; // not far enough, and no better than what there is
             if (std::any_of(hostiles.begin(), hostiles.end(),
                     [&](const auto& hostile) { return (hostile.first - point).length() < hostile.second; }))
@@ -3972,10 +4080,22 @@ namespace OMWServer
             position.pos[1] = at.y();
             position.pos[2] = at.z() + 8.f;
             position.rot[2] = std::atan2(marker.x() - at.x(), marker.y() - at.y()); // facing the town
+            if (guard >= respawnGuardClearance)
+            {
+                if (good.empty())
+                    firstGood = (point - from).length();
+                good.emplace_back(position, guard);
+                continue;
+            }
             farthest = position;
             farthestGuard = guard;
-            if (guard >= respawnGuardClearance)
-                break;
+        }
+        if (!good.empty())
+        {
+            const auto& chosen
+                = good[Misc::Rng::rollDice(static_cast<int>(good.size()), MWBase::Environment::get().getWorld()->getPrng())];
+            farthest = chosen.first;
+            farthestGuard = chosen.second;
         }
         nearestGuard = farthestGuard;
         nearestHostile.clear();

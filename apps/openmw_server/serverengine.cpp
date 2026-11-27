@@ -400,6 +400,7 @@ namespace OMWServer
                         mNetServer->noticeRespawns();
                         mNetServer->applyInputs();
                 mNetServer->respawnDead();
+                        mNetServer->limitChases();
                         mNetServer->expireLingering();
                     }
                     if (mWalker)

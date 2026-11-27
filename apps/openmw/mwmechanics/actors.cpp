@@ -238,6 +238,25 @@ namespace
 
 namespace MWMechanics
 {
+    namespace
+    {
+        std::function<bool(const MWWorld::Ptr&)>& noticeGate()
+        {
+            static std::function<bool(const MWWorld::Ptr&)> gate;
+            return gate;
+        }
+
+        bool mayNotice(const MWWorld::Ptr& actor)
+        {
+            return !noticeGate() || noticeGate()(actor);
+        }
+    }
+
+    void Actors::setNoticeGate(std::function<bool(const MWWorld::Ptr& actor)> gate)
+    {
+        noticeGate() = std::move(gate);
+    }
+
     static constexpr float sUpdateHelloInterval = 0.25f; // How often (in seconds) can the greeting state update
 
     namespace
@@ -619,7 +638,7 @@ namespace MWMechanics
         const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2, SidingCache& cachedAllies, bool againstPlayer) const
     {
         CreatureStats& creatureStats1 = actor1.getClass().getCreatureStats(actor1);
-        if (creatureStats1.isDead() || creatureStats1.getAiSequence().isInCombat(actor2))
+        if (creatureStats1.isDead() || creatureStats1.getAiSequence().isInCombat(actor2) || !mayNotice(actor1))
             return;
 
         const CreatureStats& creatureStats2 = actor2.getClass().getCreatureStats(actor2);
@@ -1187,7 +1206,7 @@ namespace MWMechanics
             continue;
 
         if (actorClass.isClass(ptr, "Guard") && !creatureStats.getAiSequence().isInPursuit()
-            && !creatureStats.getAiSequence().isInCombat()
+            && !creatureStats.getAiSequence().isInCombat() && mayNotice(ptr)
             && creatureStats.getMagicEffects().getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() == 0)
         {
             const MWWorld::ESMStore& esmStore = world->getStore();
