@@ -362,7 +362,7 @@ namespace Multiplayer::Protocol
         struct Cell
         {
             std::string mCell; // ESM::RefId text
-            std::uint32_t mSeconds = 0; // 0: due, waiting for everyone to leave
+            std::uint32_t mSeconds = 0; // Until the last of it is due; 0: due once everyone leaves
         };
         std::vector<Cell> mCells;
     };

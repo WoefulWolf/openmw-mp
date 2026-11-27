@@ -2521,8 +2521,13 @@ namespace OMWServer
         for (const MWWorld::Ptr& container : restored.mContainers)
             sendContainerToViewers(container);
 
-        // Cell reset times, for door tooltips
+        // Resent when a cell's time changes; an expired, unloaded cell resets on entry and shows none
         std::map<ESM::RefId, Respawns::Clock::time_point> times = mRespawns.resetTimes();
+        std::set<ESM::RefId> loaded;
+        for (const MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            loaded.insert(cell->getCell()->getId());
+        const auto nowReal = Respawns::Clock::now();
+        std::erase_if(times, [&](const auto& entry) { return entry.second <= nowReal && !loaded.contains(entry.first); });
         if (times != mSentResetTimes)
         {
             mSentResetTimes = std::move(times);

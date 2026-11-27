@@ -150,7 +150,8 @@ namespace OMWMp
         void applyPendingEquipment();
         std::set<std::uint64_t> mRemoved; // gone on the server, by local RefNum
         std::map<std::uint64_t, double> mFading; // respawned objects fading in, since when
-        std::map<std::string, double> mResetTimes; // cell -> when its respawns are due
+        // Cell -> when its respawns are due, or 0 while it waits for the cell to empty
+        std::map<std::string, double> mResetTimes;
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;
         std::map<std::uint64_t, std::uint64_t> mLocalToServer;

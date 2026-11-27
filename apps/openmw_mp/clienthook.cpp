@@ -208,13 +208,14 @@ namespace OMWMp
         const auto found = mResetTimes.find(cell.serializeText());
         if (found == mResetTimes.end())
             return {};
+        // "Respawns", not "resets": player drops stay
+        if (found->second == 0.0)
+            return "Respawns when everyone leaves";
         const double left = found->second - now();
-        if (left <= 0)
-            return "Resets when everyone leaves";
         if (left < 60)
-            return "Resets in less than a minute";
+            return "Respawns in less than a minute";
         const int minutes = static_cast<int>(std::ceil(left / 60));
-        return "Resets in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
+        return "Respawns in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes");
     }
 
     bool ClientHook::startGame()
@@ -435,7 +436,7 @@ namespace OMWMp
             mResetTimes.clear();
             const double at = now();
             for (const Protocol::ResetTimes::Cell& cell : times->mCells)
-                mResetTimes[cell.mCell] = at + cell.mSeconds;
+                mResetTimes[cell.mCell] = cell.mSeconds == 0 ? 0.0 : at + cell.mSeconds;
         }
         else if (const auto* restored = std::get_if<Protocol::ObjectsRestored>(&message))
         {
