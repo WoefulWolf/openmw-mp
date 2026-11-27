@@ -104,6 +104,8 @@ namespace MWMechanics
         ///< Simulate the passing of time
 
         int countDeaths(const ESM::RefId& id) const;
+
+        void setDeathCount(const ESM::RefId& id, int count);
         ///< Return the number of deaths for actors with the given ID.
 
         bool isAttackPreparing(const MWWorld::Ptr& ptr) const;

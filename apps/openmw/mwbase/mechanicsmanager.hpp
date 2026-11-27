@@ -105,6 +105,9 @@ namespace MWBase
         ///< Calculate the diposition of an NPC toward the player.
 
         virtual int countDeaths(const ESM::RefId& id) const = 0;
+
+        /// Multiplayer: a respawned NPC is alive again for all but its killer
+        virtual void setDeathCount(const ESM::RefId& id, int count) = 0;
         ///< Return the number of deaths for actors with the given ID.
 
         /// Check if \a observer is potentially aware of \a ptr. Does not do a line of sight check!

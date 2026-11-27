@@ -13,6 +13,7 @@
 #include <components/esm3/loadlevlist.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
+#include "../openmw/mwbase/mechanicsmanager.hpp"
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwclass/creaturelevlist.hpp"
@@ -132,6 +133,10 @@ namespace OMWServer
         it->second.mInFront = it->second.mInFront && inFront;
         if (kind == Kind_Actor && isFriendly(ptr))
             it->second.mFriendly = true;
+        // Quest actors come back for everyone but stay dead for their killer
+        if (kind == Kind_Actor && !isLevelledSpawn(ptr) && mPlayers.mCharacterOf
+            && mLoot.isQuestActor(ptr.getCellRef().getRefId(), ptr.getClass().getScript(ptr)))
+            it->second.mKiller = mPlayers.mCharacterOf(ptr.getClass().getCreatureStats(ptr).getKiller());
         mChanged = true;
         // A friendly actor's goods come back later
         if (kind == Kind_Actor && isFriendly(ptr))
@@ -140,7 +145,33 @@ namespace OMWServer
         Log(Debug::Info) << "Respawn: " << describe(ptr) << " " << names[kind] << " in "
                          << ptr.getCell()->getCell()->getDescription() << "; it comes back in "
                          << std::chrono::duration_cast<std::chrono::seconds>(due - now).count() << " s"
-                         << (inFront ? "" : ", once nobody has the cell loaded");
+                         << (inFront ? "" : ", once nobody has the cell loaded")
+                         << (it->second.mKiller.empty() ? "" : "; killed by " + it->second.mKiller);
+    }
+
+    void Respawns::cameBack(const MWWorld::Ptr& ptr, const Pending& pending)
+    {
+        if (pending.mKiller.empty() || (pending.mKinds & Kind_Actor) == 0)
+            return;
+        // Undo the death so dialogue and scripts count it alive; its killer keeps it dead
+        const ESM::RefId& record = ptr.getCellRef().getRefId();
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        mechanics.setDeathCount(record, std::max(0, mechanics.countDeaths(record) - 1));
+        const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+        if (!mPlayers.mKillerKeepsDead || !mPlayers.mKillerKeepsDead(pending.mKiller, refNum, record))
+            mKeptDead[pending.mKiller].emplace_back(refNum, record);
+        Log(Debug::Info) << "Respawn: " << describe(ptr) << " stays dead for " << pending.mKiller;
+    }
+
+    std::vector<std::pair<ESM::RefNum, ESM::RefId>> Respawns::takeKeptDead(const std::string& character)
+    {
+        const auto found = mKeptDead.find(character);
+        if (found == mKeptDead.end())
+            return {};
+        std::vector<std::pair<ESM::RefNum, ESM::RefId>> result = std::move(found->second);
+        mKeptDead.erase(found);
+        mChanged = true;
+        return result;
     }
 
     void Respawns::notice(MWWorld::CellStore& cell, Clock::time_point now)
@@ -351,6 +382,7 @@ namespace OMWServer
             {
                 reviveLoading(ptr);
                 afterRevival(ptr, now);
+                cameBack(ptr, pending);
             }
             if ((pending.mKinds & Kind_Item) != 0 && ptr.getCellRef().getCount(false) == 0)
             {
@@ -436,7 +468,10 @@ namespace OMWServer
                 if (mPlayers.mInTheWay && mPlayers.mInTheWay(ptr))
                     waiting |= Kind_Actor;
                 else if (reviveInScene(ptr))
+                {
                     afterRevival(worldModel.getPtr(refNum), now);
+                    cameBack(worldModel.getPtr(refNum), pending);
+                }
             }
             if ((pending.mKinds & Kind_Item) != 0 && ptr.getCellRef().getCount(false) == 0)
             {
@@ -542,7 +577,8 @@ namespace OMWServer
 
         constexpr std::uint32_t formatWithoutCells = 0x32505352; // "RSP2"
         constexpr std::uint32_t formatWithoutFriendly = 0x33505352; // "RSP3", adds cells
-        constexpr std::uint32_t format = 0x34505352; // "RSP4", adds friendly actors
+        constexpr std::uint32_t formatWithoutKillers = 0x34505352; // "RSP4", adds the friendly flag
+        constexpr std::uint32_t format = 0x35505352; // "RSP5", adds the quest killer
 
         void putString(std::vector<std::byte>& data, const std::string& text)
         {
@@ -565,6 +601,7 @@ namespace OMWServer
             put(data, pending.mInFront ? 1 : 0, 1);
             putString(data, pending.mCell.serializeText());
             put(data, pending.mFriendly ? 1 : 0, 1);
+            putString(data, pending.mKiller);
         }
         put(data, mGoods.size(), 4);
         for (const auto& [refNum, goods] : mGoods)
@@ -581,6 +618,17 @@ namespace OMWServer
                 put(data, static_cast<std::uint32_t>(count), 4);
             }
         }
+        put(data, mKeptDead.size(), 4);
+        for (const auto& [character, actors] : mKeptDead)
+        {
+            putString(data, character);
+            put(data, actors.size(), 4);
+            for (const auto& [refNum, record] : actors)
+            {
+                putRefNum(data, refNum);
+                putString(data, record.serializeText());
+            }
+        }
         return data;
     }
 
@@ -592,7 +640,8 @@ namespace OMWServer
         if (!r.has(8))
             return;
         const std::uint64_t stored = r.get(4);
-        if (stored != format && stored != formatWithoutFriendly && stored != formatWithoutCells)
+        if (stored != format && stored != formatWithoutKillers && stored != formatWithoutFriendly
+            && stored != formatWithoutCells)
             return; // older format: drop the waits, objects reset at their next change
         for (std::uint64_t n = r.get(4); n > 0 && r.has(18); --n)
         {
@@ -611,8 +660,17 @@ namespace OMWServer
                     c = static_cast<char>(r.get(1));
                 pending.mCell = ESM::RefId::deserializeText(id);
             }
-            if (stored == format && r.has(1))
+            if ((stored == format || stored == formatWithoutKillers) && r.has(1))
                 pending.mFriendly = r.get(1) != 0;
+            if (stored == format && r.has(2))
+            {
+                const std::size_t length = static_cast<std::size_t>(r.get(2));
+                if (!r.has(length))
+                    return;
+                pending.mKiller.resize(length);
+                for (char& c : pending.mKiller)
+                    c = static_cast<char>(r.get(1));
+            }
             mPending[refNum] = pending;
         }
         if (!r.has(4))
@@ -634,6 +692,35 @@ namespace OMWServer
                 goods.mItems.emplace_back(ESM::RefId::deserializeText(id), count);
             }
             mGoods[refNum] = std::move(goods);
+        }
+        if (stored != format || !r.has(4))
+            return;
+        const auto getString = [&](std::string& text) {
+            if (!r.has(2))
+                return false;
+            const std::size_t length = static_cast<std::size_t>(r.get(2));
+            if (!r.has(length))
+                return false;
+            text.resize(length);
+            for (char& c : text)
+                c = static_cast<char>(r.get(1));
+            return true;
+        };
+        for (std::uint64_t n = r.get(4); n > 0; --n)
+        {
+            std::string character;
+            if (!getString(character) || !r.has(4))
+                return;
+            for (std::uint64_t actors = r.get(4); actors > 0; --actors)
+            {
+                if (!r.has(8))
+                    return;
+                const ESM::RefNum refNum = r.refNum();
+                std::string record;
+                if (!getString(record))
+                    return;
+                mKeptDead[character].emplace_back(refNum, ESM::RefId::deserializeText(record));
+            }
         }
     }
 }

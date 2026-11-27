@@ -81,6 +81,7 @@ int main(int argc, char** argv)
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
     std::optional<std::chrono::steady_clock::time_point> reopenAt;
     std::size_t watchSeen = 0;
+    bool watchInView = false;
     std::optional<Protocol::Vec3> watchLast; // where the watched actor was last seen
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
@@ -709,15 +710,22 @@ int main(int argc, char** argv)
                     ++snapshots;
                     if (watchActor != 0)
                     {
+                        bool seen = false;
                         for (const Protocol::ActorState& a : s->mActors)
                         {
                             if (a.mRefNum.mIndex == watchActor && a.mRefNum.mContentFile >= 0)
                             {
                                 ++watchSeen;
                                 watchLast = a.mPosition;
+                                seen = true;
                                 break;
                             }
                         }
+                        // Into or out of view: its cell, or this character's phase
+                        if (seen != watchInView)
+                            std::printf("%s: WATCH actor %u %s\n", name.c_str(), watchActor,
+                                seen ? "comes into view" : "leaves view");
+                        watchInView = seen;
                     }
                     for (const Protocol::PlayerState& other : s->mPlayers)
                     {

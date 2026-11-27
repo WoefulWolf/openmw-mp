@@ -95,6 +95,8 @@ namespace MWMechanics
         ///< Calculate the diposition of an NPC toward the player.
 
         int countDeaths(const ESM::RefId& id) const override;
+
+        void setDeathCount(const ESM::RefId& id, int count) override;
         ///< Return the number of deaths for actors with the given ID.
 
         void getPersuasionDispositionChange(

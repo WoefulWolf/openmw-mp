@@ -589,6 +589,11 @@ namespace MWMechanics
         return std::max(1, offerPrice);
     }
 
+    void MechanicsManager::setDeathCount(const ESM::RefId& id, int count)
+    {
+        mActors.setDeathCount(id, count);
+    }
+
     int MechanicsManager::countDeaths(const ESM::RefId& id) const
     {
         return mActors.countDeaths(id);

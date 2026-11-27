@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,6 +38,12 @@ namespace OMWServer
             std::function<bool(const MWWorld::Ptr& actor)> mInTheWay;
             /// A player is in this cell
             std::function<bool(const ESM::RefId& cell)> mIn;
+            /// Empty if not a player's body
+            std::function<std::string(const ESM::RefNum& body)> mCharacterOf;
+            /// A quest actor came back; it stays dead for its killer. False if they're offline,
+            /// they're told on join.
+            std::function<bool(const std::string& character, const ESM::RefNum& actor, const ESM::RefId& record)>
+                mKillerKeepsDead;
         };
 
         explicit Respawns(const LootRules& loot)
@@ -69,6 +76,9 @@ namespace OMWServer
 
         std::size_t pendingCount() const { return mPending.size(); }
 
+        /// Quest actors this character killed that came back while it was away. Call on join.
+        std::vector<std::pair<ESM::RefNum, ESM::RefId>> takeKeptDead(const std::string& character);
+
         /// When each cell is fully reset. Friendly actors show their timer on their bodies instead.
         std::map<ESM::RefId, Clock::time_point> resetTimes() const;
 
@@ -95,6 +105,7 @@ namespace OMWServer
             bool mInFront = true; // may come back in view
             ESM::RefId mCell; // where it changed; a body lies where it died
             bool mFriendly = false;
+            std::string mKiller; // quest actor stays dead for its killer
         };
 
         // What a friendly actor carried, not wore. Given back later.
@@ -113,12 +124,15 @@ namespace OMWServer
         void restoreContainer(const MWWorld::Ptr& ptr) const;
         void afterRevival(const MWWorld::Ptr& ptr, Clock::time_point now);
         void giveGoodsBack(const MWWorld::Ptr& ptr, Goods& goods) const;
+        void cameBack(const MWWorld::Ptr& ptr, const Pending& pending);
 
         const LootRules& mLoot;
         Players mPlayers;
         double mMinuteSeconds = 60.0;
         std::map<ESM::RefNum, Pending> mPending;
         std::map<ESM::RefNum, Goods> mGoods;
+        // Per character: quest actors that came back while they were away
+        std::map<std::string, std::vector<std::pair<ESM::RefNum, ESM::RefId>>> mKeptDead;
         bool mChanged = false;
     };
 }

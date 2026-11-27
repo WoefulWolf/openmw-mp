@@ -413,6 +413,9 @@ namespace OMWServer
             mRespawns.setPlayers(Respawns::Players{
                 .mInTheWay = [this](const MWWorld::Ptr& actor) { return inTheWayOfRespawn(actor); },
                 .mIn = [this](const ESM::RefId& cell) { return anyoneIn(cell); },
+                .mCharacterOf = [this](const ESM::RefNum& body) { return characterWithBody(body); },
+                .mKillerKeepsDead = [this](const std::string& character, const ESM::RefNum& actor,
+                                        const ESM::RefId& record) { return keepDeadFor(character, actor, record); },
             });
             MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
                 tellRestored(mRespawns.restore(cell, Respawns::Clock::now()));
@@ -1243,6 +1246,9 @@ namespace OMWServer
                         Net::Delivery::Reliable);
             }
             Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
+            // Quest actors it killed that came back while it was away stay dead for it.
+            for (const auto& [actor, record] : mRespawns.takeKeptDead(player.mName))
+                keepDead(player, actor, record);
             // Reset times for door tooltips
             if (!mSentResetTimes.empty() || !mSentFriendlyTimes.empty())
                 send(connection, resetTimes(), Net::Delivery::Reliable);
@@ -2172,14 +2178,17 @@ namespace OMWServer
             if (characters.empty())
                 continue; // nobody's: it waits, as in an inactive cell
 
-            // Every character's run of the script sees a death, not only the first
+            // Every run sees a death; a player's kill only the killer's, so one story can't move another
             bool died = false;
             bool murdered = false;
+            std::string killer;
             if (object.getClass().isActor())
             {
                 const MWMechanics::CreatureStats& stats = object.getClass().getCreatureStats(object);
                 died = stats.hasDied();
                 murdered = stats.hasBeenMurdered();
+                if (died || murdered)
+                    killer = characterWithBody(stats.getKiller());
             }
             for (Player* player : characters)
             {
@@ -2187,7 +2196,7 @@ namespace OMWServer
                 const MWWorld::Ptr body = mBodies.find(player->mBody);
                 if (current.isEmpty() || body.isEmpty() || current.getClass().getScript(current) != scriptId)
                     break;
-                if (current.getClass().isActor())
+                if (current.getClass().isActor() && (killer.empty() || killer == player->mName))
                 {
                     MWMechanics::CreatureStats& stats = current.getClass().getCreatureStats(current);
                     if (died)
@@ -2606,6 +2615,40 @@ namespace OMWServer
             const osg::Vec3f at = body.getRefData().getPosition().asVec3();
             if (std::hypot(at.x() - spot.x(), at.y() - spot.y()) < bodyWidth && std::abs(at.z() - spot.z()) < 128.f)
                 return true; // standing where it comes back
+        }
+        return false;
+    }
+
+    std::string NetServer::characterWithBody(const ESM::RefNum& body) const
+    {
+        if (!body.isSet())
+            return {};
+        for (const auto& [connection, player] : mPlayers)
+        {
+            const MWWorld::Ptr ptr = mBodies.find(player.mBody);
+            if (!ptr.isEmpty() && ptr.getCellRef().getRefNum() == body)
+                return player.mName;
+        }
+        return {};
+    }
+
+    void NetServer::keepDead(Player& player, const ESM::RefNum& actor, const ESM::RefId& record)
+    {
+        if (!player.mStory)
+            return;
+        ++player.mStory->deathCounts()[record];
+        player.mStory->phase()[actor] = false;
+        Log(Debug::Info) << "Story: " << record.toDebugString() << " stays dead for " << player.mName;
+    }
+
+    bool NetServer::keepDeadFor(const std::string& character, const ESM::RefNum& actor, const ESM::RefId& record)
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (player.mName != character || !player.mWelcomed || !player.mStory)
+                continue;
+            keepDead(player, actor, record);
+            return true;
         }
         return false;
     }

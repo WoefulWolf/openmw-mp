@@ -2056,6 +2056,14 @@ namespace MWMechanics
         return static_cast<int>(std::ceil(std::max(1.f, std::max(healthHours, magickaHours))));
     }
 
+    void Actors::setDeathCount(const ESM::RefId& id, int count)
+    {
+        if (count > 0)
+            mDeathCount[id] = count;
+        else
+            mDeathCount.erase(id);
+    }
+
     int Actors::countDeaths(const ESM::RefId& id) const
     {
         const auto iter = mDeathCount.find(id);

@@ -68,6 +68,9 @@ namespace OMWServer
         /// Uniques are looted once per character
         std::set<ESM::RefId>& lootedUniques() { return mLootedUniques; }
 
+        /// Kills of quest NPCs that respawned for everyone else; its scripts still count them
+        std::map<ESM::RefId, int>& deathCounts() { return mDeathCounts; }
+
         /// How many of each quest item it took its own copy of, by holder and item
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int>& questCopies() { return mQuestCopies; }
 
@@ -124,6 +127,7 @@ namespace OMWServer
         std::map<ESM::RefNum, unsigned int> mActivationStates;
         std::map<ESM::RefNum, ESM::RefNum> mCopies;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
+        std::map<ESM::RefId, int> mDeathCounts;
         bool mRead = false;
     };
 

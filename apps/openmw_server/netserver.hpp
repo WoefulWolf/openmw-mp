@@ -395,6 +395,11 @@ namespace OMWServer
         /// Someone is looting the body or standing on its respawn spot
         bool inTheWayOfRespawn(const MWWorld::Ptr& actor) const;
         bool anyoneIn(const ESM::RefId& cell) const;
+        /// Empty if none
+        std::string characterWithBody(const ESM::RefNum& body) const;
+        /// The killer's story keeps the respawned quest actor dead. False if not playing
+        bool keepDeadFor(const std::string& character, const ESM::RefNum& actor, const ESM::RefId& record);
+        static void keepDead(Player& player, const ESM::RefNum& actor, const ESM::RefId& record);
         LootRules mLoot;
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;

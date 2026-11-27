@@ -17,6 +17,7 @@
 #include <components/esm3/locals.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 
+#include "../openmw/mwbase/mechanicsmanager.hpp"
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/scriptmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
@@ -54,6 +55,8 @@ namespace OMWServer
 
         // Original and the character's copy
         constexpr std::uint32_t recordObjectCopy = ESM::fourCC("MPOC");
+        // Actor and count
+        constexpr std::uint32_t recordDeathCount = ESM::fourCC("MPDC");
 
         // A nested scope would restore the wrong state
         bool sInScope = false;
@@ -129,6 +132,15 @@ namespace OMWServer
             writer.writeHNT("COUN", static_cast<std::int32_t>(count));
             writer.endRecord(recordQuestCopy);
         }
+        for (const auto& [actor, count] : mDeathCounts)
+        {
+            if (count <= 0)
+                continue;
+            writer.startRecord(recordDeathCount);
+            writer.writeHNRefId("NAME", actor);
+            writer.writeHNT("COUN", static_cast<std::int32_t>(count));
+            writer.endRecord(recordDeathCount);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -188,6 +200,14 @@ namespace OMWServer
             case recordLootedUnique:
                 mLootedUniques.insert(reader.getHNRefId("NAME"));
                 break;
+            case recordDeathCount:
+            {
+                const ESM::RefId actor = reader.getHNRefId("NAME");
+                std::int32_t count = 0;
+                reader.getHNT(count, "COUN");
+                mDeathCounts[actor] = count;
+                break;
+            }
             case recordQuestCopy:
             {
                 ESM::RefNum refNum = reader.getFormId(true, "FRMR");
@@ -370,6 +390,10 @@ namespace OMWServer
         mEnvironment.setJournal(story.journal());
         mEnvironment.setDialogueManager(story.dialogue());
         MWMechanics::setPlayerContext(body);
+        // Count this character's kills of respawned actors again while it runs
+        MWBase::MechanicsManager& mechanics = *mEnvironment.getMechanicsManager();
+        for (const auto& [actor, count] : story.deathCounts())
+            mechanics.setDeathCount(actor, mechanics.countDeaths(actor) + count);
         mLastGenerated = mEnvironment.getWorldModel()->getLastGeneratedRefNum();
         MWScript::setMemberLocalsHook([this](const MWWorld::Ptr& object) { useLocals(object); });
         MWScript::setPhaseHook(&mPhase);
@@ -499,6 +523,9 @@ namespace OMWServer
                 std::swap(copy->second.mLocals, object.getRefData().getLocals());
         }
         MWMechanics::setPlayerContext(MWWorld::Ptr());
+        MWBase::MechanicsManager& mechanics = *mEnvironment.getMechanicsManager();
+        for (const auto& [actor, count] : mStory.deathCounts())
+            mechanics.setDeathCount(actor, std::max(0, mechanics.countDeaths(actor) - count));
         mEnvironment.setDialogueManager(*mDialogue);
         mEnvironment.setJournal(*mJournal);
         mEnvironment.getScriptManager()->setGlobalScriptsOverride(nullptr);
