@@ -424,15 +424,17 @@ namespace OMWServer
         void serveSentence(Multiplayer::Net::ConnectionId connection, Player& player);
         /// Once the screen is dark
         void moveToPrisons();
-        /// Nearest dry, level wilderness spot out of the guards' sight, else the farthest.
-        /// nearestGuard: distance to the nearest guard
+        /// Nearest dry, level wilderness spot out of hostiles' reach and guards' sight, else the farthest.
+        /// nearestGuard: distance to the nearest guard; nearestHostile: which hostile and how far (empty: none).
         std::optional<ESM::Position> spotOutsideTown(const Player::RespawnOutside& respawn, const osg::Vec3f& around,
-            float& nearestGuard) const;
+            float& nearestGuard, std::string& nearestHostile) const;
         /// From content data only, since the cells there may not be loaded
         std::optional<osg::Vec3f> aimOutsideTown(const Player::RespawnOutside& respawn) const;
         /// All cells around the point are loaded
         bool cellsReadyAround(const osg::Vec3f& at) const;
         std::vector<osg::Vec3f> activeGuards() const;
+        /// Non-guard, non-player actors that would attack a character, with their aggro radius
+        std::vector<std::pair<osg::Vec2f, float>> activeHostiles() const;
         /// Crimes and stolen goods go into the story to save and back onto each new body
         void keepCrimes(Player& player, const MWWorld::Ptr& body);
         void restoreCrimes(Player& player, const MWWorld::Ptr& body);

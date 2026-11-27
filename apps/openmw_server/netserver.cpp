@@ -44,6 +44,7 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
+#include <components/settings/values.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/dialoguemanager.hpp"
@@ -182,6 +183,8 @@ namespace OMWServer
         constexpr auto respawnOutsideWait = std::chrono::seconds(15);
         // Beyond guards' sight (actor processing range, 7168), with room to walk about
         constexpr float respawnGuardClearance = 8192.f;
+        // Added to a hostile's attack reach
+        constexpr float respawnHostileMargin = 1024.f;
 
         bool isTakeable(const MWWorld::Ptr& ptr)
         {
@@ -3656,7 +3659,9 @@ namespace OMWServer
                 if (!cellsReadyAround(around) && !waited)
                     continue;
                 float nearestGuard = 0.f;
-                const std::optional<ESM::Position> spot = spotOutsideTown(outside, around, nearestGuard);
+                std::string nearestHostile;
+                const std::optional<ESM::Position> spot
+                    = spotOutsideTown(outside, around, nearestGuard, nearestHostile);
                 const std::string town = outside.mTown;
                 const osg::Vec3f marker = outside.mMarker;
                 player.mRespawnOutside.reset();
@@ -3678,7 +3683,8 @@ namespace OMWServer
                 Log(Debug::Info) << "Crime: " << player.mName << " is wanted; respawned outside " << town << " at ("
                                  << static_cast<int>(spot->pos[0]) << ", " << static_cast<int>(spot->pos[1]) << ", "
                                  << static_cast<int>(spot->pos[2]) << ") in " << cell << ", "
-                                 << static_cast<int>(nearestGuard) << " units from the nearest guard";
+                                 << static_cast<int>(nearestGuard) << " units from the nearest guard"
+                                 << (nearestHostile.empty() ? std::string() : ", " + nearestHostile);
                 continue;
             }
 
@@ -3811,6 +3817,41 @@ namespace OMWServer
         return guards;
     }
 
+    std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles() const
+    {
+        // As vanilla isAggressive: Fight plus iFightDistanceBase minus fFightDistanceMultiplier per unit
+        // reaches 100 (NPC disposition taken as neutral). Nothing beyond the processing range.
+        const MWWorld::Store<ESM::GameSetting>& settings
+            = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
+        static const float distanceBase
+            = static_cast<float>(settings.find("iFightDistanceBase")->mValue.getInteger());
+        static const float distanceMult = settings.find("fFightDistanceMultiplier")->mValue.getFloat();
+        const float processingRange = static_cast<float>(::Settings::game().mActorsProcessingRange);
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        std::vector<std::pair<osg::Vec2f, float>> hostiles;
+        const auto judge = [&](const MWWorld::Ptr& actor) {
+            if (!actor.getRefData().isEnabled() || actor.mRef->isDeleted() || world.isRemotePlayer(actor)
+                || actor.getClass().getCreatureStats(actor).isDead()
+                || (actor.getClass().isNpc() && actor.getClass().isClass(actor, "Guard")))
+                return true;
+            const float fight = static_cast<float>(
+                actor.getClass().getCreatureStats(actor).getAiSetting(MWMechanics::AiSetting::Fight).getModified());
+            const float reach = distanceMult > 0.f ? (fight + distanceBase - 100.f) / distanceMult : processingRange;
+            if (reach <= 0.f)
+                return true;
+            const osg::Vec3f at = actor.getRefData().getPosition().asVec3();
+            // With room for it to wander or come looking.
+            hostiles.emplace_back(osg::Vec2f(at.x(), at.y()), std::min(reach, processingRange) + respawnHostileMargin);
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>(judge);
+            cell->forEachType<ESM::Creature>(judge);
+        }
+        return hostiles;
+    }
+
     std::optional<osg::Vec3f> NetServer::aimOutsideTown(const Player::RespawnOutside& respawn) const
     {
         const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
@@ -3848,7 +3889,8 @@ namespace OMWServer
     }
 
     std::optional<ESM::Position> NetServer::spotOutsideTown(
-        const Player::RespawnOutside& respawn, const osg::Vec3f& around, float& nearestGuard) const
+        const Player::RespawnOutside& respawn, const osg::Vec3f& around, float& nearestGuard,
+        std::string& nearestHostile) const
     {
         const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
         MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
@@ -3883,6 +3925,8 @@ namespace OMWServer
         std::vector<osg::Vec3f> guards = respawn.mGuards;
         const std::vector<osg::Vec3f> here = activeGuards();
         guards.insert(guards.end(), here.begin(), here.end());
+        // Nor on top of anything that would attack.
+        const std::vector<std::pair<osg::Vec2f, float>> hostiles = activeHostiles();
 
         const MWPhysics::RayCastingInterface& rays = *MWBase::Environment::get().getWorld()->getRayCasting();
         const int solid
@@ -3895,6 +3939,9 @@ namespace OMWServer
             const float guard = nearestOf(guards, point);
             if (farthest && guard <= farthestGuard)
                 continue; // not far enough, and no better than what there is
+            if (std::any_of(hostiles.begin(), hostiles.end(),
+                    [&](const auto& hostile) { return (hostile.first - point).length() < hostile.second; }))
+                continue;
             // A ray from high above must hit terrain first (no roof, rock or tree), above water, nearly level
             const MWPhysics::RayCastingResult top = rays.castRay(
                 osg::Vec3f(point.x(), point.y(), 12000.f), osg::Vec3f(point.x(), point.y(), -4000.f), solid);
@@ -3931,6 +3978,18 @@ namespace OMWServer
                 break;
         }
         nearestGuard = farthestGuard;
+        nearestHostile.clear();
+        if (farthest)
+        {
+            const osg::Vec2f at(farthest->pos[0], farthest->pos[1]);
+            const std::pair<osg::Vec2f, float>* nearest = nullptr;
+            for (const auto& hostile : hostiles)
+                if (nearest == nullptr || (hostile.first - at).length2() < (nearest->first - at).length2())
+                    nearest = &hostile;
+            if (nearest != nullptr)
+                nearestHostile = std::to_string(static_cast<int>((nearest->first - at).length()))
+                    + " from the nearest hostile (reach " + std::to_string(static_cast<int>(nearest->second)) + ")";
+        }
         return farthest;
     }
 
