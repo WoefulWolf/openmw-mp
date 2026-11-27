@@ -1,7 +1,9 @@
 #ifndef OPENMW_MWMECHANICS_ACTORUTIL_H
 #define OPENMW_MWMECHANICS_ACTORUTIL_H
 
+#include <functional>
 #include <memory>
+#include <string_view>
 #include <optional>
 #include <set>
 #include <utility>
@@ -51,6 +53,14 @@ namespace MWMechanics
     /// Multiplayer: off in a client, where the server decides melee hits
     void setLocalHitsEnabled(bool enabled);
     bool areLocalHitsEnabled();
+
+    /// Multiplayer: lockpick and probe target and result; empty functions restore the default
+    using ToolTarget = std::function<MWWorld::Ptr(const MWWorld::Ptr& actor)>;
+    using ToolResult
+        = std::function<void(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message)>;
+    void setToolHooks(ToolTarget target, ToolResult result);
+    MWWorld::Ptr toolTarget(const MWWorld::Ptr& actor);
+    void toolResult(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message);
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor);
     bool hasWaterWalking(const MWWorld::Ptr& actor);
     bool isTargetMagicallyHidden(const MWWorld::Ptr& actor);

@@ -24,6 +24,7 @@ namespace Multiplayer::Protocol
             DialogueAction = 11,
             TestConsole = 12,
             ChoiceAnswer = 13,
+            UseTool = 14,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -50,6 +51,7 @@ namespace Multiplayer::Protocol
             ResetTimes = 124,
             JailSentence = 125,
             Choice = 126,
+            ObjectMoves = 127,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -137,6 +139,12 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::ChoiceAnswer));
                 w.write(m.mButton);
+            }
+
+            void operator()(const UseTool& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::UseTool));
+                writeRefNum(w, m.mTarget);
             }
 
             void operator()(const Talk& m) const
@@ -248,6 +256,20 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Notice));
                 w.writeString(m.mText);
+            }
+
+            void operator()(const ObjectMoves& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ObjectMoves));
+                w.write(static_cast<std::uint16_t>(m.mObjects.size()));
+                for (const ObjectMove& object : m.mObjects)
+                {
+                    writeRefNum(w, object.mRefNum);
+                    writeVec3(w, object.mPosition);
+                    writeVec3(w, object.mRotation);
+                    for (const float value : object.mAttitude)
+                        w.write(value);
+                }
             }
 
             void operator()(const Choice& m) const
@@ -688,6 +710,9 @@ namespace Multiplayer::Protocol
             case Type::ChoiceAnswer:
                 result = ChoiceAnswer{ r.read<std::int32_t>() };
                 break;
+            case Type::UseTool:
+                result = UseTool{ readRefNum(r) };
+                break;
             case Type::DialogueAction:
             {
                 DialogueAction m;
@@ -815,6 +840,24 @@ namespace Multiplayer::Protocol
             case Type::Notice:
                 result = Notice{ r.readString(maxReasonLength) };
                 break;
+            case Type::ObjectMoves:
+            {
+                ObjectMoves m;
+                const std::size_t count = r.read<std::uint16_t>();
+                if (count > maxObjectMoves)
+                    throw DecodeError("too many moved objects");
+                m.mObjects.resize(count);
+                for (ObjectMove& object : m.mObjects)
+                {
+                    object.mRefNum = readRefNum(r);
+                    object.mPosition = readVec3(r);
+                    object.mRotation = readVec3(r);
+                    for (float& value : object.mAttitude)
+                        value = r.read<float>();
+                }
+                result = std::move(m);
+                break;
+            }
             case Type::Choice:
             {
                 Choice m;

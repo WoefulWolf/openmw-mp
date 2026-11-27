@@ -1730,9 +1730,8 @@ namespace MWMechanics
             world->breakInvisibility(mPtr);
             if (mWeaponTypeId == ESM::WeaponType::PickProbe)
             {
-                // TODO: this will only work for the player, and needs to be fixed if NPCs should ever use
-                // lockpicks/probes.
-                MWWorld::Ptr target = world->getFocusObject();
+                // What the player looks at, unless a hook says otherwise
+                MWWorld::Ptr target = toolTarget(mPtr);
 
                 if (!target.isEmpty())
                 {
@@ -1741,8 +1740,7 @@ namespace MWMechanics
                         Security(mPtr).pickLock(target, mWeapon, resultMessage, resultSound);
                     else if (mWeapon.getType() == ESM::Probe::sRecordId)
                         Security(mPtr).probeTrap(target, mWeapon, resultMessage, resultSound);
-                    if (!resultMessage.empty())
-                        MWBase::Environment::get().getWindowManager()->messageBox(resultMessage);
+                    toolResult(mPtr, target, resultMessage);
                     if (!resultSound.empty())
                         sndMgr->playSound3D(target, ESM::RefId::stringRefId(resultSound), 1.0f, 1.0f);
                 }

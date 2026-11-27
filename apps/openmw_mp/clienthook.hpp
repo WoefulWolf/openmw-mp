@@ -68,6 +68,11 @@ namespace OMWMp
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
+        void applyObjectMoves();
+        void reportToolTarget(const MWWorld::Ptr& player);
+        // Script moves on the server, by its RefNum: when told and the move
+        std::map<std::uint64_t, std::pair<double, Multiplayer::Protocol::ObjectMove>> mObjectMoves;
+        double mObjectMovesApplied = 0;
         void updateFades();
         /// Respawn line for a door or friendly body tooltip
         std::string respawnLine(const MWWorld::ConstPtr& object) const;

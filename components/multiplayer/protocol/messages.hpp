@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 34;
+    constexpr std::uint16_t protocolVersion = 35;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -22,6 +22,7 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxDialogueTopics = 2048;
     constexpr std::size_t maxTopicLength = 256;
     constexpr std::size_t maxDialogueChoices = 32;
+    constexpr std::size_t maxObjectMoves = 4096;
     constexpr std::size_t maxJournalBytes = 4 * 1024 * 1024;
     constexpr std::size_t maxPhaseObjects = 65535;
 
@@ -128,6 +129,12 @@ namespace Multiplayer::Protocol
         std::string mLine;
     };
 
+    /// Lockpick or probe target, used when the swing lands
+    struct UseTool
+    {
+        RefNum mTarget;
+    };
+
     /// As GetButtonPressed reads it
     struct ChoiceAnswer
     {
@@ -220,6 +227,19 @@ namespace Multiplayer::Protocol
     struct Notice
     {
         std::string mText;
+    };
+
+    /// Script-moved objects, sent as they move and for each cell coming into view
+    struct ObjectMove
+    {
+        RefNum mRefNum; // Server's
+        Vec3 mPosition;
+        Vec3 mRotation; // Radians
+        float mAttitude[4] = { 0, 0, 0, 1 }; // As drawn (x, y, z, w); RotateWorld turns only this
+    };
+    struct ObjectMoves
+    {
+        std::vector<ObjectMove> mObjects;
     };
 
     /// A script MessageBox with buttons, answered with ChoiceAnswer
@@ -519,11 +539,11 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice>;
+        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

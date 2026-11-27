@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/cellstore.hpp"
@@ -133,6 +134,42 @@ namespace MWMechanics
     bool areLocalHitsEnabled()
     {
         return sLocalHitsEnabled;
+    }
+
+    namespace
+    {
+        ToolTarget& toolTargetHook()
+        {
+            static ToolTarget hook;
+            return hook;
+        }
+
+        ToolResult& toolResultHook()
+        {
+            static ToolResult hook;
+            return hook;
+        }
+    }
+
+    void setToolHooks(ToolTarget target, ToolResult result)
+    {
+        toolTargetHook() = std::move(target);
+        toolResultHook() = std::move(result);
+    }
+
+    MWWorld::Ptr toolTarget(const MWWorld::Ptr& actor)
+    {
+        if (toolTargetHook())
+            return toolTargetHook()(actor);
+        return MWBase::Environment::get().getWorld()->getFocusObject();
+    }
+
+    void toolResult(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message)
+    {
+        if (toolResultHook())
+            toolResultHook()(actor, target, message);
+        else if (!message.empty())
+            MWBase::Environment::get().getWindowManager()->messageBox(message);
     }
 
     bool isPlayerControlled(const MWWorld::Ptr& actor)

@@ -382,6 +382,9 @@ namespace MWWorld
 
         void undeleteObject(const Ptr& ptr) override;
 
+        /// Multiplayer: called after a non-player object is moved or turned
+        static void setTransformHook(std::function<void(const Ptr&)> hook);
+
         MWWorld::Ptr moveObject(
             const Ptr& ptr, const osg::Vec3f& position, bool movePhysics = true, bool moveToActive = false) override;
         ///< @return an updated Ptr in case the Ptr's cell changes

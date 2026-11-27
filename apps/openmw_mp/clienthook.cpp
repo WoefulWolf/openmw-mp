@@ -8,6 +8,9 @@
 #include "../openmw/mwbase/journal.hpp"
 
 #include <components/esm3/loadacti.hpp>
+#include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadprob.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/esm3/esmreader.hpp>
 
 #include <chrono>
@@ -196,6 +199,7 @@ namespace OMWMp
     {
         MWWorld::Class::setToolTipExtra({});
         MWGui::Console::setCommandHook({});
+        MWMechanics::setToolHooks({}, {});
     }
 
     std::string ClientHook::respawnLine(const MWWorld::ConstPtr& object) const
@@ -334,6 +338,8 @@ namespace OMWMp
                     Net::Delivery::Reliable);
             return true;
         });
+        // The server picks or probes what we faced when swinging; here it only animates
+        MWMechanics::setToolHooks([](const MWWorld::Ptr&) { return MWWorld::Ptr(); }, {});
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
@@ -426,6 +432,13 @@ namespace OMWMp
         if (const auto* notice = std::get_if<Protocol::Notice>(&message))
         {
             MWBase::Environment::get().getWindowManager()->messageBox(withOwnKeys(notice->mText));
+            return;
+        }
+        if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
+        {
+            // Latest wins, and restarts the wait for an object not here yet
+            for (const Protocol::ObjectMove& move : moves->mObjects)
+                mObjectMoves[key(move.mRefNum)] = { now(), move };
             return;
         }
         if (const auto* choice = std::get_if<Protocol::Choice>(&message))
@@ -612,7 +625,10 @@ namespace OMWMp
             // A click can start and end between two server ticks
             const bool attacking = controls->mUse != MWMechanics::AttackType::NoAttack;
             if (attacking && !mAttackHeld)
+            {
                 ++mAttacks;
+                reportToolTarget(player);
+            }
             mAttackHeld = attacking;
         }
 
@@ -638,6 +654,7 @@ namespace OMWMp
         poll();
         mark();
         applyRemovals();
+        applyObjectMoves();
         mark();
         applyPhase();
         mark();
@@ -1241,6 +1258,88 @@ namespace OMWMp
             mEndpoint->send(
                 mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ target })), Net::Delivery::Reliable);
         return true;
+    }
+
+    void ClientHook::reportToolTarget(const MWWorld::Ptr& player)
+    {
+        // Tell the server what we face before the press arrives, so its swing picks or probes that
+        if (!mEndpoint || mDisconnected
+            || player.getClass().getCreatureStats(player).getDrawState() != MWMechanics::DrawState::Weapon)
+            return;
+        const MWWorld::InventoryStore& inventory = player.getClass().getInventoryStore(player);
+        const MWWorld::ConstContainerStoreIterator held = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
+        if (held == inventory.end()
+            || (held->getType() != ESM::Lockpick::sRecordId && held->getType() != ESM::Probe::sRecordId))
+            return;
+        const MWWorld::Ptr target = MWBase::Environment::get().getWorld()->getFocusObject();
+        if (target.isEmpty() || target.getClass().isActor())
+            return;
+        const ESM::RefNum refNum = target.getCellRef().getRefNum();
+        Protocol::RefNum server{ refNum.mIndex, refNum.mContentFile };
+        if (!refNum.hasContentFile())
+        {
+            const auto found = mLocalToServer.find(key(server));
+            if (found == mLocalToServer.end())
+                return;
+            server = { static_cast<std::uint32_t>(found->second & 0xffffffffu),
+                static_cast<std::int32_t>(found->second >> 32) };
+        }
+        mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::UseTool{ server })),
+            Net::Delivery::Reliable);
+    }
+
+    void ClientHook::applyObjectMoves()
+    {
+        // Glide toward where the server's script put objects; it sends a few moves a second
+        if (mObjectMoves.empty())
+            return;
+        const double time = now();
+        const float frame = static_cast<float>(std::clamp(time - mObjectMovesApplied, 0.0, 0.25));
+        mObjectMovesApplied = time;
+        const float follow = std::min(1.f, frame / 0.1f);
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        for (auto it = mObjectMoves.begin(); it != mObjectMoves.end();)
+        {
+            const Protocol::ObjectMove& target = it->second.second;
+            MWWorld::Ptr ptr = localObject(target.mRefNum);
+            if (ptr.isEmpty() || !ptr.isInCell() || !scene.isCellActive(*ptr.getCell())
+                || ptr.getRefData().getBaseNode() == nullptr)
+            {
+                // Cell still loading. It's resent when the cell shows again, so old ones can go
+                if (time - it->second.first > 10.0)
+                    it = mObjectMoves.erase(it);
+                else
+                    ++it;
+                continue;
+            }
+            const osg::Vec3f to(target.mPosition.mX, target.mPosition.mY, target.mPosition.mZ);
+            const osg::Quat toAttitude(target.mAttitude[0], target.mAttitude[1], target.mAttitude[2], target.mAttitude[3]);
+            const osg::Vec3f from = ptr.getRefData().getPosition().asVec3();
+            const osg::Quat fromAttitude = ptr.getRefData().getBaseNode()->getAttitude();
+            // Far (cell coming into view, teleport): snap
+            const bool snap = (to - from).length() > 512.f;
+            const osg::Vec3f position = snap || (to - from).length() < 0.5f ? to : from + (to - from) * follow;
+            osg::Quat attitude;
+            attitude.slerp(snap ? 1.f : follow, fromAttitude, toAttitude);
+            ESM::Position stated = ptr.getRefData().getPosition();
+            stated.rot[0] = target.mRotation.mX;
+            stated.rot[1] = target.mRotation.mY;
+            stated.rot[2] = target.mRotation.mZ;
+            ptr.getRefData().setPosition(stated);
+            if (position != from)
+                ptr = world.moveObject(ptr, position);
+            world.rotateWorldObject(ptr, attitude);
+            const bool arrived
+                = position == to && std::abs(attitude.asVec4() * toAttitude.asVec4()) > 0.99999;
+            if (arrived)
+            {
+                world.rotateWorldObject(ptr, toAttitude);
+                it = mObjectMoves.erase(it);
+            }
+            else
+                ++it;
+        }
     }
 
     MWWorld::Ptr ClientHook::localObject(const Protocol::RefNum& server) const

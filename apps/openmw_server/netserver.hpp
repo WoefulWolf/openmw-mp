@@ -241,6 +241,9 @@ namespace OMWServer
             std::optional<MWScript::Locals> mConversationSpeakerLocals;
             std::vector<std::string> mNotices; // sent at the end of the tick
             NullWindowManager::Choices mChoices; // script choice prompts and answers
+            // What the client aimed the last lockpick or probe at; used once
+            std::optional<ESM::RefNum> mToolTarget;
+            std::optional<Story::Lock> mToolWorldLock; // world lock while the story's is swapped in
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             std::optional<std::uint64_t> mSentPhase; // same for the phase
             bool mStoryTested = false;
@@ -283,6 +286,8 @@ namespace OMWServer
         // Its phase, else the world as it was
         bool visibleFor(const Player& player, const MWWorld::Ptr& object) const;
         std::vector<MWWorld::Ptr> foesOf(const MWWorld::Ptr& body) const;
+        // Moved or rotated by scripts since last sent; sent a few times a second
+        std::set<ESM::RefNum> mMovedObjects;
         // Nearest temple or shrine marker, or outside its town if wanted
         struct WakePlace
         {
@@ -291,6 +296,7 @@ namespace OMWServer
             std::string mTown;
         };
         WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;
+        Player* playerWithBody(const MWWorld::Ptr& actor);
         std::string describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();

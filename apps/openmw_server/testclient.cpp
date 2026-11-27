@@ -100,6 +100,7 @@ int main(int argc, char** argv)
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
     std::uint8_t attacks = 0;
+    bool holdWeapon = false; // "ready": what it has equipped held out
     long long lastTapCycle = -1;
     for (int i = 1; i + 1 < argc; i += 2)
     {
@@ -366,6 +367,13 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
+                {
+                    for (const Protocol::ObjectMove& move : moves->mObjects)
+                        std::printf("%s: MOVED %u:%d at (%.0f, %.0f, %.0f) turned (%.2f, %.2f, %.2f)\n", name.c_str(),
+                            move.mRefNum.mIndex, move.mRefNum.mContentFile, move.mPosition.mX, move.mPosition.mY,
+                            move.mPosition.mZ, move.mRotation.mX, move.mRotation.mY, move.mRotation.mZ);
+                }
                 else if (const auto* choice = std::get_if<Protocol::Choice>(&message))
                 {
                     std::string buttons;
@@ -969,6 +977,19 @@ int main(int argc, char** argv)
                 endpoint->send(connection,
                     Protocol::encode(Protocol::ClientMessage(Protocol::ChoiceAnswer{ std::stoi(step.substr(6)) })),
                     Net::Delivery::Reliable);
+            else if (step.rfind("equip ", 0) == 0)
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::UseItem{ step.substr(6) })),
+                    Net::Delivery::Reliable); // as a player uses an item from its inventory
+            else if (step == "ready")
+                holdWeapon = true; // what it holds out, from now on
+            else if (step.rfind("pick ", 0) == 0)
+            {
+                // Face it, then one swing of the held lockpick or probe
+                endpoint->send(connection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::UseTool{ objectOf(step.substr(5)) })),
+                    Net::Delivery::Reliable);
+                ++attacks;
+            }
             else
             {
                 const std::size_t space = step.find(' ');
@@ -1119,6 +1140,8 @@ int main(int argc, char** argv)
                     }
                 }
             }
+            if (holdWeapon)
+                input.mStance = 1;
             if (reportSpeed > 0.f)
             {
                 // Walk on from where the last input left the player, at the server's last height

@@ -1033,6 +1033,20 @@ namespace MWWorld
         }
     }
 
+    namespace
+    {
+        std::function<void(const Ptr&)>& transformHook()
+        {
+            static std::function<void(const Ptr&)> hook;
+            return hook;
+        }
+    }
+
+    void World::setTransformHook(std::function<void(const Ptr&)> hook)
+    {
+        transformHook() = std::move(hook);
+    }
+
     MWWorld::Ptr World::moveObject(
         const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics, bool keepActive)
     {
@@ -1147,6 +1161,8 @@ namespace MWWorld
         {
             mRendering->pagingBlacklistObject(mStore.find(ptr.getCellRef().getRefId()), ptr);
             mWorldScene->removeFromPagedRefs(newPtr);
+            if (transformHook())
+                transformHook()(newPtr);
         }
 
         return newPtr;
@@ -1247,6 +1263,8 @@ namespace MWWorld
             if (const auto object = mPhysics->getObject(ptr))
                 updateNavigatorObject(*object);
         }
+        if (transformHook() && ptr != mPlayer->getPlayer())
+            transformHook()(ptr);
     }
 
     void World::adjustPosition(const Ptr& ptr, bool force)
@@ -1344,6 +1362,8 @@ namespace MWWorld
 
             if (const auto object = mPhysics->getObject(ptr))
                 updateNavigatorObject(*object);
+            if (transformHook() && ptr != mPlayer->getPlayer())
+                transformHook()(ptr);
         }
     }
 

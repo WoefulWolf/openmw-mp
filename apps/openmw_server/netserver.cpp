@@ -40,7 +40,9 @@
 #include <components/misc/strings/algorithm.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadgmst.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/rng.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/esm/attr.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/strings/lower.hpp>
@@ -178,6 +180,43 @@ namespace OMWServer
                 return 0;
             return static_cast<std::uint8_t>(group[4] - '0');
         }
+
+        Protocol::ObjectMove objectMoveOf(const MWWorld::Ptr& ptr)
+        {
+            const ESM::Position& position = ptr.getRefData().getPosition();
+            const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+            Protocol::ObjectMove move{ { refNum.mIndex, refNum.mContentFile },
+                { position.pos[0], position.pos[1], position.pos[2] },
+                { position.rot[0], position.rot[1], position.rot[2] } };
+            const osg::Quat attitude = ptr.getRefData().getBaseNode() != nullptr
+                ? ptr.getRefData().getBaseNode()->getAttitude()
+                : Misc::Convert::makeOsgQuat(position);
+            for (int i = 0; i < 4; ++i)
+                move.mAttitude[i] = static_cast<float>(attitude[i]);
+            return move;
+        }
+
+        // Moved or rotated by a script
+        bool movedFromContent(const MWWorld::Ptr& ptr)
+        {
+            if (ptr.getClass().isActor() || ptr.getType() == ESM::Door::sRecordId || ptr.mRef->isDeleted()
+                || !ptr.getCellRef().getRefNum().hasContentFile())
+                return false;
+            const ESM::Position& now = ptr.getRefData().getPosition();
+            const ESM::Position& placed = ptr.getCellRef().getPosition();
+            for (int i = 0; i < 3; ++i)
+                if (std::abs(now.pos[i] - placed.pos[i]) > 0.5f || std::abs(now.rot[i] - placed.rot[i]) > 0.001f)
+                    return true;
+            // Turned as drawn only (RotateWorld).
+            if (ptr.getRefData().getBaseNode() == nullptr)
+                return false;
+            const osg::Quat drawn = ptr.getRefData().getBaseNode()->getAttitude();
+            const osg::Quat stated = Misc::Convert::makeOsgQuat(now);
+            return std::abs(drawn.asVec4() * stated.asVec4()) < 0.99999;
+        }
+
+        // In snapshots: 10 a second
+        constexpr std::uint32_t objectMovesEvery = 3;
 
         constexpr float presentationRange = 4096.f;
 
@@ -367,6 +406,8 @@ namespace OMWServer
         MWWorld::World::setJailHook({});
         MWMechanics::Actors::setNoticeGate({});
         MWWorld::CellStore::setRespawnHook({});
+        MWWorld::World::setTransformHook({});
+        MWMechanics::setToolHooks({}, {});
     }
 
     void NetServer::restoreWorld()
@@ -461,6 +502,71 @@ namespace OMWServer
             MWMechanics::AiPursue::setArrestHook(
                 [this](const MWWorld::Ptr& guard, const MWWorld::Ptr& target) { return arrest(guard, target); });
             MWWorld::World::setJailHook([this](const MWWorld::Ptr& body) { sentenceToJail(body); });
+            // A body picks or probes what its client aimed at, once, with the story's lock in place
+            MWMechanics::setToolHooks(
+                [this](const MWWorld::Ptr& actor) -> MWWorld::Ptr {
+                    Player* player = playerWithBody(actor);
+                    if (player == nullptr)
+                        return {};
+                    if (!player->mToolTarget)
+                    {
+                        Log(Debug::Verbose) << "Security: " << player->mName << " swings at nothing";
+                        return {};
+                    }
+                    const ESM::RefNum refNum = *player->mToolTarget;
+                    player->mToolTarget.reset();
+                    MWWorld::Ptr target = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+                    if (target.isEmpty() || !target.isInCell() || !target.getRefData().isEnabled()
+                        || !visibleFor(*player, target)
+                        || target.getCell()->getCell()->getWorldSpace() != actor.getCell()->getCell()->getWorldSpace()
+                        || (target.getRefData().getPosition().asVec3() - actor.getRefData().getPosition().asVec3()).length()
+                            > MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack)
+                        return {};
+                    if (player->mStory)
+                    {
+                        const auto own = player->mStory->locks().find(refNum);
+                        if (own != player->mStory->locks().end())
+                        {
+                            MWWorld::CellRef& ref = target.getCellRef();
+                            player->mToolWorldLock = Story::Lock{ ref.getLockLevel(), ref.isLocked() };
+                            ref.setLockLevel(own->second.mLevel);
+                            ref.setLocked(own->second.mLocked);
+                        }
+                    }
+                    return target;
+                },
+                [this](const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message) {
+                    Player* player = playerWithBody(actor);
+                    if (player == nullptr)
+                        return;
+                    MWWorld::CellRef& ref = target.getCellRef();
+                    if (player->mToolWorldLock)
+                    {
+                        // Picked in the story: its lock changes, the world's stays
+                        player->mStory->locks()[ref.getRefNum()] = Story::Lock{ ref.getLockLevel(), ref.isLocked() };
+                        ref.setLockLevel(player->mToolWorldLock->mLevel);
+                        ref.setLocked(player->mToolWorldLock->mLocked);
+                        player->mToolWorldLock.reset();
+                    }
+                    // The tool is gone once its uses are spent
+                    MWWorld::InventoryStore& inventory = actor.getClass().getInventoryStore(actor);
+                    const MWWorld::ContainerStoreIterator tool = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
+                    Log(Debug::Info) << "Security: " << player->mName << " uses "
+                                     << (tool != inventory.end() ? tool->getCellRef().getRefId().toDebugString()
+                                                                 : std::string("its last use"))
+                                     << " on " << ref.getRefId() << ": " << message << " (lock " << ref.getLockLevel()
+                                     << (ref.isLocked() ? ", locked" : ", open") << ", trap "
+                                     << (ref.getTrap().empty() ? std::string("none") : ref.getTrap().toDebugString())
+                                     << ")";
+                    if (!message.empty())
+                        player->mNotices.emplace_back(message);
+                });
+            // Actors and doors have their own state in snapshots
+            MWWorld::World::setTransformHook([this](const MWWorld::Ptr& ptr) {
+                if (ptr.isInCell() && !ptr.getClass().isActor() && ptr.getType() != ESM::Door::sRecordId
+                    && ptr.getCellRef().getRefNum().isSet())
+                    mMovedObjects.insert(ptr.getCellRef().getRefNum());
+            });
             MWMechanics::Actors::setNoticeGate([this](const MWWorld::Ptr& actor) {
                 if (mReturning.empty() || !actor.getCellRef().getRefNum().isSet())
                     return true;
@@ -823,6 +929,11 @@ namespace OMWServer
         }
         else if (std::get_if<Protocol::ContainerClose>(&message))
             player.mOpenContainer.reset();
+        else if (const auto* tool = std::get_if<Protocol::UseTool>(&message))
+        {
+            // Checked in the tool hook when the swing lands: in reach, seen, tool in hand
+            player.mToolTarget = ESM::RefNum{ tool->mTarget.mIndex, tool->mTarget.mContentFile };
+        }
         else if (const auto* answer = std::get_if<Protocol::ChoiceAnswer>(&message))
         {
             // Read by the script's next GetButtonPressed
@@ -3657,6 +3768,14 @@ namespace OMWServer
         }
     }
 
+    NetServer::Player* NetServer::playerWithBody(const MWWorld::Ptr& actor)
+    {
+        for (auto& [connection, player] : mPlayers)
+            if (player.mWelcomed && mBodies.find(player.mBody) == actor)
+                return &player;
+        return nullptr;
+    }
+
     NetServer::WakePlace NetServer::wakePlace(const Player& player, const MWWorld::Ptr& body) const
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -4247,6 +4366,19 @@ namespace OMWServer
         noticeTeleports();
         const MWWorld::Scene::CellStoreCollection& activeCells
             = MWBase::Environment::get().getWorldScene()->getActiveCells();
+        // To those who see them, a few times a second
+        std::vector<MWWorld::Ptr> moved;
+        if (!mMovedObjects.empty() && tick % objectMovesEvery == 0)
+        {
+            MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+            for (const ESM::RefNum& refNum : mMovedObjects)
+            {
+                const MWWorld::Ptr ptr = worldModel.getPtr(refNum);
+                if (!ptr.isEmpty() && ptr.isInCell() && !ptr.mRef->isDeleted())
+                    moved.push_back(ptr);
+            }
+            mMovedObjects.clear();
+        }
 
         for (auto& [connection, player] : mPlayers)
         {
@@ -4361,6 +4493,7 @@ namespace OMWServer
                     toWireRefNum(refNum), lock.first, static_cast<std::uint8_t>(lock.second ? 1 : 0) });
             };
             std::set<const void*> inViewNow;
+            Protocol::ObjectMoves objectMoves;
             Protocol::ObjectsRemoved removedInNewCells;
             std::vector<Protocol::ObjectPlaced> placedInNewCells;
             std::vector<Protocol::ActorEquipment> equipmentInNewCells;
@@ -4384,6 +4517,10 @@ namespace OMWServer
                                 placedInNewCells.push_back(placedMessage(ptr)); // dropped and placed items
                             }
                             noteLock(ptr);
+                            // Moved by scripts before this player came
+                            if (movedFromContent(ptr) && visibleFor(player, ptr)
+                                && objectMoves.mObjects.size() < Protocol::maxObjectMoves)
+                                objectMoves.mObjects.push_back(objectMoveOf(ptr));
                             // Levelled items roll differently on the client
                             if (refNum.isSet() && !mBodies.isBody(refNum) && ptr.getType() == ESM::NPC::sRecordId
                                 && !ptr.mRef->isDeleted())
@@ -4442,6 +4579,15 @@ namespace OMWServer
                 else
                     ++known;
             }
+            for (const MWWorld::Ptr& ptr : moved)
+            {
+                // A newly viewed cell already sent it above
+                if (player.mKnownCells.contains(ptr.getCell()) && inViewNow.contains(ptr.getCell())
+                    && visibleFor(player, ptr) && objectMoves.mObjects.size() < Protocol::maxObjectMoves)
+                    objectMoves.mObjects.push_back(objectMoveOf(ptr));
+            }
+            if (!objectMoves.mObjects.empty())
+                send(connection, objectMoves, Net::Delivery::Reliable); // where it comes to rest must arrive
             if (!removedInNewCells.mObjects.empty())
                 send(connection, removedInNewCells, Net::Delivery::Reliable);
             if (!lockChanges.mLocks.empty())
