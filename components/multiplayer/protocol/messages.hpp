@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 30;
+    constexpr std::uint16_t protocolVersion = 31;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -191,6 +191,7 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sContinued = 1;
         static constexpr std::uint8_t sRefused = 2; // The speaker won't talk
         static constexpr std::uint8_t sEnded = 3; // Goodbye, or the speaker left
+        static constexpr std::uint8_t sForced = 4; // Talks unasked, like a guard arresting
         struct Response
         {
             std::string mTitle; // Topic; empty for a greeting or a choice answer

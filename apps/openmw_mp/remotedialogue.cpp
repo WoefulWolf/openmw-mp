@@ -118,9 +118,25 @@ namespace OMWMp
 
     void RemoteDialogueManager::apply(const Protocol::DialogueReply& reply)
     {
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (reply.mStatus == Protocol::DialogueReply::sForced)
+        {
+            // Forced greeting, e.g. a guard arrest; replaces any open conversation
+            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(
+                ESM::RefNum{ reply.mActor.mIndex, reply.mActor.mContentFile });
+            if (actor.isEmpty())
+                return;
+            if (mActive)
+                windows.removeGuiMode(MWGui::GM_Dialogue);
+            reset();
+            mSpeaker = reply.mActor;
+            mGreeting = reply;
+            mGreeting->mStatus = Protocol::DialogueReply::sStarted;
+            windows.pushGuiMode(MWGui::GM_Dialogue, actor);
+            return;
+        }
         if (reply.mActor.mIndex != mSpeaker.mIndex || reply.mActor.mContentFile != mSpeaker.mContentFile)
             return; // a conversation we already left
-        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
         if (!mActive && mRequested)
         {
             // Only a greeting opens the window

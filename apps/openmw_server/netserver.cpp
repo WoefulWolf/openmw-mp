@@ -57,6 +57,7 @@
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
 #include "../openmw/mwmechanics/aipackage.hpp"
+#include "../openmw/mwmechanics/aipursue.hpp"
 #include "../openmw/mwmechanics/aitravel.hpp"
 #include "../openmw/mwmechanics/steering.hpp"
 #include "../openmw/mwworld/actionteleport.hpp"
@@ -326,6 +327,7 @@ namespace OMWServer
 
     NetServer::~NetServer()
     {
+        MWMechanics::AiPursue::setArrestHook({});
         MWWorld::CellStore::setRespawnHook({});
     }
 
@@ -418,6 +420,8 @@ namespace OMWServer
                 .mKillerKeepsDead = [this](const std::string& character, const ESM::RefNum& actor,
                                         const ESM::RefId& record) { return keepDeadFor(character, actor, record); },
             });
+            MWMechanics::AiPursue::setArrestHook(
+                [this](const MWWorld::Ptr& guard, const MWWorld::Ptr& target) { return arrest(guard, target); });
             MWWorld::CellStore::setRespawnHook([this](MWWorld::CellStore& cell) {
                 tellRestored(mRespawns.restore(cell, Respawns::Clock::now()));
             });
@@ -1673,6 +1677,8 @@ namespace OMWServer
             dialogue.goodbyeSelected();
             player.mTalkingTo.reset();
             send(connection, dialogueReply(refNum, Protocol::DialogueReply::sEnded, said), Net::Delivery::Reliable);
+            if (player.mArrestedBy == refNum)
+                endArrest(player);
             return;
         }
         ConversationStep before = beforeStep(player, speaker, body);
@@ -3049,8 +3055,111 @@ namespace OMWServer
         }
     }
 
+    bool NetServer::arrest(const MWWorld::Ptr& guard, const MWWorld::Ptr& target)
+    {
+        for (auto& [connection, player] : mPlayers)
+        {
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty() || body != target)
+                continue;
+            if (!player.mWelcomed || !player.mStory)
+                return false;
+            // One guard talks; the others wait by it until it is done.
+            if (player.mArrestedBy)
+                return true;
+            const ESM::RefNum guardNum = guard.getCellRef().getRefNum();
+            StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+            scope.useLocals(guard);
+            ConversationStep before = beforeStep(player, guard, body);
+            MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
+            if (player.mTalkingTo)
+            {
+                dialogue.goodbyeSelected(); // the arrest ends whatever conversation it was in
+                DialogueCollector none;
+                send(connection, dialogueReply(*player.mTalkingTo, Protocol::DialogueReply::sEnded, none),
+                    Net::Delivery::Reliable);
+            }
+            player.mTalkingTo.reset();
+            player.mConversationStory = before.mStory;
+            player.mConversationSpeakerLocals = before.mSpeakerLocals;
+            DialogueCollector said;
+            const bool started = dialogue.startDialogue(guard, &said);
+            afterStep(player, body, before);
+            if (!started)
+                return false; // nothing to say: the engine goes on
+            player.mTalkingTo = guardNum;
+            player.mArrestedBy = guardNum;
+            player.mTalkSince = ++mConversations;
+            Log(Debug::Info) << "Crime: " << guard.getCellRef().getRefId() << " arrests " << player.mName
+                             << " (bounty " << body.getClass().getNpcStats(body).getBounty() << ")";
+            send(connection, dialogueReply(guardNum, Protocol::DialogueReply::sForced, said), Net::Delivery::Reliable);
+            return true;
+        }
+        return false;
+    }
+
+    void NetServer::endArrest(Player& player)
+    {
+        player.mArrestedBy.reset();
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || body.getClass().getNpcStats(body).getBounty() <= 0)
+            return; // paid or served
+        // Resisting arrest
+        int attacking = 0;
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            std::vector<MWWorld::Ptr> guards;
+            const auto pursuing = [&](const MWWorld::Ptr& actor) {
+                const MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+                for (const auto& package : ai)
+                    if (package->getTypeId() == MWMechanics::AiPackageTypeId::Pursue && package->targetIs(body))
+                        guards.push_back(actor);
+                return true;
+            };
+            cell->forEachType<ESM::NPC>(pursuing);
+            for (const MWWorld::Ptr& guard : guards)
+            {
+                if (guard.getClass().getCreatureStats(guard).isDead())
+                    continue;
+                mechanics.startCombat(guard, body, nullptr);
+                ++attacking;
+            }
+        }
+        Log(Debug::Info) << "Crime: " << player.mName << " resists arrest; " << attacking << " guards attack";
+    }
+
+    void NetServer::watchArrests()
+    {
+        const float reach = MWBase::Environment::get().getWorld()->getMaxActivationDistance() * 2.f + activationSlack;
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mArrestedBy)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            const MWWorld::Ptr guard = MWBase::Environment::get().getWorldModel()->getPtr(*player.mArrestedBy);
+            const bool near = !body.isEmpty() && !guard.isEmpty() && guard.isInCell()
+                && !guard.getClass().getCreatureStats(guard).isDead()
+                && (guard.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length() <= reach;
+            if (near && player.mTalkingTo == player.mArrestedBy)
+                continue;
+            // Walked away or the conversation ended: as good as goodbye
+            if (player.mTalkingTo == player.mArrestedBy && player.mStory && !body.isEmpty())
+            {
+                StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
+                DialogueCollector none;
+                send(connection, dialogueReply(*player.mArrestedBy, Protocol::DialogueReply::sEnded, none),
+                    Net::Delivery::Reliable);
+                player.mTalkingTo.reset();
+            }
+            endArrest(player);
+        }
+    }
+
     void NetServer::holdSpeakers()
     {
+        watchArrests();
         // Each speaker's first talker
         std::map<std::uint64_t, std::pair<ESM::RefNum, const Player*>> speakers;
         for (const auto& [connection, player] : mPlayers)

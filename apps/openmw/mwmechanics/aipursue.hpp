@@ -3,6 +3,8 @@
 
 #include "typedaipackage.hpp"
 
+#include <functional>
+
 namespace ESM
 {
     namespace AiSequence
@@ -30,6 +32,9 @@ namespace MWMechanics
             float duration) override;
 
         static constexpr AiPackageTypeId getTypeId() { return AiPackageTypeId::Pursue; }
+
+        /// Multiplayer: a guard reaching a remote player calls this; true keeps it pursuing
+        static void setArrestHook(std::function<bool(const MWWorld::Ptr& guard, const MWWorld::Ptr& target)> hook);
 
         static constexpr Options makeDefaultOptions()
         {

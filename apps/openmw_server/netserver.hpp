@@ -206,6 +206,7 @@ namespace OMWServer
             std::vector<std::byte> mSavedCharacter;
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
+            std::optional<ESM::RefNum> mArrestedBy; // guard in an arrest conversation
             std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
             // At conversation start: an escort it starts is undone back to here
             std::optional<Story::Snapshot> mConversationStory;
@@ -400,6 +401,12 @@ namespace OMWServer
         /// The killer's story keeps the respawned quest actor dead. False if not playing
         bool keepDeadFor(const std::string& character, const ESM::RefNum& actor, const ESM::RefId& record);
         static void keepDead(Player& player, const ESM::RefNum& actor, const ESM::RefId& record);
+        /// The first guard arrests; the rest wait. False unless the target is a player's body
+        bool arrest(const MWWorld::Ptr& guard, const MWWorld::Ptr& target);
+        /// Unpaid, every pursuing guard attacks
+        void endArrest(Player& player);
+        /// Walking away from the arresting guard counts as resisting
+        void watchArrests();
         LootRules mLoot;
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;

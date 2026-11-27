@@ -16,6 +16,16 @@
 
 namespace MWMechanics
 {
+    namespace
+    {
+        std::function<bool(const MWWorld::Ptr&, const MWWorld::Ptr&)> sArrestHook;
+    }
+
+    void AiPursue::setArrestHook(std::function<bool(const MWWorld::Ptr& guard, const MWWorld::Ptr& target)> hook)
+    {
+        sArrestHook = std::move(hook);
+    }
+
 
     AiPursue::AiPursue(const MWWorld::Ptr& actor)
     {
@@ -67,6 +77,9 @@ namespace MWMechanics
         {
             if (!MWBase::Environment::get().getWorld()->getLOS(target, actor))
                 return false;
+            // Multiplayer: the server arrests a remote player
+            if (sArrestHook && MWBase::Environment::get().getWorld()->isRemotePlayer(target))
+                return !sArrestHook(actor, target);
             MWBase::Environment::get().getWindowManager()->pushGuiMode(
                 MWGui::GM_Dialogue, actor); // Arrest player when reached
             return true;

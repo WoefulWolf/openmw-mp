@@ -1157,8 +1157,7 @@ namespace MWMechanics
 
     void Actors::updateCrimePursuit(const MWWorld::Ptr& ptr, float duration, SidingCache& cachedAllies) const
     {
-        const MWWorld::Ptr player = getPlayer();
-        if (ptr == player)
+        if (isPlayerControlled(ptr))
             return;
 
         const auto& actorClass = ptr.getClass();
@@ -1169,13 +1168,18 @@ namespace MWMechanics
         CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
         NpcStats& npcStats = ptr.getClass().getNpcStats(ptr);
 
+        const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
+        const auto world = MWBase::Environment::get().getWorld();
+
+        // Guards see every player with a bounty, local or remote
+        std::vector<MWWorld::Ptr> players = world->getRemotePlayers();
+        players.push_back(getPlayer());
+        for (const MWWorld::Ptr& player : players)
+        {
         const auto& playerClass = player.getClass();
         const auto& playerStats = playerClass.getNpcStats(player);
         if (playerStats.isWerewolf())
-            return;
-
-        const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
-        const auto world = MWBase::Environment::get().getWorld();
+            continue;
 
         if (actorClass.isClass(ptr, "Guard") && !creatureStats.getAiSequence().isInPursuit()
             && !creatureStats.getAiSequence().isInCombat()
@@ -1205,6 +1209,7 @@ namespace MWMechanics
                 creatureStats.setAlarmed(true);
                 npcStats.setCrimeId(world->getPlayer().getNewCrimeId());
             }
+        }
         }
 
         // if I was a witness to a crime

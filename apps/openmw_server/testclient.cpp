@@ -90,6 +90,7 @@ int main(int argc, char** argv)
     std::string equip; // record ids to use (equip) once joined, comma-separated
     float fightRange = 110.f; // --fight: how close to stand before attacking
     std::uint32_t fightActor = 0; // --fight-actor: by reference index, instead of the nearest
+    bool resist = false; // --resist: say goodbye when a guard arrests this character
     // --report-walk: units a second; reports its own positions like a real client
     float reportSpeed = 0.f;
     float reportClimb = 0.f; // --report-climb: units a second of rise while walking, like a cheat
@@ -188,6 +189,8 @@ int main(int argc, char** argv)
             castSpell = value;
         else if (key == "--fight-range")
             fightRange = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--resist")
+            resist = value != "0";
         else if (key == "--fight-actor")
             fightActor = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
         else if (key == "--report-walk")
@@ -423,9 +426,18 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* reply = std::get_if<Protocol::DialogueReply>(&message))
                 {
-                    static const char* const statuses[] = { "greets", "answers", "will not talk", "ends the conversation" };
+                    static const char* const statuses[]
+                        = { "greets", "answers", "will not talk", "ends the conversation", "starts talking unasked" };
                     std::printf("%s: speaker %u %s\n", name.c_str(), reply->mActor.mIndex,
-                        reply->mStatus < 4 ? statuses[reply->mStatus] : "?");
+                        reply->mStatus < 5 ? statuses[reply->mStatus] : "?");
+                    // --resist says goodbye to an arresting guard
+                    if (reply->mStatus == Protocol::DialogueReply::sForced && resist)
+                    {
+                        Protocol::DialogueAction goodbye;
+                        goodbye.mKind = Protocol::DialogueAction::sGoodbye;
+                        pendingAction = goodbye;
+                        pendingAt = Clock::now() + std::chrono::seconds(2);
+                    }
                     // Where the speaker stands and how far it's turned from facing this player
                     for (const Protocol::ActorState& a : last.mActors)
                     {
