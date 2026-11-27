@@ -2529,6 +2529,14 @@ namespace OMWServer
         const auto nowReal = Respawns::Clock::now();
         std::erase_if(times, [&](const auto& entry) { return entry.second <= nowReal && !loaded.contains(entry.first); });
         std::map<ESM::RefNum, Respawns::Clock::time_point> friendly = mRespawns.friendlyTimes();
+        // Due but still waiting is sent too, so clients don't count past the time
+        const auto markDue = [&](auto& map) {
+            for (auto& [key, due] : map)
+                if (due <= nowReal)
+                    due = Respawns::Clock::time_point::min();
+        };
+        markDue(times);
+        markDue(friendly);
         if (times != mSentResetTimes || friendly != mSentFriendlyTimes)
         {
             mSentResetTimes = std::move(times);
@@ -2548,14 +2556,18 @@ namespace OMWServer
         {
             if (message.mCells.size() >= Protocol::maxRemovedObjects)
                 break;
-            const auto left = std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
+            const auto left = due == Respawns::Clock::time_point::min()
+                ? 0
+                : std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
             message.mCells.push_back({ cell.serializeText(), static_cast<std::uint32_t>(std::max<long long>(0, left)) });
         }
         for (const auto& [refNum, due] : mSentFriendlyTimes)
         {
             if (message.mActors.size() >= Protocol::maxRemovedObjects)
                 break;
-            const auto left = std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
+            const auto left = due == Respawns::Clock::time_point::min()
+                ? 0
+                : std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
             message.mActors.push_back(
                 { { refNum.mIndex, refNum.mContentFile }, static_cast<std::uint32_t>(std::max<long long>(0, left)) });
         }
