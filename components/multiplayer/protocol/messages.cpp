@@ -388,6 +388,7 @@ namespace Multiplayer::Protocol
                 w.write(static_cast<std::uint16_t>(m.mSpells.size()));
                 for (const std::string& spell : m.mSpells)
                     w.writeString(spell);
+                w.write(m.mBounty);
             }
 
             void operator()(const WorldSound& m) const
@@ -951,6 +952,7 @@ namespace Multiplayer::Protocol
                 m.mSpells.resize(r.readCount(maxSpells));
                 for (std::string& spell : m.mSpells)
                     spell = r.readString(maxRecordIdLength);
+                m.mBounty = r.read<std::int32_t>();
                 result = std::move(m);
                 break;
             }

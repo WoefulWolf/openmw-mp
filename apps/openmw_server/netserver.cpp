@@ -248,6 +248,7 @@ namespace OMWServer
                 character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase() });
             for (const ESM::Spell* spell : stats.getSpells())
                 character.mSpells.push_back(spell->mId.serializeText());
+            character.mBounty = stats.getBounty();
             return character;
         }
 
@@ -260,7 +261,7 @@ namespace OMWServer
                     });
             };
             return a.mLevel == b.mLevel && a.mClass == b.mClass && same(a.mAttributes, b.mAttributes)
-                && same(a.mSkills, b.mSkills) && a.mSpells == b.mSpells;
+                && same(a.mSkills, b.mSkills) && a.mSpells == b.mSpells && a.mBounty == b.mBounty;
         }
 
         bool sameInventory(const std::vector<Protocol::InventoryItem>& a, const std::vector<Protocol::InventoryItem>& b)
@@ -1534,6 +1535,17 @@ namespace OMWServer
         player.mTouchedCells.insert(container.getCell());
         if (containerStore.count(record) < hadThere) // the world's, not a character's own copy
             mRespawns.noticeTaken(container, Respawns::Clock::now());
+        // Taking what isn't yours is theft, as the container window reports it
+        if (move.mTake && moved > 0)
+        {
+            for (const MWWorld::Ptr& item : bodyStore)
+            {
+                if (item.getCellRef().getRefId() != record)
+                    continue;
+                MWBase::Environment::get().getMechanicsManager()->itemTaken(body, item, container, moved);
+                break;
+            }
+        }
         Log(Debug::Info) << "Network: " << player.mName << (move.mTake ? " takes " : " puts ") << moved << " "
                          << record << (move.mTake ? " from " : " into ") << container.getCellRef().getRefId();
         // The inventory sync covers the player's side
@@ -2957,6 +2969,8 @@ namespace OMWServer
             Protocol::CharacterStats character = characterOf(body);
             if (!player.mSentCharacter || !sameCharacter(*player.mSentCharacter, character))
             {
+                if (character.mBounty != (player.mSentCharacter ? player.mSentCharacter->mBounty : 0))
+                    Log(Debug::Info) << "Crime: " << player.mName << "'s bounty is " << character.mBounty;
                 send(connection, character, Net::Delivery::Reliable);
                 player.mSentCharacter = std::move(character);
             }

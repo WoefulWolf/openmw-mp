@@ -81,6 +81,21 @@ namespace MWMechanics
             sPlayerContext = actor.getCellRef().getRefNum();
     }
 
+    RemotePlayerScope::RemotePlayerScope(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty() || !MWBase::Environment::get().getWorld()->isRemotePlayer(actor))
+            return;
+        mSet = true;
+        mPrevious = sPlayerContext;
+        sPlayerContext = actor.getCellRef().getRefNum();
+    }
+
+    RemotePlayerScope::~RemotePlayerScope()
+    {
+        if (mSet)
+            sPlayerContext = mPrevious;
+    }
+
     bool isPlayerInCombat()
     {
         return MWBase::Environment::get().getWorld()->getPlayer().isInCombat();

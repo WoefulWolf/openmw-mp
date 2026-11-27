@@ -917,6 +917,7 @@ namespace OMWMp
         const MWWorld::Ptr player = world.getPlayerPtr();
         MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
         stats.setLevel(character.mLevel);
+        stats.setBounty(character.mBounty);
         for (const Protocol::StatValue& attribute : character.mAttributes)
             stats.setAttribute(ESM::RefId::deserializeText(attribute.mId), attribute.mBase);
         for (const Protocol::StatValue& skill : character.mSkills)

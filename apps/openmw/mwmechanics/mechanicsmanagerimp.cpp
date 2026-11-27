@@ -1084,6 +1084,7 @@ namespace MWMechanics
     void MechanicsManager::itemTaken(
         const MWWorld::Ptr& ptr, const MWWorld::Ptr& item, const MWWorld::Ptr& container, int count, bool alarm)
     {
+        const RemotePlayerScope offender(ptr);
         if (ptr != getPlayer())
             return;
 
@@ -1145,6 +1146,7 @@ namespace MWMechanics
         // NOTE: victim may be empty
 
         // Only player can commit crime
+        const RemotePlayerScope offender(player);
         if (player != getPlayer())
             return false;
 
@@ -1209,7 +1211,8 @@ namespace MWMechanics
     bool MechanicsManager::canReportCrime(
         const MWWorld::Ptr& actor, const MWWorld::Ptr& victim, std::set<MWWorld::Ptr>& playerFollowers)
     {
-        if (actor == getPlayer() || !actor.getClass().isNpc() || actor.getClass().getCreatureStats(actor).isDead())
+        if (isPlayerControlled(actor) || !actor.getClass().isNpc()
+            || actor.getClass().getCreatureStats(actor).isDead())
             return false;
 
         if (actor.getClass().getCreatureStats(actor).getAiSequence().isInCombat(victim))
@@ -1513,7 +1516,12 @@ namespace MWMechanics
 
     bool MechanicsManager::actorAttacked(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
     {
-        const MWWorld::Ptr& player = getPlayer();
+        const RemotePlayerScope offender(attacker);
+        const MWWorld::Ptr player = getPlayer();
+        // Players get no AI to fight back; attacking another player is still an assault
+        if (isPlayerControlled(target) && isPlayerControlled(attacker) && target != attacker
+            && canCommitCrimeAgainst(target, attacker))
+            commitCrime(attacker, target, MWBase::MechanicsManager::OT_Assault);
         if (isPlayerControlled(target) || !attacker.getClass().isActor())
             return false;
 
@@ -1585,7 +1593,20 @@ namespace MWMechanics
             return; // TODO: implement animal rights
 
         const MWMechanics::NpcStats& victimStats = victim.getClass().getNpcStats(victim);
-        const MWWorld::Ptr& player = getPlayer();
+        // A remote player's kill, or its follower's, is that player's murder.
+        MWWorld::Ptr leader = attacker;
+        if (!isPlayerControlled(attacker))
+        {
+            for (const MWWorld::Ptr& remote : MWBase::Environment::get().getWorld()->getRemotePlayers())
+            {
+                std::set<MWWorld::Ptr> siding;
+                getActorsSidingWith(remote, siding);
+                if (siding.contains(attacker))
+                    leader = remote;
+            }
+        }
+        const RemotePlayerScope offender(leader);
+        const MWWorld::Ptr player = getPlayer();
         bool canCommit = attacker == player && canCommitCrimeAgainst(victim, attacker);
 
         // For now we report only about crimes of player and player's followers

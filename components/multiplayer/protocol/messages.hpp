@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 29;
+    constexpr std::uint16_t protocolVersion = 30;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -408,6 +408,7 @@ namespace Multiplayer::Protocol
         std::vector<StatValue> mAttributes;
         std::vector<StatValue> mSkills;
         std::vector<std::string> mSpells; // Serialized ids, including powers and abilities
+        std::int32_t mBounty = 0;
     };
 
     /// Sent on change and to players who join later

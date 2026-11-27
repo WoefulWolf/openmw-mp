@@ -2,6 +2,7 @@
 #define OPENMW_MWMECHANICS_ACTORUTIL_H
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -22,6 +23,20 @@ namespace MWMechanics
 
     /// Multiplayer: getPlayer() returns this actor, followed by RefNum; empty Ptr clears it
     void setPlayerContext(const MWWorld::Ptr& actor);
+
+    /// Makes getPlayer() this remote player while alive; no-op for other actors
+    class RemotePlayerScope
+    {
+    public:
+        explicit RemotePlayerScope(const MWWorld::Ptr& actor);
+        ~RemotePlayerScope();
+        RemotePlayerScope(const RemotePlayerScope&) = delete;
+        RemotePlayerScope& operator=(const RemotePlayerScope&) = delete;
+
+    private:
+        bool mSet = false;
+        std::optional<ESM::RefNum> mPrevious;
+    };
 
     /// Multiplayer: RefNum pairs in different phases; read by physics threads too
     using ApartPairs = std::set<std::pair<ESM::RefNum, ESM::RefNum>>;
