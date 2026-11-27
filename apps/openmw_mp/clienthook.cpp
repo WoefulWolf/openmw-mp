@@ -467,6 +467,8 @@ namespace OMWMp
             // Like the vanilla jail screen: fade out while the server moves the body
             MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
             windows.removeGuiMode(MWGui::GM_Dialogue);
+            // No control until the screen comes back, as in vanilla
+            MWBase::Environment::get().getInputManager()->toggleControlSwitch("playercontrols", false);
             windows.fadeScreenOut(0.5f);
             windows.fadeScreenIn(0.5f, false, 1.f);
             const auto l10n = MWBase::Environment::get().getL10nManager()->getContext("Mechanics");
@@ -1807,6 +1809,7 @@ namespace OMWMp
         updateFades();
         if (mJailMessage && now() >= mJailMessage->first)
         {
+            MWBase::Environment::get().getInputManager()->toggleControlSwitch("playercontrols", true);
             MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
                 mJailMessage->second, { "#{Interface:OK}" });
             mJailMessage.reset();

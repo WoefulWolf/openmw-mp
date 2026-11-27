@@ -3379,7 +3379,8 @@ namespace OMWServer
             const Protocol::Input& input = player.mInput;
             MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
             MWMechanics::CreatureStats& stats = body.getClass().getCreatureStats(body);
-            if (stats.isDead() || input.mTeleports != player.mTeleports)
+            // Dead or on the way to jail: no movement
+            if (stats.isDead() || input.mTeleports != player.mTeleports || player.mJailAt)
             {
                 stats.setAttackingOrSpell(false);
                 // Input from before the last teleport: stand still until the client follows
@@ -3482,7 +3483,7 @@ namespace OMWServer
             if ((input.mFlags & Protocol::Input::sReported) == 0 || input.mSequence == player.mSettledInput)
                 continue;
             player.mSettledInput = input.mSequence;
-            if (input.mTeleports != player.mTeleports)
+            if (input.mTeleports != player.mTeleports || player.mJailAt)
             {
                 player.mLastReported.reset();
                 player.mGroundZ.reset();
