@@ -222,6 +222,20 @@ namespace MWGui
         print(msg + "\n", MWBase::WindowManager::sConsoleColor_Error);
     }
 
+    namespace
+    {
+        std::function<bool(const std::string&)>& commandHook()
+        {
+            static std::function<bool(const std::string&)> hook;
+            return hook;
+        }
+    }
+
+    void Console::setCommandHook(std::function<bool(const std::string&)> hook)
+    {
+        commandHook() = std::move(hook);
+    }
+
     void Console::execute(const std::string& command)
     {
         // Log the command
@@ -229,6 +243,9 @@ namespace MWGui
             print("> " + command + "\n");
         else
             print(mConsoleMode + " " + command + "\n");
+
+        if (mConsoleMode.empty() && commandHook() && commandHook()(command))
+            return;
 
         if (!mConsoleMode.empty() || (command.size() >= 3 && std::string_view(command).substr(0, 3) == "lua"))
         {

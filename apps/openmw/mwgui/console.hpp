@@ -1,6 +1,7 @@
 #ifndef MWGUI_CONSOLE_H
 #define MWGUI_CONSOLE_H
 
+#include <functional>
 #include <list>
 #include <string>
 #include <vector>
@@ -43,6 +44,9 @@ namespace MWGui
         std::ofstream mCommandHistoryFile;
 
         Console(int w, int h, bool consoleOnlyScripts, Files::ConfigurationManager& cfgMgr);
+
+        /// Returns true if it took the command
+        static void setCommandHook(std::function<bool(const std::string&)> hook);
         ~Console();
 
         void onOpen() override;

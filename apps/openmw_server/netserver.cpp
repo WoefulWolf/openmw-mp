@@ -796,7 +796,11 @@ namespace OMWServer
         {
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (!mSettings.mTestConsole || !player.mWelcomed || !player.mStory || body.isEmpty())
+            {
                 Log(Debug::Warning) << "Network: " << player.mName << " sent a console line; the server allows none";
+                if (player.mWelcomed)
+                    player.mNotices.push_back("The server runs no console lines (start it with --test-console).");
+            }
             else
             {
                 NoticeCapture notices(player.mNotices);
@@ -814,6 +818,7 @@ namespace OMWServer
                 afterStep(player, body, before);
                 Log(Debug::Info) << "Console: " << player.mName << " runs \"" << line->mLine << "\""
                                  << (ran ? "" : " (failed)");
+                player.mNotices.push_back("Server " + std::string(ran ? "ran: " : "could not run: ") + line->mLine);
             }
         }
         else if (const auto* talk = std::get_if<Protocol::Talk>(&message))
@@ -3122,9 +3127,36 @@ namespace OMWServer
             Log(Debug::Info) << "Crime: " << guard.getCellRef().getRefId() << " arrests " << player.mName
                              << " (bounty " << body.getClass().getNpcStats(body).getBounty() << ")";
             send(connection, dialogueReply(guardNum, Protocol::DialogueReply::sForced, said), Net::Delivery::Reliable);
+            holdAttackers(player, body);
             return true;
         }
         return false;
+    }
+
+    void NetServer::holdAttackers(Player& player, const MWWorld::Ptr& body)
+    {
+        std::size_t held = player.mHeldAttackers.size();
+        const auto hold = [&](const MWWorld::Ptr& actor) {
+            if (actor == body || actor.getClass().getCreatureStats(actor).isDead())
+                return true;
+            MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+            if (!ai.isInCombat(body))
+                return true;
+            ai.stopCombat({ body });
+            const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+            if (std::find(player.mHeldAttackers.begin(), player.mHeldAttackers.end(), refNum)
+                == player.mHeldAttackers.end())
+                player.mHeldAttackers.push_back(refNum);
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+        {
+            cell->forEachType<ESM::NPC>(hold);
+            cell->forEachType<ESM::Creature>(hold);
+        }
+        if (player.mHeldAttackers.size() > held)
+            Log(Debug::Info) << "Crime: " << player.mName << "'s arrest holds off "
+                             << player.mHeldAttackers.size() - held << " attackers";
     }
 
     void NetServer::sentenceToJail(const MWWorld::Ptr& body)
@@ -3247,14 +3279,25 @@ namespace OMWServer
     void NetServer::endArrest(Net::ConnectionId connection, Player& player)
     {
         player.mArrestedBy.reset();
+        const std::vector<ESM::RefNum> held = std::move(player.mHeldAttackers);
+        player.mHeldAttackers.clear();
         if (player.mJailDays > 0)
             serveSentence(connection, player);
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         if (body.isEmpty() || body.getClass().getNpcStats(body).getBounty() <= 0)
-            return; // paid or served
-        // Resisting arrest
+            return; // paid or served: guards and witnesses calm down
+        // Resisting arrest: every pursuing guard attacks, and held-off attackers fight again
         int attacking = 0;
         MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        for (const ESM::RefNum& refNum : held)
+        {
+            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+            if (actor.isEmpty() || !actor.isInCell() || actor.getClass().getCreatureStats(actor).isDead()
+                || actor.getClass().getCreatureStats(actor).getAiSequence().isInCombat(body))
+                continue;
+            mechanics.startCombat(actor, body, nullptr);
+            ++attacking;
+        }
         for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
         {
             std::vector<MWWorld::Ptr> guards;
@@ -3274,7 +3317,8 @@ namespace OMWServer
                 ++attacking;
             }
         }
-        Log(Debug::Info) << "Crime: " << player.mName << " resists arrest; " << attacking << " guards attack";
+        Log(Debug::Info) << "Crime: " << player.mName << " resists arrest; " << attacking << " attack (guards and "
+                         << held.size() << " held off)";
     }
 
     void NetServer::watchArrests()
@@ -3290,7 +3334,10 @@ namespace OMWServer
                 && !guard.getClass().getCreatureStats(guard).isDead()
                 && (guard.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length() <= reach;
             if (near && player.mTalkingTo == player.mArrestedBy)
+            {
+                holdAttackers(player, body); // anyone who would join the fight waits too
                 continue;
+            }
             // Walked away or the conversation ended: as good as goodbye
             if (player.mTalkingTo == player.mArrestedBy && player.mStory && !body.isEmpty())
             {

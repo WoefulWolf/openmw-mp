@@ -214,6 +214,7 @@ namespace OMWServer
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
             std::optional<ESM::RefNum> mArrestedBy; // guard in an arrest conversation
+            std::vector<ESM::RefNum> mHeldAttackers; // held off during the arrest
             int mJailDays = 0; // served once the conversation ends
             std::optional<std::chrono::steady_clock::time_point> mJailAt; // moved to prison at this time
             std::uint64_t mTalkSince = 0; // conversation order; the first talker holds the speaker
@@ -428,6 +429,8 @@ namespace OMWServer
         void forgetCrimes(const ESM::RefNum& body);
         /// Walking away from the arresting guard counts as resisting
         void watchArrests();
+        /// Vanilla pauses the world during a guard's talk; here the body's attackers stop instead
+        void holdAttackers(Player& player, const MWWorld::Ptr& body);
         LootRules mLoot;
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;

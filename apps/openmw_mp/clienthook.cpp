@@ -25,6 +25,7 @@
 #include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadskil.hpp>
 #include <components/l10n/manager.hpp>
+#include <components/misc/strings/algorithm.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
@@ -53,6 +54,7 @@
 #include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwworld/scene.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
+#include "../openmw/mwgui/console.hpp"
 #include "../openmw/mwgui/mode.hpp"
 
 namespace OMWMp
@@ -192,6 +194,7 @@ namespace OMWMp
     ClientHook::~ClientHook()
     {
         MWWorld::Class::setToolTipExtra({});
+        MWGui::Console::setCommandHook({});
     }
 
     std::string ClientHook::respawnLine(const MWWorld::ConstPtr& object) const
@@ -319,6 +322,17 @@ namespace OMWMp
         MWMechanics::setLocalHitsEnabled(false);
         // The server respawns the player
         localPlayer.setDeathInterceptor([] { return true; });
+        // "server LINE" runs LINE on the server as this character, if it runs with --test-console
+        MWGui::Console::setCommandHook([this](const std::string& command) {
+            constexpr std::string_view prefix = "server ";
+            if (command.size() <= prefix.size() || !Misc::StringUtils::ciStartsWith(command, prefix))
+                return false;
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ command.substr(prefix.size()) })),
+                    Net::Delivery::Reliable);
+            return true;
+        });
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
