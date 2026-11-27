@@ -17,6 +17,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
+#include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadappa.hpp>
 #include <components/esm3/loadarmo.hpp>
@@ -321,10 +322,19 @@ namespace OMWServer
 
     namespace
     {
+        // Routes a story's message boxes and choices to this player while alive
         struct NoticeCapture
         {
-            explicit NoticeCapture(std::vector<std::string>& sink) { NullWindowManager::setMessageSink(&sink); }
-            ~NoticeCapture() { NullWindowManager::setMessageSink(nullptr); }
+            NoticeCapture(std::vector<std::string>& sink, NullWindowManager::Choices& choices)
+            {
+                NullWindowManager::setMessageSink(&sink);
+                NullWindowManager::setChoices(&choices);
+            }
+            ~NoticeCapture()
+            {
+                NullWindowManager::setMessageSink(nullptr);
+                NullWindowManager::setChoices(nullptr);
+            }
         };
 
         // Changes when an entry, stage or heard topic is added
@@ -813,6 +823,15 @@ namespace OMWServer
         }
         else if (std::get_if<Protocol::ContainerClose>(&message))
             player.mOpenContainer.reset();
+        else if (const auto* answer = std::get_if<Protocol::ChoiceAnswer>(&message))
+        {
+            // Read by the script's next GetButtonPressed
+            if (answer->mButton >= 0 && static_cast<std::size_t>(answer->mButton) < player.mChoices.mButtons)
+            {
+                player.mChoices.mPressed = answer->mButton;
+                Log(Debug::Info) << "Network: " << player.mName << " chooses button " << answer->mButton;
+            }
+        }
         else if (const auto* line = std::get_if<Protocol::TestConsole>(&message))
         {
             const MWWorld::Ptr body = mBodies.find(player.mBody);
@@ -824,7 +843,7 @@ namespace OMWServer
             }
             else
             {
-                NoticeCapture notices(player.mNotices);
+                NoticeCapture notices(player.mNotices, player.mChoices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                 // ";;" separates statements, run as one step like a dialogue result
                 ConversationStep before = beforeStep(player, MWWorld::Ptr(), body);
@@ -1315,7 +1334,7 @@ namespace OMWServer
                 {
                     if (!player.mReturning && !player.mStoryTested && Misc::StringUtils::ciEqual(name, player.mName))
                     {
-                        NoticeCapture notices(player.mNotices);
+                        NoticeCapture notices(player.mNotices, player.mChoices);
                         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                         const bool ran = runConsoleLine(mStories.mExtensions, line);
                         Log(Debug::Info) << "Story: " << player.mName << " runs \"" << line << "\""
@@ -1349,10 +1368,11 @@ namespace OMWServer
             return;
         }
 
-        // No dialogue yet
+        // Doors, activators, items, containers and bodies; NPCs talk through their own message
         const bool door = target.getType() == ESM::Door::sRecordId;
+        const bool activator = target.getType() == ESM::Activator::sRecordId;
         const bool container = Containers::isContainer(target);
-        if (!door && !container && !isTakeable(target))
+        if (!door && !activator && !container && !isTakeable(target))
             return;
         // The story's lock, applied now and while the engine runs the activation next tick
         std::optional<Story::Lock> ownLock;
@@ -1405,7 +1425,7 @@ namespace OMWServer
         }
         else
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
-        if (!door)
+        if (!door && !activator)
             mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30, target.getCell(), player.mId });
     }
 
@@ -1684,7 +1704,7 @@ namespace OMWServer
             send(connection, Protocol::DialogueReply{ talk.mActor, Protocol::DialogueReply::sRefused }, Net::Delivery::Reliable);
             return;
         }
-        NoticeCapture notices(player.mNotices);
+        NoticeCapture notices(player.mNotices, player.mChoices);
         // As vanilla: nobody talks while fighting
         if (speaker.getClass().getCreatureStats(speaker).getAiSequence().isInCombat())
         {
@@ -1722,7 +1742,7 @@ namespace OMWServer
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         // More reach than to start: the speaker may step about
         const MWWorld::Ptr speaker = speakerFor(player, refNum, 2.f);
-        NoticeCapture notices(player.mNotices);
+        NoticeCapture notices(player.mNotices, player.mChoices);
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
         if (!speaker.isEmpty())
             scope.useLocals(speaker);
@@ -2190,7 +2210,7 @@ namespace OMWServer
                 return;
             try
             {
-                NoticeCapture notices(player.mNotices);
+                NoticeCapture notices(player.mNotices, player.mChoices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                 player.mStory->scripts().run();
             }
@@ -2289,7 +2309,7 @@ namespace OMWServer
                         : MWWorld::RefData::withoutPendingActivation(worldActivation));
                 try
                 {
-                    NoticeCapture notices(player->mNotices);
+                    NoticeCapture notices(player->mNotices, player->mChoices);
                     StoryScope scope(mStories.mEnvironment, *player->mStory, body);
                     scope.useLocals(current);
                     MWScript::InterpreterContext context(&current.getRefData().getLocals(), current);
@@ -2984,6 +3004,25 @@ namespace OMWServer
                 send(connection, Protocol::Notice{ std::move(notice) }, Net::Delivery::Reliable);
             }
             player.mNotices.clear();
+            // A new choice: earlier presses no longer answer it
+            if (player.mChoices.mAsked)
+            {
+                Protocol::Choice choice{ std::move(player.mChoices.mAsked->first),
+                    std::move(player.mChoices.mAsked->second) };
+                if (choice.mText.size() > Protocol::maxDialogueText)
+                    choice.mText.resize(Protocol::maxDialogueText);
+                if (choice.mButtons.size() > Protocol::maxDialogueChoices)
+                    choice.mButtons.resize(Protocol::maxDialogueChoices);
+                for (std::string& button : choice.mButtons)
+                    if (button.size() > Protocol::maxTopicLength)
+                        button.resize(Protocol::maxTopicLength);
+                player.mChoices.mButtons = choice.mButtons.size();
+                player.mChoices.mPressed = -1;
+                player.mChoices.mAsked.reset();
+                Log(Debug::Info) << "Network: " << player.mName << " is asked \"" << choice.mText << "\" ("
+                                 << choice.mButtons.size() << " buttons)";
+                send(connection, std::move(choice), Net::Delivery::Reliable);
+            }
             std::uint64_t phaseSummary = player.mStory->phase().size();
             for (const auto& [refNum, enabled] : player.mStory->phase())
                 phaseSummary = phaseSummary * 1000003 + refKey(refNum) * 2 + (enabled ? 1 : 0);
@@ -3119,7 +3158,7 @@ namespace OMWServer
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (!body.isEmpty())
             {
-                NoticeCapture notices(player.mNotices);
+                NoticeCapture notices(player.mNotices, player.mChoices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
                 MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
             }

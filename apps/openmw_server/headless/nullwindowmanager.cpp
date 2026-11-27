@@ -74,10 +74,16 @@ namespace OMWServer
     }
 
     void NullWindowManager::interactiveMessageBox(
-        std::string_view message, const std::vector<std::string>&, bool, int)
+        std::string_view message, const std::vector<std::string>& buttons, bool, int)
     {
-        Log(Debug::Info) << "message: " << message;
-        if (sMessageSink)
+        // For the character whose story runs it; a later one replaces it, as in vanilla
+        Log(Debug::Info) << "message: " << message << " (" << buttons.size() << " buttons)";
+        if (sChoices && !buttons.empty())
+        {
+            sChoices->mAsked = std::make_pair(std::string(message), buttons);
+            sChoices->mButtons = buttons.size();
+        }
+        else if (sMessageSink)
             sMessageSink->emplace_back(message);
     }
 

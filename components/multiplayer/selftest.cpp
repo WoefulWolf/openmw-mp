@@ -96,6 +96,13 @@ namespace
         const auto decodedNotice = std::get<Protocol::Notice>(
             Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(Protocol::Notice{ "#{sJournalEntry}" }))));
         check(decodedNotice.mText == "#{sJournalEntry}", "notice round trip");
+        const auto decodedChoice = std::get<Protocol::Choice>(Protocol::decodeServer(
+            Protocol::encode(Protocol::ServerMessage(Protocol::Choice{ "Donate?", { "Yes", "No" } }))));
+        check(decodedChoice.mText == "Donate?" && decodedChoice.mButtons.size() == 2 && decodedChoice.mButtons[1] == "No",
+            "choice round trip");
+        const auto decodedAnswer = std::get<Protocol::ChoiceAnswer>(
+            Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(Protocol::ChoiceAnswer{ 6 }))));
+        check(decodedAnswer.mButton == 6, "choice answer round trip");
 
         Protocol::AccountInfo account;
         account.mCharacters = { "Alice", "Alys" };

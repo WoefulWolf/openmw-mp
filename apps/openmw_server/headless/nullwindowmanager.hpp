@@ -5,6 +5,11 @@
 
 #include <components/loadinglistener/loadinglistener.hpp>
 
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace MWWorld
 {
     class ESMStore;
@@ -15,7 +20,18 @@ namespace OMWServer
     /// No GUI: keeps no windows, never enters a GUI mode, logs the messages a player would see
     class NullWindowManager final : public MWBase::WindowManager
     {
+    public:
+        /// Last choice asked, to send, and the pressed button, which GetButtonPressed reads once
+        struct Choices
+        {
+            std::optional<std::pair<std::string, std::vector<std::string>>> mAsked;
+            std::size_t mButtons = 0; // buttons in the last one asked
+            int mPressed = -1;
+        };
+
+    private:
         static inline std::vector<std::string>* sMessageSink = nullptr;
+        static inline Choices* sChoices = nullptr;
 
     public:
         NullWindowManager(const Translation::Storage& translations, std::string versionDescription);
@@ -24,6 +40,8 @@ namespace OMWServer
 
         /// Collects a character's message boxes for the server to send. Null to stop.
         static void setMessageSink(std::vector<std::string>* sink) { sMessageSink = sink; }
+        /// Script choices go to this character and GetButtonPressed reads its answer. Null to stop.
+        static void setChoices(Choices* choices) { sChoices = choices; }
 
         void playVideo(std::string_view, bool, bool) override {}
         void setNewGame(bool) override {}
@@ -105,7 +123,14 @@ namespace OMWServer
         void staticMessageBox(std::string_view message) override;
         void removeStaticMessageBox() override {}
         void interactiveMessageBox(std::string_view message, const std::vector<std::string>&, bool, int) override;
-        int readPressedButton() override { return -1; }
+        int readPressedButton() override
+        {
+            if (sChoices == nullptr)
+                return -1;
+            const int pressed = sChoices->mPressed;
+            sChoices->mPressed = -1;
+            return pressed;
+        }
         void updateConsoleObjectPtr(const MWWorld::Ptr&, const MWWorld::Ptr&) override {}
         std::string_view getGameSettingString(std::string_view id, std::string_view defaultValue) override;
         void processChangedSettings(const std::set<std::pair<std::string, std::string>>&) override {}

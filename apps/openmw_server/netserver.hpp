@@ -22,6 +22,7 @@
 #include <osg/Vec3f>
 
 #include "accounts.hpp"
+#include "headless/nullwindowmanager.hpp"
 #include "characterstore.hpp"
 #include "lootrules.hpp"
 #include "presentation.hpp"
@@ -239,6 +240,7 @@ namespace OMWServer
             std::optional<Story::Snapshot> mConversationStory;
             std::optional<MWScript::Locals> mConversationSpeakerLocals;
             std::vector<std::string> mNotices; // sent at the end of the tick
+            NullWindowManager::Choices mChoices; // script choice prompts and answers
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             std::optional<std::uint64_t> mSentPhase; // same for the phase
             bool mStoryTested = false;

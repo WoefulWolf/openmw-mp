@@ -23,6 +23,7 @@ namespace Multiplayer::Protocol
             Talk = 10,
             DialogueAction = 11,
             TestConsole = 12,
+            ChoiceAnswer = 13,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -48,6 +49,7 @@ namespace Multiplayer::Protocol
             ObjectsRestored = 123,
             ResetTimes = 124,
             JailSentence = 125,
+            Choice = 126,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -129,6 +131,12 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::TestConsole));
                 w.writeString(m.mLine);
+            }
+
+            void operator()(const ChoiceAnswer& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ChoiceAnswer));
+                w.write(m.mButton);
             }
 
             void operator()(const Talk& m) const
@@ -240,6 +248,15 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::Notice));
                 w.writeString(m.mText);
+            }
+
+            void operator()(const Choice& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Choice));
+                w.writeString(m.mText);
+                w.write(static_cast<std::uint8_t>(m.mButtons.size()));
+                for (const std::string& button : m.mButtons)
+                    w.writeString(button);
             }
 
             void operator()(const PhaseState& m) const
@@ -668,6 +685,9 @@ namespace Multiplayer::Protocol
             case Type::TestConsole:
                 result = TestConsole{ r.readString(maxReasonLength) };
                 break;
+            case Type::ChoiceAnswer:
+                result = ChoiceAnswer{ r.read<std::int32_t>() };
+                break;
             case Type::DialogueAction:
             {
                 DialogueAction m;
@@ -795,6 +815,18 @@ namespace Multiplayer::Protocol
             case Type::Notice:
                 result = Notice{ r.readString(maxReasonLength) };
                 break;
+            case Type::Choice:
+            {
+                Choice m;
+                m.mText = r.readString(maxDialogueText);
+                const std::size_t buttons = r.read<std::uint8_t>();
+                if (buttons > maxDialogueChoices)
+                    throw DecodeError("too many buttons");
+                for (std::size_t i = 0; i < buttons; ++i)
+                    m.mButtons.push_back(r.readString(maxTopicLength));
+                result = std::move(m);
+                break;
+            }
             case Type::PhaseState:
             {
                 PhaseState m;

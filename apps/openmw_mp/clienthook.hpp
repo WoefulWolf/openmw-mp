@@ -124,6 +124,7 @@ namespace OMWMp
         std::unique_ptr<Multiplayer::Net::Endpoint> mEndpoint;
         Multiplayer::Net::ConnectionId mConnection = 0;
         bool mWelcomed = false;
+        bool mChoiceOpen = false; // a script choice from the server is showing
         bool mDisconnected = false;
         Multiplayer::Protocol::Welcome mWelcome;
         std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started

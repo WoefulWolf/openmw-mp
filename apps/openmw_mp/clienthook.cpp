@@ -7,6 +7,7 @@
 
 #include "../openmw/mwbase/journal.hpp"
 
+#include <components/esm3/loadacti.hpp>
 #include <components/esm3/esmreader.hpp>
 
 #include <chrono>
@@ -425,6 +426,15 @@ namespace OMWMp
         if (const auto* notice = std::get_if<Protocol::Notice>(&message))
         {
             MWBase::Environment::get().getWindowManager()->messageBox(withOwnKeys(notice->mText));
+            return;
+        }
+        if (const auto* choice = std::get_if<Protocol::Choice>(&message))
+        {
+            // The pressed button goes back to the server's script
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            windows.readPressedButton(); // drop any press left from an earlier box
+            windows.interactiveMessageBox(withOwnKeys(choice->mText), choice->mButtons);
+            mChoiceOpen = true;
             return;
         }
         if (const auto* journal = std::get_if<Protocol::JournalState>(&message))
@@ -1207,10 +1217,11 @@ namespace OMWMp
             mDialogue->requestTalk(object);
             return true;
         }
-        if (object.getType() != ESM::Door::sRecordId && !object.getClass().isItem(object) && !container)
+        if (object.getType() != ESM::Door::sRecordId && object.getType() != ESM::Activator::sRecordId
+            && !object.getClass().isItem(object) && !container)
         {
             MWBase::Environment::get().getWindowManager()->messageBox(
-                "Only doors, items, containers and people can be used in multiplayer so far.");
+                "Only doors, activators, items, containers and people can be used in multiplayer so far.");
             return true;
         }
         const ESM::RefNum refNum = object.getCellRef().getRefNum();
@@ -1825,6 +1836,17 @@ namespace OMWMp
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
         updateFades();
+        if (mChoiceOpen)
+        {
+            const int pressed = MWBase::Environment::get().getWindowManager()->readPressedButton();
+            if (pressed != -1)
+            {
+                mChoiceOpen = false;
+                mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::ChoiceAnswer{ pressed })),
+                    Net::Delivery::Reliable);
+                Log(Debug::Info) << "Multiplayer: chose button " << pressed;
+            }
+        }
         if (mJailMessage && now() >= mJailMessage->first)
         {
             MWBase::Environment::get().getInputManager()->toggleControlSwitch("playercontrols", true);

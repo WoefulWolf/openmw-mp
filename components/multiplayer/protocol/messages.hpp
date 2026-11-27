@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 33;
+    constexpr std::uint16_t protocolVersion = 34;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -128,6 +128,12 @@ namespace Multiplayer::Protocol
         std::string mLine;
     };
 
+    /// As GetButtonPressed reads it
+    struct ChoiceAnswer
+    {
+        std::int32_t mButton = -1;
+    };
+
     struct UseItem
     {
         std::string mRecord; // Serialized record id
@@ -214,6 +220,13 @@ namespace Multiplayer::Protocol
     struct Notice
     {
         std::string mText;
+    };
+
+    /// A script MessageBox with buttons, answered with ChoiceAnswer
+    struct Choice
+    {
+        std::string mText;
+        std::vector<std::string> mButtons;
     };
 
     /// The whole journal as vanilla save records, sent when it changes
@@ -506,11 +519,11 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole>;
+            DialogueAction, TestConsole, ChoiceAnswer>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence>;
+        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

@@ -366,6 +366,13 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* choice = std::get_if<Protocol::Choice>(&message))
+                {
+                    std::string buttons;
+                    for (const std::string& button : choice->mButtons)
+                        buttons += (buttons.empty() ? "" : " | ") + button;
+                    std::printf("%s: choice: %s [%s]\n", name.c_str(), choice->mText.c_str(), buttons.c_str());
+                }
                 else if (const auto* jail = std::get_if<Protocol::JailSentence>(&message))
                 {
                     std::string skills;
@@ -957,6 +964,10 @@ int main(int argc, char** argv)
             if (step[0] == '@')
                 endpoint->send(connection,
                     Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ step.substr(1) })),
+                    Net::Delivery::Reliable);
+            else if (step.rfind("press ", 0) == 0)
+                endpoint->send(connection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::ChoiceAnswer{ std::stoi(step.substr(6)) })),
                     Net::Delivery::Reliable);
             else
             {
