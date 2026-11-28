@@ -761,16 +761,54 @@ namespace MWLua
         });
     }
 
+    namespace
+    {
+        struct PlayerBodies
+        {
+            std::function<bool(const MWWorld::Ptr&)> mIsBody;
+            std::vector<std::string> mScripts;
+        };
+
+        PlayerBodies& playerBodies()
+        {
+            static PlayerBodies bodies;
+            return bodies;
+        }
+
+        bool isPlayerBody(const MWWorld::Ptr& ptr)
+        {
+            return playerBodies().mIsBody && playerBodies().mIsBody(ptr);
+        }
+    }
+
+    void LuaManager::setPlayerBodies(std::function<bool(const MWWorld::Ptr&)> isBody, std::vector<std::string> scripts)
+    {
+        playerBodies() = PlayerBodies{ std::move(isBody), std::move(scripts) };
+    }
+
     void LuaManager::objectAddedToScene(const MWWorld::Ptr& ptr)
     {
         mObjectLists.objectAddedToScene(ptr); // assigns generated RefNum if it is not set yet.
         mEngineEvents.addToQueue(EngineEvents::OnActive{ getId(ptr) });
 
         LocalScripts* localScripts = ptr.getRefData().getLuaScripts();
+        if (isPlayerBody(ptr))
+            Log(Debug::Info) << "Lua: a player's body enters the scene"
+                             << (localScripts ? " (its scripts already running)" : "");
         if (!localScripts)
         {
             LuaUtil::ScriptIdsWithInitializationData autoStartConf
                 = mConfiguration.getLocalConf(getLiveCellRefType(ptr.mRef), ptr.getCellRef().getRefId(), getId(ptr));
+            if (isPlayerBody(ptr))
+            {
+                for (const std::string& path : playerBodies().mScripts)
+                {
+                    if (const std::optional<int> id = mConfiguration.findId(VFS::Path::Normalized(path)))
+                        autoStartConf.emplace(*id, mConfiguration[*id].mInitializationData);
+                    else
+                        Log(Debug::Warning) << "Lua: no player script " << path << " for a player's body";
+                }
+            }
             if (!autoStartConf.empty())
             {
                 localScripts = createLocalScripts(ptr, std::move(autoStartConf));
@@ -850,7 +888,7 @@ namespace MWLua
             if (!autoStartConf.has_value())
                 autoStartConf = mConfiguration.getLocalConf(type, ptr.getCellRef().getRefId(), getId(ptr));
             scripts->setAutoStartConf(std::move(*autoStartConf));
-            for (const auto& [name, package] : mLocalPackages)
+            for (const auto& [name, package] : isPlayerBody(ptr) ? mPlayerPackages : mLocalPackages)
                 scripts->addPackage(name, package);
         }
         scripts->setSerializer(mLocalSerializer.get());

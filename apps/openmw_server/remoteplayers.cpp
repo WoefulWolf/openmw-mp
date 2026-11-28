@@ -98,6 +98,7 @@ namespace OMWServer
             record.mNpdt.mLevel = 1;
         }
         const ESM::NPC* created = store.insert(record);
+        mBodyRecords.insert(created->mId); // before it enters the scene, where its Lua scripts start
 
         MWWorld::CellStore& cell = spawnCell(body);
         MWWorld::ManualRef ref(store, created->mId);

@@ -371,6 +371,9 @@ int main(int argc, char** argv)
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
                 else if (const auto* restMenu = std::get_if<Protocol::RestMenu>(&message))
                     std::printf("%s: REST MENU bed %u:%d\n", name.c_str(), restMenu->mBed.mIndex, restMenu->mBed.mContentFile);
+                else if (const auto* raised = std::get_if<Protocol::SkillRaised>(&message))
+                    std::printf("%s: SKILL %s rises to %d%s\n", name.c_str(), raised->mSkill.c_str(), raised->mLevel,
+                        raised->mLevelUp ? " (may level up)" : "");
                 else if (std::get_if<Protocol::LevelUpReady>(&message))
                     std::printf("%s: LEVEL UP READY\n", name.c_str());
                 else if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))

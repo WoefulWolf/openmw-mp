@@ -241,6 +241,7 @@ namespace OMWServer
             std::optional<MWScript::Locals> mConversationSpeakerLocals;
             std::vector<std::string> mNotices; // sent at the end of the tick
             NullWindowManager::Choices mChoices; // script choice prompts and answers
+            bool mQuietSkills = false; // skill changes came from jail or the console
             // What the client aimed the last lockpick or probe at; used once
             std::optional<ESM::RefNum> mToolTarget;
             std::optional<Story::Lock> mToolWorldLock; // world lock while the story's is swapped in

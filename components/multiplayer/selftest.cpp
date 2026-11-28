@@ -103,6 +103,10 @@ namespace
         const auto decodedAnswer = std::get<Protocol::ChoiceAnswer>(
             Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(Protocol::ChoiceAnswer{ 6 }))));
         check(decodedAnswer.mButton == 6, "choice answer round trip");
+        const auto decodedRaise = std::get<Protocol::SkillRaised>(
+            Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(Protocol::SkillRaised{ "security", 6, 1 }))));
+        check(decodedRaise.mSkill == "security" && decodedRaise.mLevel == 6 && decodedRaise.mLevelUp == 1,
+            "skill raised round trip");
 
         Protocol::AccountInfo account;
         account.mCharacters = { "Alice", "Alys" };

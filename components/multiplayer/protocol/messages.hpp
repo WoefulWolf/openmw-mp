@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 36;
+    constexpr std::uint16_t protocolVersion = 37;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -485,6 +485,14 @@ namespace Multiplayer::Protocol
     {
     };
 
+    /// The client tells the player as vanilla does
+    struct SkillRaised
+    {
+        std::string mSkill; // Serialized id
+        std::int32_t mLevel = 0;
+        std::uint8_t mLevelUp = 0; // Enough progress to level up
+    };
+
     /// Sent on change and to players who join later
     struct PlayerEquipment
     {
@@ -569,7 +577,7 @@ namespace Multiplayer::Protocol
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady>;
+        RestMenu, LevelUpReady, SkillRaised>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

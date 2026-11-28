@@ -65,6 +65,7 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwlua/luamanagerimp.hpp"
 #include "../openmw/mwmechanics/levelledlist.hpp"
 #include "../openmw/mwworld/datetimemanager.hpp"
 #include "../openmw/mwworld/manualref.hpp"
@@ -415,6 +416,7 @@ namespace OMWServer
         MWWorld::CellStore::setRespawnHook({});
         MWWorld::World::setTransformHook({});
         MWMechanics::setToolHooks({}, {});
+        MWLua::LuaManager::setPlayerBodies({}, {});
     }
 
     void NetServer::restoreWorld()
@@ -509,6 +511,12 @@ namespace OMWServer
             MWMechanics::AiPursue::setArrestHook(
                 [this](const MWWorld::Ptr& guard, const MWWorld::Ptr& target) { return arrest(guard, target); });
             MWWorld::World::setJailHook([this](const MWWorld::Ptr& body) { sentenceToJail(body); });
+            // Skill progression is a player script; run it on each player's body with its packages
+            MWLua::LuaManager::setPlayerBodies(
+                [this](const MWWorld::Ptr& ptr) {
+                    return ptr.getType() == ESM::NPC::sRecordId && mBodies.isBodyRecord(ptr.getCellRef().getRefId());
+                },
+                { "scripts/omw/skillhandlers.lua", "scripts/omw/playerskillhandlers.lua" });
             // A body picks or probes what its client aimed at, once, with the story's lock in place
             MWMechanics::setToolHooks(
                 [this](const MWWorld::Ptr& actor) -> MWWorld::Ptr {
@@ -564,7 +572,10 @@ namespace OMWServer
                                      << " on " << ref.getRefId() << ": " << message << " (lock " << ref.getLockLevel()
                                      << (ref.isLocked() ? ", locked" : ", open") << ", trap "
                                      << (ref.getTrap().empty() ? std::string("none") : ref.getTrap().toDebugString())
-                                     << ")";
+                                     << "); Security "
+                                     << actor.getClass().getNpcStats(actor).getSkill(ESM::Skill::Security).getBase()
+                                     << ", progress "
+                                     << actor.getClass().getNpcStats(actor).getSkill(ESM::Skill::Security).getProgress();
                     if (!message.empty())
                         player->mNotices.emplace_back(message);
                 });
@@ -967,6 +978,7 @@ namespace OMWServer
             {
                 NoticeCapture notices(player.mNotices, player.mChoices);
                 StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+                player.mQuietSkills = true; // setting a skill isn't a skill rising
                 // ";;" separates statements, run as one step like a dialogue result
                 ConversationStep before = beforeStep(player, MWWorld::Ptr(), body);
                 bool ran = true;
@@ -3220,9 +3232,34 @@ namespace OMWServer
             {
                 if (character.mBounty != (player.mSentCharacter ? player.mSentCharacter->mBounty : 0))
                     Log(Debug::Info) << "Crime: " << player.mName << "'s bounty is " << character.mBounty;
+                // Announce skill-ups as vanilla does, except those the server set (jail, console)
+                if (player.mSentCharacter && !player.mQuietSkills
+                    && player.mSentCharacter->mSkills.size() == character.mSkills.size())
+                {
+                    const int levelUpTotal = MWBase::Environment::get()
+                                                 .getESMStore()
+                                                 ->get<ESM::GameSetting>()
+                                                 .find("iLevelUpTotal")
+                                                 ->mValue.getInteger();
+                    for (std::size_t i = 0; i < character.mSkills.size(); ++i)
+                    {
+                        const Protocol::StatValue& now = character.mSkills[i];
+                        if (now.mBase <= player.mSentCharacter->mSkills[i].mBase)
+                            continue;
+                        const bool levelUp = character.mLevelProgress >= levelUpTotal;
+                        Log(Debug::Info) << "Skill: " << player.mName << "'s " << now.mId << " rises to " << now.mBase
+                                         << "; level progress " << character.mLevelProgress
+                                         << (levelUp ? " (may level up)" : "");
+                        send(connection,
+                            Protocol::SkillRaised{ now.mId, static_cast<std::int32_t>(now.mBase),
+                                static_cast<std::uint8_t>(levelUp ? 1 : 0) },
+                            Net::Delivery::Reliable);
+                    }
+                }
                 send(connection, character, Net::Delivery::Reliable);
                 player.mSentCharacter = std::move(character);
             }
+            player.mQuietSkills = false; // only for what changed by this tick
 
             // Clients count the time left themselves
             Protocol::PlayerActiveSpells active;
@@ -3374,6 +3411,7 @@ namespace OMWServer
         {
             if (mBodies.find(player.mBody) != body)
                 continue;
+            player.mQuietSkills = true; // the release message names what jail changed
             MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
             const int bounty = stats.getBounty();
             stats.setBounty(0);
@@ -4289,6 +4327,11 @@ namespace OMWServer
             if (actor.isEmpty() || !actor.isInCell() || actor.getClass().getCreatureStats(actor).isDead()
                 || !actor.getCell()->isExterior())
             {
+                Log(Debug::Info) << "Chase: " << (actor.isEmpty() ? std::string("an actor") : actor.getCellRef().getRefId().toDebugString())
+                                 << " no longer returns ("
+                                 << (actor.isEmpty() ? "gone" : !actor.isInCell() ? "not in a cell"
+                                         : actor.getClass().getCreatureStats(actor).isDead() ? "dead" : "inside")
+                                 << ")";
                 it = mReturning.erase(it);
                 continue;
             }
@@ -4303,7 +4346,11 @@ namespace OMWServer
             MWWorld::CellStore& to = model.getExterior(
                 ESM::positionToExteriorCellLocation(home.x(), home.y(), from->getCell()->getWorldSpace()));
             if (&to != from && to.getState() != MWWorld::CellStore::State_Loaded)
+            {
+                Log(Debug::Info) << "Chase: " << actor.getCellRef().getRefId() << " stays in " << from->getCell()->getId()
+                                 << " (its home cell is not in memory)";
                 continue; // home not in memory: it stays, as vanilla
+            }
             const osg::Vec3f left = actor.getRefData().getPosition().asVec3();
             MWMechanics::AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
             ai.stopCombat();

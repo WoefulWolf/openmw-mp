@@ -138,6 +138,9 @@ namespace MWLua
         void clear() override; // should be called before loading game or starting a new game to reset internal state.
         void setupPlayer(const MWWorld::Ptr& ptr) override; // Should be called once after each "clear".
 
+        /// Multiplayer: remote player bodies also start these player scripts
+        static void setPlayerBodies(std::function<bool(const MWWorld::Ptr&)> isBody, std::vector<std::string> scripts);
+
         // Used only in Lua bindings
         void addCustomLocalScript(const MWWorld::Ptr&, int scriptId, std::string_view initData);
         void addUIMessage(

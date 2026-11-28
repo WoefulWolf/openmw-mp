@@ -347,6 +347,10 @@ namespace OMWMp
         MWMechanics::setToolHooks([](const MWWorld::Ptr&) { return MWWorld::Ptr(); }, {});
         // The server rests and levels the character; world time is shared and doesn't move
         MWGui::WaitDialog::setRestHook([this](int hours, bool sleep) {
+            // A fade in place of the vanilla progress bar, as around jail
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            windows.fadeScreenOut(0.5f);
+            windows.fadeScreenIn(0.5f, false, 1.f);
             if (mEndpoint && !mDisconnected)
                 mEndpoint->send(mConnection,
                     Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
@@ -462,6 +466,23 @@ namespace OMWMp
             const MWWorld::Ptr bed = localObject(restMenu->mBed);
             const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
             MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Rest, bed.isEmpty() ? player : bed);
+            return;
+        }
+        if (const auto* raised = std::get_if<Protocol::SkillRaised>(&message))
+        {
+            // Worded as in playerskillhandlers.lua
+            const ESM::Skill* record = MWBase::Environment::get().getESMStore()->get<ESM::Skill>().search(
+                ESM::RefId::deserializeText(raised->mSkill));
+            if (record == nullptr)
+                return;
+            MWBase::Environment::get().getSoundManager()->playSound(ESM::RefId::stringRefId("skillraise"), 1.f, 1.f);
+            const auto l10n = MWBase::Environment::get().getL10nManager()->getContext("Mechanics");
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            windows.messageBox(l10n->formatMessage("SkillIncreasedTo", { "skill", "level" },
+                                   { icu::UnicodeString::fromUTF8(record->mName), raised->mLevel }),
+                MWGui::ShowInDialogueMode_Never);
+            if (raised->mLevelUp)
+                windows.messageBox("#{sLevelUpMsg}", MWGui::ShowInDialogueMode_Never);
             return;
         }
         if (std::get_if<Protocol::LevelUpReady>(&message))

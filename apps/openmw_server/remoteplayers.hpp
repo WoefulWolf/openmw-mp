@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ namespace OMWServer
 
         /// Bodies are saved with their character, not the cell
         bool isBody(const ESM::RefNum& refNum) const;
+        /// Each body has its own record; also true while it's being placed
+        bool isBodyRecord(const ESM::RefId& id) const { return mBodyRecords.contains(id); }
 
         std::optional<ESM::RefId> interior(Id id) const;
 
@@ -69,6 +72,7 @@ namespace OMWServer
         const Body* get(Id id) const;
 
         std::vector<Body> mBodies;
+        std::set<ESM::RefId> mBodyRecords;
         Id mNextId = 1;
         ESM::RefId mStartClass;
         std::chrono::steady_clock::time_point mNavigatorLogged;

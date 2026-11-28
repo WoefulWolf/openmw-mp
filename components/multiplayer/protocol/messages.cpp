@@ -56,6 +56,7 @@ namespace Multiplayer::Protocol
             ObjectMoves = 127,
             RestMenu = 128,
             LevelUpReady = 129,
+            SkillRaised = 130,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -298,6 +299,14 @@ namespace Multiplayer::Protocol
             }
 
             void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
+
+            void operator()(const SkillRaised& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::SkillRaised));
+                w.writeString(m.mSkill);
+                w.write(m.mLevel);
+                w.write(m.mLevelUp);
+            }
 
             void operator()(const Choice& m) const
             {
@@ -894,6 +903,15 @@ namespace Multiplayer::Protocol
             case Type::LevelUpReady:
                 result = LevelUpReady{};
                 break;
+            case Type::SkillRaised:
+            {
+                SkillRaised m;
+                m.mSkill = r.readString(maxRecordIdLength);
+                m.mLevel = r.read<std::int32_t>();
+                m.mLevelUp = r.read<std::uint8_t>();
+                result = std::move(m);
+                break;
+            }
             case Type::ObjectMoves:
             {
                 ObjectMoves m;
