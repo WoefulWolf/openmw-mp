@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 35;
+    constexpr std::uint16_t protocolVersion = 36;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -133,6 +133,18 @@ namespace Multiplayer::Protocol
     struct UseTool
     {
         RefNum mTarget;
+    };
+
+    /// Done at once for this character only; world time does not move
+    struct Rest
+    {
+        std::uint8_t mHours = 1;
+        std::uint8_t mSleep = 0; // Rest rather than wait
+    };
+
+    struct LevelUp
+    {
+        std::vector<std::string> mAttributes; // Serialized ids
     };
 
     /// As GetButtonPressed reads it
@@ -447,6 +459,7 @@ namespace Multiplayer::Protocol
     {
         std::string mId; // Serialized record id
         float mBase = 0;
+        std::int32_t mIncreases = 0; // Attributes: skill increases since the last level-up
     };
 
     /// Sent on joining and on change
@@ -458,6 +471,18 @@ namespace Multiplayer::Protocol
         std::vector<StatValue> mSkills;
         std::vector<std::string> mSpells; // Serialized ids, including powers and abilities
         std::int32_t mBounty = 0;
+        std::int32_t mLevelProgress = 0; // Major and minor skill increases towards the next level
+    };
+
+    /// From a bed's ShowRestMenu
+    struct RestMenu
+    {
+        RefNum mBed;
+    };
+
+    /// The client opens the level-up window after resting
+    struct LevelUpReady
+    {
     };
 
     /// Sent on change and to players who join later
@@ -539,11 +564,12 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer, UseTool>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
-        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves>;
+        JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
+        RestMenu, LevelUpReady>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

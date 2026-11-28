@@ -4,6 +4,8 @@
 #include <components/esm/refid.hpp>
 
 #include "../../openmw/mwgui/layout.hpp"
+#include "../../openmw/mwgui/mode.hpp"
+#include "../../openmw/mwworld/cellref.hpp"
 #include "../../openmw/mwgui/textcolours.hpp"
 #include "../../openmw/mwworld/esmstore.hpp"
 #include "../../openmw/mwworld/ptr.hpp"
@@ -71,6 +73,16 @@ namespace OMWServer
     void NullWindowManager::staticMessageBox(std::string_view message)
     {
         Log(Debug::Info) << "message: " << message;
+    }
+
+    void NullWindowManager::pushGuiMode(MWGui::GuiMode mode, const MWWorld::Ptr& arg)
+    {
+        // For the character whose story runs the bed's script
+        if (mode == MWGui::GM_Rest && sChoices)
+        {
+            sChoices->mRestMenu = true;
+            sChoices->mRestBed = arg.isEmpty() ? ESM::RefNum() : arg.getCellRef().getRefNum();
+        }
     }
 
     void NullWindowManager::interactiveMessageBox(

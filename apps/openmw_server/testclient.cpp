@@ -75,7 +75,9 @@ int main(int argc, char** argv)
     std::string takeRecord; // --take: with --activate on a container, take one of this item from it
     bool takeSent = false;
     bool putBack = false; // --put-back 1: after taking, put it back, then open the container again
-    // --steps "a|b|...": one every 2.5 s from 6 s after joining
+    // --steps "a|b|...": one every 2.5 s from 6 s after joining. "@line", "use INDEX:FILE",
+    // "take|put INDEX:FILE RECORD", "press N", "equip RECORD", "ready", "pick INDEX:FILE",
+    // "rest HOURS SLEEP" (SLEEP 0 waits).
     std::vector<std::string> steps;
     std::size_t nextStep = 0;
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
@@ -367,6 +369,10 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
+                else if (const auto* restMenu = std::get_if<Protocol::RestMenu>(&message))
+                    std::printf("%s: REST MENU bed %u:%d\n", name.c_str(), restMenu->mBed.mIndex, restMenu->mBed.mContentFile);
+                else if (std::get_if<Protocol::LevelUpReady>(&message))
+                    std::printf("%s: LEVEL UP READY\n", name.c_str());
                 else if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
                 {
                     for (const Protocol::ObjectMove& move : moves->mObjects)
@@ -980,6 +986,17 @@ int main(int argc, char** argv)
             else if (step.rfind("equip ", 0) == 0)
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::UseItem{ step.substr(6) })),
                     Net::Delivery::Reliable); // as a player uses an item from its inventory
+            else if (step.rfind("rest ", 0) == 0)
+            {
+                // "rest HOURS SLEEP", like the rest window's button
+                const std::size_t gap = step.find(' ', 5);
+                const int hours = std::stoi(step.substr(5, gap - 5));
+                const int sleep = gap == std::string::npos ? 0 : std::stoi(step.substr(gap + 1));
+                endpoint->send(connection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
+                        static_cast<std::uint8_t>(hours), static_cast<std::uint8_t>(sleep) })),
+                    Net::Delivery::Reliable);
+            }
             else if (step == "ready")
                 holdWeapon = true; // what it holds out, from now on
             else if (step.rfind("pick ", 0) == 0)

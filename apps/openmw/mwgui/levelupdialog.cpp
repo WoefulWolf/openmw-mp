@@ -238,6 +238,20 @@ namespace MWGui
         MWBase::Environment::get().getSoundManager()->streamMusic(MWSound::triumphMusic, MWSound::MusicType::Normal);
     }
 
+    namespace
+    {
+        std::function<bool(const std::vector<ESM::RefId>&)>& levelUpHook()
+        {
+            static std::function<bool(const std::vector<ESM::RefId>&)> hook;
+            return hook;
+        }
+    }
+
+    void LevelupDialog::setLevelUpHook(std::function<bool(const std::vector<ESM::RefId>& attributes)> hook)
+    {
+        levelUpHook() = std::move(hook);
+    }
+
     void LevelupDialog::onOkButtonClicked(MyGUI::Widget* /*sender*/)
     {
         MWWorld::Ptr player = MWMechanics::getPlayer();
@@ -245,6 +259,9 @@ namespace MWGui
 
         if (mSpentAttributes.size() < mCoinCount)
             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage36}");
+        else if (levelUpHook()
+            && levelUpHook()(std::vector<ESM::RefId>(mSpentAttributes.begin(), mSpentAttributes.end())))
+            MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Levelup);
         else
         {
             // increase attributes

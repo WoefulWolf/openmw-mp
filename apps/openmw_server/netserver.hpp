@@ -244,6 +244,8 @@ namespace OMWServer
             // What the client aimed the last lockpick or probe at; used once
             std::optional<ESM::RefNum> mToolTarget;
             std::optional<Story::Lock> mToolWorldLock; // world lock while the story's is swapped in
+            // Bed whose rest window the story last opened; sleeping there is allowed
+            std::optional<std::pair<ESM::RefNum, std::chrono::steady_clock::time_point>> mRestBed;
             std::optional<std::uint64_t> mSentJournal; // journal summary as last sent
             std::optional<std::uint64_t> mSentPhase; // same for the phase
             bool mStoryTested = false;
@@ -297,6 +299,10 @@ namespace OMWServer
         };
         WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;
         Player* playerWithBody(const MWWorld::Ptr& actor);
+        // Rest and wait for this character alone; world time does not move
+        void handleRest(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Rest& rest);
+        void handleLevelUp(Player& player, const Multiplayer::Protocol::LevelUp& levelUp);
         std::string describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();

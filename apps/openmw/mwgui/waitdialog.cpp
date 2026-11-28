@@ -186,8 +186,28 @@ namespace MWGui
         startWaiting(mManualHours);
     }
 
+    namespace
+    {
+        std::function<bool(int, bool)>& restHook()
+        {
+            static std::function<bool(int, bool)> hook;
+            return hook;
+        }
+    }
+
+    void WaitDialog::setRestHook(std::function<bool(int hours, bool sleep)> hook)
+    {
+        restHook() = std::move(hook);
+    }
+
     void WaitDialog::startWaiting(int hoursToWait)
     {
+        if (restHook() && restHook()(hoursToWait, mSleeping))
+        {
+            clear();
+            MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Rest);
+            return;
+        }
         if (Settings::saves().mAutosave) // autosaves when enabled
             MWBase::Environment::get().getStateManager()->quickSave("Autosave");
 

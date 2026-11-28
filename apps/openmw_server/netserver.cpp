@@ -18,6 +18,8 @@
 #include <components/debug/debuglog.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/esm3/loadacti.hpp>
+#include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadregn.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadappa.hpp>
 #include <components/esm3/loadarmo.hpp>
@@ -63,6 +65,9 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwmechanics/levelledlist.hpp"
+#include "../openmw/mwworld/datetimemanager.hpp"
+#include "../openmw/mwworld/manualref.hpp"
 #include "../openmw/mwmechanics/actors.hpp"
 #include "../openmw/mwmechanics/aisequence.hpp"
 #include "../openmw/mwmechanics/aipackage.hpp"
@@ -309,13 +314,14 @@ namespace OMWServer
             character.mLevel = stats.getLevel();
             character.mClass = actor.get<ESM::NPC>()->mBase->mClass.serializeText();
             for (const ESM::Attribute& attribute : store.get<ESM::Attribute>())
-                character.mAttributes.push_back(
-                    { attribute.mId.serializeText(), stats.getAttribute(attribute.mId).getBase() });
+                character.mAttributes.push_back({ attribute.mId.serializeText(),
+                    stats.getAttribute(attribute.mId).getBase(), stats.getSkillIncreasesForAttribute(attribute.mId) });
             for (const ESM::Skill& skill : store.get<ESM::Skill>())
                 character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase() });
             for (const ESM::Spell* spell : stats.getSpells())
                 character.mSpells.push_back(spell->mId.serializeText());
             character.mBounty = stats.getBounty();
+            character.mLevelProgress = stats.getLevelProgress();
             return character;
         }
 
@@ -324,11 +330,12 @@ namespace OMWServer
             const auto same = [](const std::vector<Protocol::StatValue>& x, const std::vector<Protocol::StatValue>& y) {
                 return std::equal(x.begin(), x.end(), y.begin(), y.end(),
                     [](const Protocol::StatValue& l, const Protocol::StatValue& r) {
-                        return l.mId == r.mId && l.mBase == r.mBase;
+                        return l.mId == r.mId && l.mBase == r.mBase && l.mIncreases == r.mIncreases;
                     });
             };
             return a.mLevel == b.mLevel && a.mClass == b.mClass && same(a.mAttributes, b.mAttributes)
-                && same(a.mSkills, b.mSkills) && a.mSpells == b.mSpells && a.mBounty == b.mBounty;
+                && same(a.mSkills, b.mSkills) && a.mSpells == b.mSpells && a.mBounty == b.mBounty
+                && a.mLevelProgress == b.mLevelProgress;
         }
 
         bool sameInventory(const std::vector<Protocol::InventoryItem>& a, const std::vector<Protocol::InventoryItem>& b)
@@ -934,6 +941,10 @@ namespace OMWServer
             // Checked in the tool hook when the swing lands: in reach, seen, tool in hand
             player.mToolTarget = ESM::RefNum{ tool->mTarget.mIndex, tool->mTarget.mContentFile };
         }
+        else if (const auto* rest = std::get_if<Protocol::Rest>(&message))
+            handleRest(connection, player, *rest);
+        else if (const auto* levelUp = std::get_if<Protocol::LevelUp>(&message))
+            handleLevelUp(player, *levelUp);
         else if (const auto* answer = std::get_if<Protocol::ChoiceAnswer>(&message))
         {
             // Read by the script's next GetButtonPressed
@@ -3115,6 +3126,14 @@ namespace OMWServer
                 send(connection, Protocol::Notice{ std::move(notice) }, Net::Delivery::Reliable);
             }
             player.mNotices.clear();
+            // A bed's script opened the rest window; sleeping there is allowed for a while
+            if (player.mChoices.mRestMenu)
+            {
+                player.mChoices.mRestMenu = false;
+                player.mRestBed = std::make_pair(player.mChoices.mRestBed, std::chrono::steady_clock::now());
+                Log(Debug::Info) << "Network: " << player.mName << " is shown the rest window";
+                send(connection, Protocol::RestMenu{ toWireRefNum(player.mChoices.mRestBed) }, Net::Delivery::Reliable);
+            }
             // A new choice: earlier presses no longer answer it
             if (player.mChoices.mAsked)
             {
@@ -3774,6 +3793,142 @@ namespace OMWServer
             if (player.mWelcomed && mBodies.find(player.mBody) == actor)
                 return &player;
         return nullptr;
+    }
+
+    void NetServer::handleRest(Net::ConnectionId connection, Player& player, const Protocol::Rest& rest)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || !player.mStory || player.mJailAt)
+            return;
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::ESMStore& store = world.getStore();
+        MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
+        if (stats.isDead())
+            return;
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+
+        // As the vanilla rest window: not under water, in the air (unless a bed), or near enemies
+        const auto now = std::chrono::steady_clock::now();
+        const bool bed = player.mRestBed && now - player.mRestBed->second < std::chrono::minutes(2)
+            && !MWBase::Environment::get().getWorldModel()->getPtr(player.mRestBed->first).isEmpty();
+        const osg::Vec3f position = body.getRefData().getPosition().asVec3();
+        if (world.isUnderwater(body.getCell(), position) || world.isWalkingOnWater(body)
+            || (!bed && (world.isFlying(body) || !world.isOnGround(body))))
+        {
+            player.mNotices.push_back("#{sNotifyMessage1}");
+            return;
+        }
+        if (!foesOf(body).empty())
+        {
+            player.mNotices.push_back("#{sNotifyMessage2}");
+            return;
+        }
+        // Sleep where the rest window allows it or in a bed, else wait
+        const bool sleep
+            = rest.mSleep != 0 && (bed || (!body.getCell()->getCell()->noSleep() && !stats.isWerewolf()));
+        const int hours = std::clamp<int>(rest.mHours, 1, 24);
+
+        // Vanilla roll for being woken by the region's creatures
+        int interruptAt = -1;
+        ESM::RefId sleepList;
+        if (sleep && body.getCell()->isExterior())
+        {
+            const ESM::RefId& regionId = body.getCell()->getCell()->getRegion();
+            const ESM::Region* region = regionId.empty() ? nullptr : store.get<ESM::Region>().search(regionId);
+            if (region != nullptr && !region->mSleepList.empty())
+            {
+                const int x = Misc::Rng::rollDice(hours, world.getPrng());
+                const float fSleepRandMod = store.get<ESM::GameSetting>().find("fSleepRandMod")->mValue.getFloat();
+                if (x < fSleepRandMod * hours)
+                {
+                    const float fSleepRestMod = store.get<ESM::GameSetting>().find("fSleepRestMod")->mValue.getFloat();
+                    const int remaining = static_cast<int>(fSleepRestMod * hours);
+                    if (remaining != 0)
+                    {
+                        interruptAt = hours - remaining;
+                        sleepList = region->mSleepList;
+                    }
+                }
+            }
+        }
+        const int rested = interruptAt != -1 ? interruptAt : hours;
+
+        // Hour by hour as the engine's time advancer: rest restores and spells tick
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        const float timeScale = world.getTimeManager()->getGameTimeScale();
+        const float hourSeconds = timeScale != 0.f ? 3600.f / timeScale : 3600.f;
+        for (int hour = 0; hour < rested; ++hour)
+        {
+            mechanics.restoreDynamicStats(body, 1, sleep);
+            stats.getActiveSpells().update(body, hourSeconds);
+        }
+        Log(Debug::Info) << "Rest: " << player.mName << (sleep ? " sleeps " : " waits ") << rested << " of " << hours
+                         << " hours" << (bed ? " in a bed" : "") << "; health " << stats.getHealth().getCurrent() << " of "
+                         << stats.getHealth().getModified() << ", magicka " << stats.getMagicka().getCurrent() << " of "
+                         << stats.getMagicka().getModified();
+
+        if (interruptAt != -1)
+        {
+            // As vanilla: up to iNumberCreatures from the region's list, by the sleeper
+            player.mNotices.push_back("#{sSleepInterrupt}");
+            const ESM::CreatureLevList* list = store.get<ESM::CreatureLevList>().search(sleepList);
+            const int iNumberCreatures = store.get<ESM::GameSetting>().find("iNumberCreatures")->mValue.getInteger();
+            const int count = list != nullptr ? 1 + Misc::Rng::rollDice(iNumberCreatures, world.getPrng()) : 0;
+            for (int i = 0; i < count; ++i)
+            {
+                const ESM::RefId creature = MWMechanics::getLevelledItem(list, true, world.getPrng());
+                if (creature.empty())
+                    continue;
+                MWWorld::ManualRef ref(store, creature, 1);
+                const MWWorld::Ptr placed = world.safePlaceObject(ref.getPtr(), body, body.getCell(), 0, 220.f);
+                Log(Debug::Info) << "Rest: " << player.mName << " is woken by " << placed.getCellRef().getRefId();
+            }
+            return;
+        }
+
+        // A level-up due after sleeping: the client opens the level-up window.
+        if (sleep && stats.getLevelProgress() >= store.get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger())
+        {
+            Log(Debug::Info) << "Rest: " << player.mName << " may level up";
+            send(connection, Protocol::LevelUpReady{}, Net::Delivery::Reliable);
+        }
+    }
+
+    void NetServer::handleLevelUp(Player& player, const Protocol::LevelUp& levelUp)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty())
+            return;
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
+        if (stats.getLevelProgress() < store.get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger())
+            return;
+        // As the vanilla level-up window: three distinct attributes below 100, if available
+        std::size_t open = 0;
+        for (const ESM::Attribute& attribute : store.get<ESM::Attribute>())
+            open += stats.getAttribute(attribute.mId).getBase() < 100 ? 1 : 0;
+        const std::size_t coins = std::min<std::size_t>(3, open);
+        std::vector<ESM::RefId> chosen;
+        for (const std::string& id : levelUp.mAttributes)
+        {
+            const ESM::RefId attribute = ESM::RefId::deserializeText(id);
+            if (store.get<ESM::Attribute>().search(attribute) == nullptr
+                || std::find(chosen.begin(), chosen.end(), attribute) != chosen.end()
+                || stats.getAttribute(attribute).getBase() >= 100)
+                return;
+            chosen.push_back(attribute);
+        }
+        if (chosen.size() != coins)
+            return;
+        for (const ESM::RefId& id : chosen)
+        {
+            MWMechanics::AttributeValue attribute = stats.getAttribute(id);
+            attribute.setBase(std::min(100.f, attribute.getBase() + stats.getLevelupAttributeMultiplier(id)));
+            stats.setAttribute(id, attribute);
+        }
+        stats.levelUp();
+        Log(Debug::Info) << "Rest: " << player.mName << " is now level " << stats.getLevel();
     }
 
     NetServer::WakePlace NetServer::wakePlace(const Player& player, const MWWorld::Ptr& body) const

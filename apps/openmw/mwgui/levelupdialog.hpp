@@ -3,6 +3,9 @@
 
 #include <components/esm/refid.hpp>
 
+#include <functional>
+#include <vector>
+
 #include "windowbase.hpp"
 
 namespace MWGui
@@ -12,6 +15,9 @@ namespace MWGui
     {
     public:
         LevelupDialog();
+
+        /// Multiplayer: replaces the level up on accept; true closes the window
+        static void setLevelUpHook(std::function<bool(const std::vector<ESM::RefId>& attributes)> hook);
 
         void onOpen() override;
 

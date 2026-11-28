@@ -3,6 +3,7 @@
 
 #include "../../openmw/mwbase/windowmanager.hpp"
 
+#include <components/esm3/refnum.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include <optional>
@@ -27,6 +28,9 @@ namespace OMWServer
             std::optional<std::pair<std::string, std::vector<std::string>>> mAsked;
             std::size_t mButtons = 0; // buttons in the last one asked
             int mPressed = -1;
+            // ShowRestMenu from a bed, with the bed
+            bool mRestMenu = false;
+            ESM::RefNum mRestBed;
         };
 
     private:
@@ -45,7 +49,7 @@ namespace OMWServer
 
         void playVideo(std::string_view, bool, bool) override {}
         void setNewGame(bool) override {}
-        void pushGuiMode(MWGui::GuiMode, const MWWorld::Ptr&) override {}
+        void pushGuiMode(MWGui::GuiMode mode, const MWWorld::Ptr& arg) override;
         void pushGuiMode(MWGui::GuiMode) override {}
         void popGuiMode(bool) override {}
         void removeGuiMode(MWGui::GuiMode) override {}

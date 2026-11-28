@@ -40,6 +40,9 @@
 #include "../openmw/mwbase/statemanager.hpp"
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwgui/levelupdialog.hpp"
+#include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwgui/waitdialog.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
@@ -200,6 +203,8 @@ namespace OMWMp
         MWWorld::Class::setToolTipExtra({});
         MWGui::Console::setCommandHook({});
         MWMechanics::setToolHooks({}, {});
+        MWGui::WaitDialog::setRestHook({});
+        MWGui::LevelupDialog::setLevelUpHook({});
     }
 
     std::string ClientHook::respawnLine(const MWWorld::ConstPtr& object) const
@@ -340,6 +345,23 @@ namespace OMWMp
         });
         // The server picks or probes what we faced when swinging; here it only animates
         MWMechanics::setToolHooks([](const MWWorld::Ptr&) { return MWWorld::Ptr(); }, {});
+        // The server rests and levels the character; world time is shared and doesn't move
+        MWGui::WaitDialog::setRestHook([this](int hours, bool sleep) {
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
+                        static_cast<std::uint8_t>(std::clamp(hours, 1, 24)), static_cast<std::uint8_t>(sleep ? 1 : 0) })),
+                    Net::Delivery::Reliable);
+            return true;
+        });
+        MWGui::LevelupDialog::setLevelUpHook([this](const std::vector<ESM::RefId>& attributes) {
+            Protocol::LevelUp levelUp;
+            for (const ESM::RefId& attribute : attributes)
+                levelUp.mAttributes.push_back(attribute.serializeText());
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(levelUp)), Net::Delivery::Reliable);
+            return true;
+        });
 
         for (Protocol::ServerMessage& message : mEarlyMessages)
             handle(std::move(message));
@@ -432,6 +454,19 @@ namespace OMWMp
         if (const auto* notice = std::get_if<Protocol::Notice>(&message))
         {
             MWBase::Environment::get().getWindowManager()->messageBox(withOwnKeys(notice->mText));
+            return;
+        }
+        if (const auto* restMenu = std::get_if<Protocol::RestMenu>(&message))
+        {
+            // A bed's script opened it on the server
+            const MWWorld::Ptr bed = localObject(restMenu->mBed);
+            const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Rest, bed.isEmpty() ? player : bed);
+            return;
+        }
+        if (std::get_if<Protocol::LevelUpReady>(&message))
+        {
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Levelup);
             return;
         }
         if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
@@ -987,8 +1022,13 @@ namespace OMWMp
         MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
         stats.setLevel(character.mLevel);
         stats.setBounty(character.mBounty);
+        stats.setLevelProgress(character.mLevelProgress);
         for (const Protocol::StatValue& attribute : character.mAttributes)
-            stats.setAttribute(ESM::RefId::deserializeText(attribute.mId), attribute.mBase);
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(attribute.mId);
+            stats.setAttribute(id, attribute.mBase);
+            stats.setSkillIncreasesForAttribute(id, attribute.mIncreases); // the level-up window's bonuses
+        }
         for (const Protocol::StatValue& skill : character.mSkills)
             stats.getSkill(ESM::RefId::deserializeText(skill.mId)).setBase(skill.mBase);
         MWMechanics::Spells& spells = stats.getSpells();

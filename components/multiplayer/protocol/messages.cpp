@@ -25,6 +25,8 @@ namespace Multiplayer::Protocol
             TestConsole = 12,
             ChoiceAnswer = 13,
             UseTool = 14,
+            Rest = 15,
+            LevelUp = 16,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -52,6 +54,8 @@ namespace Multiplayer::Protocol
             JailSentence = 125,
             Choice = 126,
             ObjectMoves = 127,
+            RestMenu = 128,
+            LevelUpReady = 129,
         };
 
         void writeVec3(Writer& w, const Vec3& v)
@@ -145,6 +149,21 @@ namespace Multiplayer::Protocol
             {
                 w.write(static_cast<std::uint8_t>(Type::UseTool));
                 writeRefNum(w, m.mTarget);
+            }
+
+            void operator()(const Rest& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Rest));
+                w.write(m.mHours);
+                w.write(m.mSleep);
+            }
+
+            void operator()(const LevelUp& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::LevelUp));
+                w.write(static_cast<std::uint8_t>(m.mAttributes.size()));
+                for (const std::string& attribute : m.mAttributes)
+                    w.writeString(attribute);
             }
 
             void operator()(const Talk& m) const
@@ -271,6 +290,14 @@ namespace Multiplayer::Protocol
                         w.write(value);
                 }
             }
+
+            void operator()(const RestMenu& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::RestMenu));
+                writeRefNum(w, m.mBed);
+            }
+
+            void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
 
             void operator()(const Choice& m) const
             {
@@ -423,12 +450,14 @@ namespace Multiplayer::Protocol
                     {
                         w.writeString(v.mId);
                         w.write(v.mBase);
+                        w.write(v.mIncreases);
                     }
                 }
                 w.write(static_cast<std::uint16_t>(m.mSpells.size()));
                 for (const std::string& spell : m.mSpells)
                     w.writeString(spell);
                 w.write(m.mBounty);
+                w.write(m.mLevelProgress);
             }
 
             void operator()(const WorldSound& m) const
@@ -713,6 +742,25 @@ namespace Multiplayer::Protocol
             case Type::UseTool:
                 result = UseTool{ readRefNum(r) };
                 break;
+            case Type::Rest:
+            {
+                Rest m;
+                m.mHours = r.read<std::uint8_t>();
+                m.mSleep = r.read<std::uint8_t>();
+                result = m;
+                break;
+            }
+            case Type::LevelUp:
+            {
+                LevelUp m;
+                const std::size_t count = r.read<std::uint8_t>();
+                if (count > maxCharacterStats)
+                    throw DecodeError("too many attributes");
+                for (std::size_t i = 0; i < count; ++i)
+                    m.mAttributes.push_back(r.readString(maxRecordIdLength));
+                result = std::move(m);
+                break;
+            }
             case Type::DialogueAction:
             {
                 DialogueAction m;
@@ -839,6 +887,12 @@ namespace Multiplayer::Protocol
             }
             case Type::Notice:
                 result = Notice{ r.readString(maxReasonLength) };
+                break;
+            case Type::RestMenu:
+                result = RestMenu{ readRefNum(r) };
+                break;
+            case Type::LevelUpReady:
+                result = LevelUpReady{};
                 break;
             case Type::ObjectMoves:
             {
@@ -1041,12 +1095,14 @@ namespace Multiplayer::Protocol
                     {
                         v.mId = r.readString(maxRecordIdLength);
                         v.mBase = r.read<float>();
+                        v.mIncreases = r.read<std::int32_t>();
                     }
                 }
                 m.mSpells.resize(r.readCount(maxSpells));
                 for (std::string& spell : m.mSpells)
                     spell = r.readString(maxRecordIdLength);
                 m.mBounty = r.read<std::int32_t>();
+                m.mLevelProgress = r.read<std::int32_t>();
                 result = std::move(m);
                 break;
             }

@@ -1,6 +1,8 @@
 #ifndef MWGUI_WAIT_DIALOG_H
 #define MWGUI_WAIT_DIALOG_H
 
+#include <functional>
+
 #include "timeadvancer.hpp"
 #include "windowbase.hpp"
 #include <components/esm/refid.hpp>
@@ -26,6 +28,9 @@ namespace MWGui
     {
     public:
         WaitDialog();
+
+        /// Multiplayer: replaces resting or waiting; true closes the window
+        static void setRestHook(std::function<bool(int hours, bool sleep)> hook);
 
         void setPtr(const MWWorld::Ptr& ptr) override;
 
