@@ -38,6 +38,7 @@
 #include <components/l10n/manager.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
+#include <components/settings/values.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/inputmanager.hpp"
@@ -1342,6 +1343,15 @@ namespace OMWMp
             target = MWWorld::Ptr();
 
         MWBase::SoundManager& sounds = *MWBase::Environment::get().getSoundManager();
+        if (sound.mVoice)
+        {
+            // As the script's Say: the speaker's lips move; the subtitle as this player set it
+            if (!target.isEmpty() && !sound.mFile.empty())
+                sounds.say(target, VFS::Path::Normalized(sound.mFile));
+            if (Settings::gui().mSubtitles && !sound.mSubtitle.empty())
+                MWBase::Environment::get().getWindowManager()->messageBox(sound.mSubtitle);
+            return;
+        }
         if (!sound.mSound.empty())
         {
             const ESM::RefId id = ESM::RefId::deserializeText(sound.mSound);

@@ -4,6 +4,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <osg/Vec3f>
@@ -29,6 +30,8 @@ namespace OMWServer
             std::string mFile; // a sound file
             float mVolume = 1;
             float mPitch = 1;
+            bool mVoice = false; // a script's Say
+            std::string mSubtitle;
         };
 
         /// Added to or removed from an object's animation
@@ -60,6 +63,22 @@ namespace OMWServer
         void setCapturing(bool capturing);
         bool isCapturing() const;
 
+        class Capture
+        {
+        public:
+            explicit Capture(Presentation& presentation)
+                : mPresentation(presentation)
+            {
+                mPresentation.setCapturing(true);
+            }
+            ~Capture() { mPresentation.setCapturing(false); }
+            Capture(const Capture&) = delete;
+            Capture& operator=(const Capture&) = delete;
+
+        private:
+            Presentation& mPresentation;
+        };
+
         void add(Sound sound);
         void add(Effect effect);
         /// Kept outside script phases too, so players always see a loop end
@@ -87,6 +106,9 @@ namespace OMWServer
             float volume, float pitch, MWSound::Type type, MWSound::PlayMode mode, float offset) override;
         MWSound::Sound* playSound3D(const osg::Vec3f& initialPos, const ESM::RefId& soundId, float volume, float pitch,
             MWSound::Type type, MWSound::PlayMode mode, float offset) override;
+
+        /// For the Say hook: reported, not played
+        void addSay(const MWWorld::ConstPtr& reference, std::string_view file, std::string_view subtitle);
 
     private:
         void addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound);

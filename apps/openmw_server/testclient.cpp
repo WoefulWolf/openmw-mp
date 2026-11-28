@@ -103,6 +103,7 @@ int main(int argc, char** argv)
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
     std::uint8_t attacks = 0;
+    std::set<std::string> heardSounds;
     std::size_t mapBytes = 0; // --map-bytes: a made-up map this size to send once joined
     std::vector<std::byte> mapIn; // pieces of the map the server sent
     std::map<std::uint32_t, std::vector<std::string>> seenContents; // by container index, as last sent
@@ -776,10 +777,18 @@ int main(int argc, char** argv)
                 }
                 else if (const auto* ws = std::get_if<Protocol::WorldSound>(&message))
                 {
-                    if (++soundsHeard <= 12)
-                        std::printf("%s: hears %s%s (%s)\n", name.c_str(), ws->mSound.c_str(), ws->mFile.c_str(),
+                    ++soundsHeard;
+                    // Each sound once per source; a loop repeats every few seconds
+                    const std::string source = ws->mSound + ws->mFile + "@" + std::to_string(ws->mAttach) + ":"
+                        + std::to_string(ws->mObject.mIndex) + ":" + std::to_string(ws->mPlayerId);
+                    if (heardSounds.insert(source).second || ws->mVoice)
+                        std::printf("%s: hears %s%s (%s)%s%s\n", name.c_str(), ws->mSound.c_str(), ws->mFile.c_str(),
                             ws->mAttach == 2 ? (ws->mPlayerId == welcome.mPlayerId ? "on me" : "on a player")
-                                             : ws->mAttach == 1 ? "on an object" : "at a place");
+                                             : ws->mAttach == 1 ? ("on object " + std::to_string(ws->mObject.mIndex)
+                                                                    + ":" + std::to_string(ws->mObject.mContentFile))
+                                                                      .c_str()
+                                                                : "at a place",
+                            ws->mVoice ? " said: " : "", ws->mSubtitle.c_str());
                 }
                 else if (const auto* we = std::get_if<Protocol::WorldEffect>(&message))
                 {

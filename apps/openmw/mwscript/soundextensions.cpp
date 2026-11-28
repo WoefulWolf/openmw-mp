@@ -22,6 +22,20 @@ namespace MWScript
 {
     namespace Sound
     {
+        namespace
+        {
+            std::function<bool(const MWWorld::Ptr&, std::string_view, std::string_view)>& sayHook()
+            {
+                static std::function<bool(const MWWorld::Ptr&, std::string_view, std::string_view)> hook;
+                return hook;
+            }
+        }
+
+        void setSayHook(std::function<bool(const MWWorld::Ptr& actor, std::string_view file, std::string_view text)> hook)
+        {
+            sayHook() = std::move(hook);
+        }
+
         template <class R>
         class OpSay : public Interpreter::Opcode0
         {
@@ -39,7 +53,11 @@ namespace MWScript
                 std::string_view text = runtime.getStringLiteral(runtime[0].mInteger);
                 runtime.pop();
 
-                MWBase::Environment::get().getSoundManager()->say(ptr, Misc::ResourceHelpers::correctSoundPath(file));
+                const VFS::Path::Normalized path = Misc::ResourceHelpers::correctSoundPath(file);
+                if (sayHook() && sayHook()(ptr, path.value(), text))
+                    return;
+
+                MWBase::Environment::get().getSoundManager()->say(ptr, path);
 
                 if (Settings::gui().mSubtitles)
                     context.messageBox(text);

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 40;
+    constexpr std::uint16_t protocolVersion = 41;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -538,6 +538,8 @@ namespace Multiplayer::Protocol
         std::string mFile;
         float mVolume = 1;
         float mPitch = 1;
+        std::uint8_t mVoice = 0; // said, as Say: lips move, and the subtitle shows if the client wants it
+        std::string mSubtitle;
     };
 
     struct ActorEffect

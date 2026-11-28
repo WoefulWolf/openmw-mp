@@ -4,6 +4,7 @@
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/ptr.hpp"
@@ -26,7 +27,7 @@ namespace OMWServer
     void Presentation::add(Sound sound)
     {
         std::lock_guard lock(mMutex);
-        if (mCapturing)
+        if (mCapturing || MWMechanics::soundsPresented())
             mSounds.push_back(std::move(sound));
     }
 
@@ -64,7 +65,11 @@ namespace OMWServer
 
     void ServerSoundManager::addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound)
     {
-        if (!mPresentation.isCapturing() || reference.isEmpty() || !reference.isInCell())
+        if (reference.isEmpty() || !reference.isInCell())
+            return;
+        // A landing outside the script phases; a player hears its own body land
+        if (!mPresentation.isCapturing()
+            && (!MWMechanics::soundsPresented() || MWBase::Environment::get().getWorld()->isRemotePlayer(reference)))
             return;
         // By RefNum so clients find their own copy; objects without one play at their position
         if (reference.getCellRef().getRefNum().isSet())
@@ -72,6 +77,16 @@ namespace OMWServer
         sound.mPosition = reference.getRefData().getPosition().asVec3();
         sound.mWorldspace = reference.getCell()->getCell()->getWorldSpace();
         mPresentation.add(std::move(sound));
+    }
+
+    void ServerSoundManager::addSay(
+        const MWWorld::ConstPtr& reference, std::string_view file, std::string_view subtitle)
+    {
+        Presentation::Sound sound;
+        sound.mFile = std::string(file);
+        sound.mVoice = true;
+        sound.mSubtitle = std::string(subtitle);
+        addAttached(reference, std::move(sound));
     }
 
     MWSound::Sound* ServerSoundManager::playSound3D(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId,

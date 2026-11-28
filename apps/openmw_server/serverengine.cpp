@@ -40,6 +40,7 @@
 #include "../openmw/mwmechanics/pathfinding.hpp"
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwscript/scriptmanagerimp.hpp"
+#include "../openmw/mwscript/soundextensions.hpp"
 #include "../openmw/mwrender/animation.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 #include "../openmw/mwsound/soundmanagerimp.hpp"
@@ -84,6 +85,7 @@ namespace OMWServer
 
     ServerEngine::~ServerEngine()
     {
+        MWScript::Sound::setSayHook({});
         if (mLuaWorker)
             mLuaWorker->join();
         mLuaWorker = nullptr;
@@ -214,7 +216,14 @@ namespace OMWServer
         mInputManager = std::make_unique<NullInputManager>();
         mEnvironment.setInputManager(*mInputManager);
 
-        mSoundManager = std::make_unique<ServerSoundManager>(mVFS.get(), mPresentation);
+        auto sounds = std::make_unique<ServerSoundManager>(mVFS.get(), mPresentation);
+        // A script's Say goes to the players who hear it, with its subtitle
+        MWScript::Sound::setSayHook(
+            [manager = sounds.get()](const MWWorld::Ptr& actor, std::string_view file, std::string_view text) {
+                manager->addSay(actor, file, text);
+                return true;
+            });
+        mSoundManager = std::move(sounds);
         mEnvironment.setSoundManager(*mSoundManager);
 
         Log(Debug::Info) << "startup: sound ready";
@@ -425,6 +434,8 @@ namespace OMWServer
                 {
                     if (mWorld->getScriptsEnabled())
                     {
+                        // Clients run no Morrowind scripts: what they play and say is told
+                        const Presentation::Capture capture(mPresentation);
                         if (mNetServer)
                             mNetServer->runLocalScripts(); // per character
                         else

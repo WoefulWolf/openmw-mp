@@ -2502,6 +2502,11 @@ namespace OMWServer
             const MWWorld::Ptr object = worldModel.getPtr(refNum);
             if (object.isEmpty() || object.getCell() == nullptr)
                 continue;
+            // A carried item goes with its holder (a story's copy of an actor carries its own)
+            ESM::RefNum placedAs = refNum;
+            if (object.getContainerStore() != nullptr)
+                if (const MWWorld::Ptr& holder = object.getContainerStore()->getPtr(); !holder.isEmpty())
+                    placedAs = holder.getCellRef().getRefNum();
             // Characters in view, the activator first
             characters.clear();
             const auto activation = mActivations.find(refKey(refNum));
@@ -2513,11 +2518,11 @@ namespace OMWServer
                 if (body.isEmpty() || !inView(*object.getCell(), body, mBodies.gridCenter(player.mBody)))
                     continue;
                 // Skip what another character's story placed (disabled objects' scripts still run, as vanilla)
-                if (!refNum.hasContentFile() && mPhaseBaseline.contains(refKey(refNum))
-                    && !player.mStory->phase().contains(refNum))
+                if (!placedAs.hasContentFile() && mPhaseBaseline.contains(refKey(placedAs))
+                    && !player.mStory->phase().contains(placedAs))
                     continue;
-                // Moved by this character's story: run on its copy
-                if (player.mStory->copies().contains(refNum))
+                // Copied by this character's story: run on its copy
+                if (player.mStory->copies().contains(placedAs))
                     continue;
                 if (activation != mActivations.end() && activation->second.first == player.mId)
                     characters.insert(characters.begin(), &player);
@@ -2653,14 +2658,23 @@ namespace OMWServer
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (body.isEmpty() || !player.mStory)
                 return;
-            const ESM::RefNum bodyRefNum = body.getCellRef().getRefNum();
+            std::vector<ESM::RefNum> own{ body.getCellRef().getRefNum() };
+            for (const auto& [original, copy] : player.mStory->copies())
+            {
+                const MWWorld::Ptr actor = worldModel.getPtr(copy);
+                if (!actor.isEmpty() && actor.isInCell() && actor.getClass().isActor())
+                    own.push_back(copy);
+            }
             for (const auto& [key, entry] : mPhaseBaseline)
             {
                 const MWWorld::Ptr object = worldModel.getPtr(entry.first);
                 if (object.isEmpty() || !object.isInCell() || !object.getRefData().isEnabled() || visibleFor(player, object))
                     continue;
-                apart.emplace(bodyRefNum, entry.first);
-                apart.emplace(entry.first, bodyRefNum);
+                for (const ESM::RefNum& mine : own)
+                {
+                    apart.emplace(mine, entry.first);
+                    apart.emplace(entry.first, mine);
+                }
             }
         };
         for (const auto& [connection, player] : mPlayers)
@@ -3167,17 +3181,45 @@ namespace OMWServer
             message.mFile = sound.mFile;
             message.mVolume = sound.mVolume;
             message.mPitch = sound.mPitch;
+            message.mVoice = sound.mVoice ? 1 : 0;
+            message.mSubtitle = sound.mSubtitle;
             if (sound.mObject)
             {
                 if (const auto player = bodies.find(key(*sound.mObject)); player != bodies.end())
                 {
                     message.mAttach = 2;
                     message.mPlayerId = player->second;
+                    // "player"->Say: that player hears it, as in vanilla
+                    if (sound.mVoice)
+                    {
+                        for (const auto& [connection, other] : mPlayers)
+                            if (other.mWelcomed && other.mId == player->second)
+                                send(connection, message, Net::Delivery::Reliable);
+                        continue;
+                    }
                 }
                 else
                 {
                     message.mAttach = 1;
                     message.mObject = toWireRefNum(*sound.mObject);
+                    // Phased objects are heard only by those who see them
+                    const MWWorld::Ptr object
+                        = MWBase::Environment::get().getWorldModel()->getPtr(*sound.mObject);
+                    if (!object.isEmpty())
+                    {
+                        for (const auto& [connection, other] : mPlayers)
+                        {
+                            const MWWorld::Ptr body = mBodies.find(other.mBody);
+                            if (!other.mWelcomed || body.isEmpty() || !visibleFor(other, object)
+                                || (!sound.mWorldspace.empty()
+                                    && body.getCell()->getCell()->getWorldSpace() != sound.mWorldspace)
+                                || (body.getRefData().getPosition().asVec3() - sound.mPosition).length()
+                                    > presentationRange)
+                                continue;
+                            send(connection, message, Net::Delivery::Reliable);
+                        }
+                        continue;
+                    }
                 }
             }
             toEveryoneNear(sound.mPosition, sound.mWorldspace, message);

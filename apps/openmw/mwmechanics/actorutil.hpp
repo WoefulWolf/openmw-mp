@@ -42,6 +42,20 @@ namespace MWMechanics
 
     /// Multiplayer: RefNum pairs in different phases; read by physics threads too
     using ApartPairs = std::set<std::pair<ESM::RefNum, ESM::RefNum>>;
+
+    /// Multiplayer: while one lives, the sounds played are ones clients can't play themselves (a fall's landing)
+    class PresentedSounds
+    {
+    public:
+        PresentedSounds();
+        ~PresentedSounds();
+        PresentedSounds(const PresentedSounds&) = delete;
+        PresentedSounds& operator=(const PresentedSounds&) = delete;
+
+    private:
+        bool mPrevious;
+    };
+    bool soundsPresented();
     void setApart(std::shared_ptr<const ApartPairs> pairs);
     bool anyApart();
     bool areApart(const MWWorld::Ptr& a, const MWWorld::Ptr& b);

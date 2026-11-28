@@ -538,6 +538,8 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mFile);
                 w.write(m.mVolume);
                 w.write(m.mPitch);
+                w.write(m.mVoice);
+                w.writeString(m.mSubtitle);
             }
 
             void operator()(const ActorEquipment& m) const
@@ -1218,6 +1220,8 @@ namespace Multiplayer::Protocol
                 m.mFile = r.readString(maxPathLength);
                 m.mVolume = r.read<float>();
                 m.mPitch = r.read<float>();
+                m.mVoice = r.read<std::uint8_t>();
+                m.mSubtitle = r.readString(maxDialogueText);
                 result = std::move(m);
                 break;
             }

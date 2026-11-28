@@ -2248,6 +2248,7 @@ namespace MWMechanics
                     if (!inwater)
                         healthLost = getFallDamage(mPtr, height);
 
+                    const PresentedSounds presented; // physics lands it, not an animation
                     if (healthLost > 0.0f)
                     {
                         const float fatigueTerm = cls.getCreatureStats(mPtr).getFatigueTerm();

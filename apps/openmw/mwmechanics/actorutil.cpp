@@ -47,6 +47,27 @@ namespace MWMechanics
         std::shared_ptr<const ApartPairs> sApart;
     }
 
+    namespace
+    {
+        bool sPresented = false;
+    }
+
+    PresentedSounds::PresentedSounds()
+        : mPrevious(sPresented)
+    {
+        sPresented = true;
+    }
+
+    PresentedSounds::~PresentedSounds()
+    {
+        sPresented = mPrevious;
+    }
+
+    bool soundsPresented()
+    {
+        return sPresented;
+    }
+
     void setApart(std::shared_ptr<const ApartPairs> pairs)
     {
         const bool any = pairs && !pairs->empty();

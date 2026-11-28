@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm/fourcc.hpp>
@@ -77,6 +78,11 @@ namespace OMWServer
         // No chargen on the server, as a vanilla new game with it skipped
         mGlobals[MWWorld::Globals::sCharGenState].setInteger(-1);
         mScripts.addStartup();
+        // What Main starts on a new game besides CharGen: Startup disables who waits for a quest (Tarhiel, the
+        // Dreamers), each in this character's world
+        for (const char* script : { "Startup", "VampireCheck" })
+            if (MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(ESM::RefId::stringRefId(script)))
+                mScripts.addScript(ESM::RefId::stringRefId(script));
     }
 
     void Story::write(ESM::ESMWriter& writer) const
@@ -434,6 +440,17 @@ namespace OMWServer
         const ESM::RefNum refNum = object.getCellRef().getRefNum();
         if (!refNum.hasContentFile() && !mStory.phase().contains(refNum))
             return false;
+        // An actor appearing for this character is its own: it lives, dies and is looted in this story alone
+        if (enabled && refNum.hasContentFile() && object.getClass().isActor() && isEnabled(object) != 1
+            && (isEnabled(object) == 0 || !object.getRefData().isEnabled()))
+        {
+            const MWWorld::Ptr copy = own(object);
+            if (copy != object)
+            {
+                MWBase::Environment::get().getWorld()->enable(copy);
+                return true;
+            }
+        }
         mStory.phase()[refNum] = enabled;
         return true;
     }
@@ -485,10 +502,13 @@ namespace OMWServer
         const MWWorld::Ptr copy = world.placeObject(object, object.getCell(), object.getRefData().getPosition());
         // placeObject briefly registered the copy under the original's number
         MWBase::Environment::get().getWorldModel()->registerPtr(object);
+        MWBase::Environment::get().getWorldModel()->registerPtr(copy);
         const ESM::RefNum copyRefNum = copy.getCellRef().getRefNum();
         mStory.copies()[original] = copyRefNum;
         mStory.phase()[original] = false;
         mStory.phase()[copyRefNum] = true;
+        Log(Debug::Info) << "Story: its own " << object.getCellRef().getRefId() << " (" << copyRefNum.mIndex << ":"
+                         << copyRefNum.mContentFile << ") at z " << copy.getRefData().getPosition().pos[2];
         return copy;
     }
 
