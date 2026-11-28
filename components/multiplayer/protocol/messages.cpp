@@ -266,6 +266,9 @@ namespace Multiplayer::Protocol
                 writeVec3(w, m.mPosition);
                 w.write(m.mYaw);
                 writeRefNum(w, m.mLocalObject);
+                w.write(m.mCharge);
+                w.write(m.mEnchantCharge);
+                w.writeString(m.mSoul);
             }
         };
 
@@ -892,6 +895,9 @@ namespace Multiplayer::Protocol
                 m.mPosition = readVec3(r);
                 m.mYaw = r.read<float>();
                 m.mLocalObject = readRefNum(r);
+                m.mCharge = r.read<std::int32_t>();
+                m.mEnchantCharge = r.read<float>();
+                m.mSoul = r.readString(maxRecordIdLength);
                 result = std::move(m);
                 break;
             }

@@ -2369,28 +2369,55 @@ namespace OMWServer
         placement.rot[0] = 0;
         placement.rot[1] = 0;
         placement.rot[2] = drop.mYaw;
-        // Its script's state goes with it, as the dropper's world has it
-        std::optional<MWScript::Locals> locals;
+        // The stack the client dropped: the one in the state it saw, an unequipped one of alike stacks
+        const ESM::RefId soul = drop.mSoul.empty() ? ESM::RefId() : ESM::RefId::deserializeText(drop.mSoul);
+        MWWorld::InventoryStore* inventory
+            = body.getClass().hasInventoryStore(body) ? &body.getClass().getInventoryStore(body) : nullptr;
+        MWWorld::Ptr stack;
+        float best = std::numeric_limits<float>::max();
         for (const MWWorld::Ptr& item : store)
         {
-            const ESM::RefId& script = item.getClass().getScript(item);
-            if (item.getCellRef().getRefId() != id || script.empty())
+            const MWWorld::CellRef& itemRef = item.getCellRef();
+            if (itemRef.getRefId() != id || itemRef.getCount() < drop.mCount)
                 continue;
-            if (player.mStory)
-                if (const auto own = player.mStory->objectLocals().find(item.getCellRef().getRefNum());
-                    own != player.mStory->objectLocals().end() && own->second.mScript == script)
-                    locals = own->second.mLocals;
-            if (!locals)
-                locals = item.getRefData().getLocals();
-            break;
+            float unlike = std::abs(static_cast<float>(itemRef.getCharge()) - static_cast<float>(drop.mCharge))
+                + std::abs(itemRef.getEnchantmentCharge() - drop.mEnchantCharge);
+            if (itemRef.getSoul() != soul)
+                unlike += 1e9f;
+            if (inventory != nullptr && inventory->isEquipped(item))
+                unlike += 0.5f;
+            if (unlike < best)
+            {
+                best = unlike;
+                stack = item;
+            }
         }
+
         MWWorld::ManualRef ref(world.getStore(), id, drop.mCount);
         const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), cell, placement);
-        if (locals)
-            placed.getRefData().getLocals() = *locals;
         player.mTouchedCells.insert(placed.getCell());
         placed.getCellRef().setOwner(ESM::RefId());
-        store.remove(id, drop.mCount);
+        if (stack.isEmpty())
+            store.remove(id, drop.mCount);
+        else
+        {
+            // Its condition, charge and soul go with it, and its script's state as the dropper's world has it
+            const MWWorld::CellRef& from = stack.getCellRef();
+            placed.getCellRef().setCharge(from.getCharge());
+            placed.getCellRef().setEnchantmentCharge(from.getEnchantmentCharge());
+            placed.getCellRef().setSoul(from.getSoul());
+            const ESM::RefId& script = stack.getClass().getScript(stack);
+            if (!script.empty())
+            {
+                std::optional<MWScript::Locals> locals;
+                if (player.mStory)
+                    if (const auto own = player.mStory->objectLocals().find(from.getRefNum());
+                        own != player.mStory->objectLocals().end() && own->second.mScript == script)
+                        locals = own->second.mLocals;
+                placed.getRefData().getLocals() = locals ? *locals : stack.getRefData().getLocals();
+            }
+            store.remove(stack, drop.mCount);
+        }
         Log(Debug::Info) << "Network: " << player.mName << " drops " << drop.mCount << " " << id;
 
         Protocol::ObjectPlaced message = placedMessage(placed);

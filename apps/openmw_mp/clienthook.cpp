@@ -1592,6 +1592,10 @@ namespace OMWMp
             dropped.getRefData().getPosition().pos[2] };
         drop.mYaw = dropped.getRefData().getPosition().rot[2];
         drop.mLocalObject = { local.mIndex, local.mContentFile };
+        drop.mCharge = dropped.getCellRef().getCharge();
+        drop.mEnchantCharge = dropped.getCellRef().getEnchantmentCharge();
+        if (!dropped.getCellRef().getSoul().empty())
+            drop.mSoul = dropped.getCellRef().getSoul().serializeText();
         mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
     }
 

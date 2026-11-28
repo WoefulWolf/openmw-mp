@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 42;
+    constexpr std::uint16_t protocolVersion = 43;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -175,6 +175,10 @@ namespace Multiplayer::Protocol
         Vec3 mPosition;
         float mYaw = 0;
         RefNum mLocalObject; // The client's copy
+        // Which stack, when they differ; the server's state of it is what drops
+        std::int32_t mCharge = -1;
+        float mEnchantCharge = -1.f;
+        std::string mSoul;
     };
 
     struct ContainerMove

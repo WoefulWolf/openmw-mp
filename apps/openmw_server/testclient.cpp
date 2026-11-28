@@ -78,7 +78,7 @@ int main(int argc, char** argv)
     bool putBack = false; // --put-back 1: after taking, put it back, then open the container again
     // --steps "a|b|...": one every 2.5 s from 6 s after joining. "@line", "use INDEX:FILE",
     // "take|put INDEX:FILE RECORD", "press N", "equip RECORD", "ready", "pick INDEX:FILE",
-    // "rest HOURS SLEEP" (SLEEP 0 waits), "drop RECORD", "wait". For INDEX:FILE, "placed:RECORD" is the last
+    // "rest HOURS SLEEP" (SLEEP 0 waits), "drop RECORD [SOUL]", "wait". For INDEX:FILE, "placed:RECORD" is the last
     // object of that record placed (an underscore for a space).
     std::vector<std::string> steps;
     std::size_t nextStep = 0;
@@ -1101,8 +1101,22 @@ int main(int argc, char** argv)
             }
             else if (step.rfind("drop ", 0) == 0)
             {
+                // "drop RECORD [SOUL]": the first stack of it the server told, with that soul if given
                 Protocol::Drop drop;
-                drop.mRecord = step.substr(5);
+                const std::size_t gap = step.find(' ', 5);
+                drop.mRecord = step.substr(5, gap == std::string::npos ? std::string::npos : gap - 5);
+                const std::string soul = gap == std::string::npos ? std::string() : step.substr(gap + 1);
+                for (const Protocol::InventoryItem& item : told)
+                {
+                    if (!Misc::StringUtils::ciEqual(item.mRecord, drop.mRecord)
+                        || (!soul.empty() && !Misc::StringUtils::ciEqual(item.mSoul, soul)))
+                        continue;
+                    drop.mRecord = item.mRecord;
+                    drop.mCharge = item.mCharge;
+                    drop.mEnchantCharge = item.mEnchantCharge;
+                    drop.mSoul = item.mSoul;
+                    break;
+                }
                 drop.mCount = 1;
                 drop.mPosition = last.mPosition;
                 drop.mLocalObject = { static_cast<std::uint32_t>(++juggles), -1 };
