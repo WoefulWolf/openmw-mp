@@ -48,6 +48,8 @@ int main(int argc, char** argv)
     double jumpEvery = 0; // seconds between jumps, 0 for none
     bool dropper = false; // stand still, drop the first stack, then use the next
     bool picker = false; // stand still and pick up what others drop
+    int clickEvery = 0; // --click-every MS: an attack press every MS once the steps are done, as spam clicking
+    std::optional<std::chrono::steady_clock::time_point> nextClick;
     bool observer = false; // stand still and only report what it is told
     // --drift 1: spread of snapshot positions for actors that barely move
     bool drift = false;
@@ -139,6 +141,8 @@ int main(int argc, char** argv)
             dropper = value == "1";
         else if (key == "--pick")
             picker = value == "1";
+        else if (key == "--click-every")
+            clickEvery = std::stoi(value);
         else if (key == "--turn")
             turn = static_cast<float>(std::atof(value.c_str()));
         else if (key == "--trace")
@@ -1306,6 +1310,11 @@ int main(int argc, char** argv)
             }
             input.mJumps = jumps;
             input.mTeleports = last.mTeleports; // follows wherever the server moves the body
+            if (clickEvery > 0 && nextStep >= steps.size() && (!nextClick || now >= *nextClick))
+            {
+                ++attacks;
+                nextClick = now + std::chrono::milliseconds(clickEvery);
+            }
             input.mAttacks = attacks;
             if (talker)
             {
