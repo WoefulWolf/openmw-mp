@@ -34,8 +34,9 @@ namespace
 
 int main(int argc, char** argv)
 {
-    // Unbuffered so a test can read output while it runs
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // Flushed once a loop, so a test can read output while it runs; a write per line costs milliseconds on a
+    // watched disk and held messages back
+    std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
     std::string address = "127.0.0.1:25565";
     std::string name = "Bot";
     std::string account; // default: the character's name
@@ -104,6 +105,7 @@ int main(int argc, char** argv)
     std::uint8_t attacks = 0;
     std::size_t mapBytes = 0; // --map-bytes: a made-up map this size to send once joined
     std::vector<std::byte> mapIn; // pieces of the map the server sent
+    std::map<std::uint32_t, std::vector<std::string>> seenContents; // by container index, as last sent
     bool holdWeapon = false; // "ready": what it has equipped held out
     bool holdMagic = false; // "ready magic": its spell ready
     float aimPitch = 0.f; // "aim": where it looks up or down (radians, positive down)
@@ -331,11 +333,20 @@ int main(int argc, char** argv)
                 last.mStats.mHealthBase, last.mStats.mFatigue, last.mStats.mFatigueBase, describe(told).c_str());
     };
     std::vector<Net::Event> events;
+    const bool timePolls = std::getenv("MP_TESTCLIENT_MESSAGES") != nullptr;
+    auto lastPoll = Clock::now();
 
     while (Clock::now() - start < std::chrono::duration<double>(seconds))
     {
         events.clear();
+        const auto pollStart = Clock::now();
         endpoint->poll(events);
+        if (timePolls && !events.empty())
+            std::printf("%s: POLL %zu events at %.3f s, %.1f ms since the last poll, poll took %.1f ms\n", name.c_str(),
+                events.size(), std::chrono::duration<double>(pollStart - start).count(),
+                std::chrono::duration<double, std::milli>(pollStart - lastPoll).count(),
+                std::chrono::duration<double, std::milli>(Clock::now() - pollStart).count());
+        lastPoll = pollStart;
         for (const Net::Event& event : events)
         {
             if (event.mType == Net::Event::Type::Connected)
@@ -467,8 +478,13 @@ int main(int argc, char** argv)
                 else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
                 {
                     std::string items;
+                    std::vector<std::string>& seen = seenContents[contents->mContainer.mIndex];
+                    seen.clear();
                     for (const Protocol::InventoryItem& item : contents->mItems)
+                    {
                         items += " " + item.mRecord + " x" + std::to_string(item.mCount) + ",";
+                        seen.push_back(item.mRecord);
+                    }
                     std::printf("%s: CONTAINER %u%s:%s\n", name.c_str(), contents->mContainer.mIndex,
                         contents->mLocked ? " (locked)" : "", items.empty() ? " empty" : items.c_str());
                     if (putBack && takeSent && !putBackAt && !reopenAt)
@@ -1152,6 +1168,20 @@ int main(int argc, char** argv)
                         Protocol::encode(Protocol::ClientMessage(Protocol::ContainerMove{
                             object, record, 1, static_cast<std::uint8_t>(verb == "take" ? 1 : 0) })),
                         Net::Delivery::Reliable);
+                else if (verb == "take-other") // the first item that isn't RECORD, for random contents
+                {
+                    for (const std::string& seen : seenContents[object.mIndex])
+                    {
+                        if (Misc::StringUtils::ciEqual(seen, record))
+                            continue;
+                        std::printf("%s: takes %s\n", name.c_str(), seen.c_str());
+                        endpoint->send(connection,
+                            Protocol::encode(
+                                Protocol::ClientMessage(Protocol::ContainerMove{ object, seen, 1, 1 })),
+                            Net::Delivery::Reliable);
+                        break;
+                    }
+                }
             }
         }
         if (putBackAt && now >= *putBackAt && activateTarget)
@@ -1315,7 +1345,8 @@ int main(int argc, char** argv)
         }
         if (trace && joined && now >= nextTrace)
         {
-            std::printf("%s: POS %u %.1f %.1f\n", name.c_str(), last.mTick, last.mPosition.mX, last.mPosition.mY);
+            std::printf("%s: POS %u %.1f %.1f %.1f\n", name.c_str(), last.mTick, last.mPosition.mX, last.mPosition.mY,
+                last.mPosition.mZ);
             nextTrace = now + std::chrono::milliseconds(250);
         }
         if (joined && now >= nextReport)
@@ -1333,6 +1364,7 @@ int main(int argc, char** argv)
                     watchLast->mX, watchLast->mY, watchLast->mZ);
             nextReport += std::chrono::seconds(2);
         }
+        std::fflush(stdout);
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 

@@ -83,6 +83,90 @@ namespace OMWServer
         return body.mInterior ? worldModel.getCell(*body.mInterior) : worldModel.getExterior(*body.mGridCenter);
     }
 
+    namespace
+    {
+        constexpr auto cellsAroundTimeout = std::chrono::seconds(10);
+        constexpr float teleportDistance = 1024.f; // further in one tick is no walk
+
+        bool cellsAroundLoaded(const ESM::ExteriorCellLocation& center)
+        {
+            const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+            MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+            MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dy = -1; dy <= 1; ++dy)
+                    if (cells.search(center.mX + dx, center.mY + dy) != nullptr
+                        && !scene.isCellActive(
+                            model.getExterior({ center.mX + dx, center.mY + dy, center.mWorldspace }, false)))
+                        return false;
+            return true;
+        }
+
+        ESM::ExteriorCellLocation cellAt(const MWWorld::Ptr& ptr)
+        {
+            const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
+            return ESM::positionToExteriorCellLocation(
+                position.x(), position.y(), ptr.getCell()->getCell()->getWorldSpace());
+        }
+    }
+
+    bool RemotePlayers::holdAdjust(const MWWorld::Ptr& ptr)
+    {
+        if (!ptr.isInCell() || !ptr.getCell()->isExterior())
+            return false;
+        const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
+        for (Body& body : mBodies)
+        {
+            if (body.mRefNum != refNum)
+                continue;
+            if (body.mHold)
+            {
+                body.mHold->mAt = ptr.getRefData().getPosition().asVec3(); // moved again
+                return true;
+            }
+            if (cellsAroundLoaded(cellAt(ptr)))
+                return false;
+            body.mHold = Body::Hold{ ptr.getRefData().getPosition().asVec3(), std::chrono::steady_clock::now() };
+            return true;
+        }
+        return false;
+    }
+
+    void RemotePlayers::updateHold(Body& body, const MWWorld::Ptr& ptr)
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
+        // Measured from where it is held, so a second move (a respawn's, after the shrine) is the new spot
+        const std::optional<osg::Vec3f> from = body.mHold ? std::optional(body.mHold->mAt) : body.mLastSpot;
+        const bool jumped = from && (position - *from).length() > teleportDistance;
+        body.mLastSpot = position;
+        if (jumped && (body.mHold || !cellsAroundLoaded(cellAt(ptr))))
+            body.mHold = Body::Hold{ position, std::chrono::steady_clock::now() };
+        if (!body.mHold)
+            return;
+        const auto waited = std::chrono::steady_clock::now() - body.mHold->mSince;
+        const bool ready = cellsAroundLoaded(cellAt(ptr));
+        if (!ready && waited < cellsAroundTimeout)
+        {
+            // No gravity while collision is off; kept where it arrived
+            world.setActorCollisionMode(ptr, false, false);
+            if ((position - body.mHold->mAt).length2() > 1.f)
+                world.moveObject(ptr, body.mHold->mAt);
+            return;
+        }
+        const osg::Vec3f at = body.mHold->mAt;
+        body.mHold.reset();
+        const MWWorld::Ptr moved = world.moveObject(ptr, at);
+        world.setActorCollisionMode(moved, true, true);
+        world.adjustPosition(moved, false);
+        body.mLastSpot = moved.getRefData().getPosition().asVec3();
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(waited).count();
+        if (ready)
+            Log(Debug::Info) << "Remote player " << body.mName << " waited " << ms << " ms for the cells around";
+        else
+            Log(Debug::Warning) << "Remote player " << body.mName << " let go before the cells around loaded";
+    }
+
     bool RemotePlayers::readyToPlace(Body& body) const
     {
         MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
@@ -95,21 +179,12 @@ namespace OMWServer
         const auto now = std::chrono::steady_clock::now();
         if (!body.mWaitingSince)
             body.mWaitingSince = now;
-        if (now - *body.mWaitingSince > std::chrono::seconds(10))
+        if (now - *body.mWaitingSince > cellsAroundTimeout)
         {
             Log(Debug::Warning) << "Remote player " << body.mName << " placed before the cells around it loaded";
             return true;
         }
-        const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
-        MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
-        const ESM::ExteriorCellLocation center = *body.mGridCenter;
-        for (int dx = -1; dx <= 1; ++dx)
-            for (int dy = -1; dy <= 1; ++dy)
-                if (cells.search(center.mX + dx, center.mY + dy) != nullptr
-                    && !scene.isCellActive(
-                        model.getExterior({ center.mX + dx, center.mY + dy, center.mWorldspace }, false)))
-                    return false;
-        return true;
+        return cellsAroundLoaded(*body.mGridCenter);
     }
 
     void RemotePlayers::place(Body& body)
@@ -221,6 +296,7 @@ namespace OMWServer
             }
             if (!ptr.getCell()->isExterior())
             {
+                body.mLastSpot.reset();
                 // The interior stays loaded; a teleported body enters the scene with it
                 const ESM::RefId cell = ptr.getCell()->getCell()->getId();
                 if (body.mInterior != cell)
@@ -239,16 +315,20 @@ namespace OMWServer
             }
             const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
             const ESM::RefId worldspace = ptr.getCell()->getCell()->getWorldSpace();
+            bool recentre = true;
             if (body.mGridCenter && body.mGridCenter->mWorldspace == worldspace)
             {
                 const osg::Vec2f center = ESM::indexToPosition(*body.mGridCenter, true);
                 const float distance
                     = std::max(std::abs(center.x() - position.x()), std::abs(center.y() - position.y()));
-                if (distance <= ESM::getCellSize(worldspace) / 2 + cellLoadingThreshold)
-                    continue;
+                recentre = distance > ESM::getCellSize(worldspace) / 2 + cellLoadingThreshold;
             }
-            body.mGridCenter = ESM::positionToExteriorCellLocation(position.x(), position.y(), worldspace);
-            changed = true;
+            if (recentre)
+            {
+                body.mGridCenter = ESM::positionToExteriorCellLocation(position.x(), position.y(), worldspace);
+                changed = true;
+            }
+            updateHold(body, ptr);
         }
         if (changed)
             publishGrids();

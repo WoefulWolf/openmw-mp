@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include <osg/Vec3f>
+
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm/position.hpp>
 #include <components/esm3/cellref.hpp>
@@ -53,6 +55,10 @@ namespace OMWServer
         /// Places loaded bodies and recentres grids like the engine does for the player. Once per tick.
         void update();
 
+        /// For World's adjust hook: a body teleported outside waits, still, for the cells around it, which load one
+        /// a tick; ground from a neighbouring cell (a large rock, a walkway) isn't there before. True if it waits.
+        bool holdAdjust(const MWWorld::Ptr& ptr);
+
     private:
         struct Body
         {
@@ -64,11 +70,19 @@ namespace OMWServer
             std::optional<ESM::RefId> mInterior; // inside
             std::optional<ESM::NPC> mRecord; // a returning character's own
             std::optional<std::chrono::steady_clock::time_point> mWaitingSince; // for the cells around
+            struct Hold
+            {
+                osg::Vec3f mAt;
+                std::chrono::steady_clock::time_point mSince;
+            };
+            std::optional<Hold> mHold; // teleported outside, before the cells around loaded
+            std::optional<osg::Vec3f> mLastSpot; // a jump from here is a teleport
         };
 
         void place(Body& body);
         MWWorld::CellStore& spawnCell(const Body& body) const;
         bool readyToPlace(Body& body) const;
+        void updateHold(Body& body, const MWWorld::Ptr& ptr);
         void publishGrids();
         void updateNavigator();
         const Body* get(Id id) const;

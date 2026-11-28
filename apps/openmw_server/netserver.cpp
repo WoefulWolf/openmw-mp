@@ -419,6 +419,7 @@ namespace OMWServer
         MWWorld::CellStore::setRespawnHook({});
         MWWorld::World::setTransformHook({});
         MWWorld::World::setCastHook({});
+        MWWorld::World::setAdjustHook({});
         MWMechanics::setToolHooks({}, {});
         MWMechanics::setActorMessageHook({});
         MWLua::LuaManager::setPlayerBodies({}, {});
@@ -599,6 +600,8 @@ namespace OMWServer
                     && ptr.getCellRef().getRefNum().isSet())
                     mMovedObjects.insert(ptr.getCellRef().getRefNum());
             });
+            // A body teleported outside waits for the ground around it to load
+            MWWorld::World::setAdjustHook([this](const MWWorld::Ptr& ptr) { return mBodies.holdAdjust(ptr); });
             // Clients show no bolt for a failed cast
             MWWorld::World::setCastHook([this](const MWWorld::Ptr& caster, bool succeeded) {
                 if (!caster.isInCell() || !caster.getCellRef().getRefNum().isSet())

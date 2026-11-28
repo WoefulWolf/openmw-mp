@@ -391,6 +391,9 @@ namespace MWWorld
         /// Multiplayer: replaces launching a cast's bolt; true if it took it over
         static void setBoltHook(std::function<bool(const Ptr& caster, const ESM::RefId& source, ESM::RefNum item)> hook);
 
+        /// Multiplayer: called before snapping an object to the ground; true if it takes that over
+        static void setAdjustHook(std::function<bool(const Ptr&)> hook);
+
         MWWorld::Ptr moveObject(
             const Ptr& ptr, const osg::Vec3f& position, bool movePhysics = true, bool moveToActive = false) override;
         ///< @return an updated Ptr in case the Ptr's cell changes

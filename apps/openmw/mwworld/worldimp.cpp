@@ -1055,6 +1055,12 @@ namespace MWWorld
             return hook;
         }
 
+        std::function<bool(const Ptr&)>& adjustHook()
+        {
+            static std::function<bool(const Ptr&)> hook;
+            return hook;
+        }
+
         std::function<bool(const Ptr&, const ESM::RefId&, ESM::RefNum)>& boltHook()
         {
             static std::function<bool(const Ptr&, const ESM::RefId&, ESM::RefNum)> hook;
@@ -1070,6 +1076,11 @@ namespace MWWorld
     void World::setBoltHook(std::function<bool(const Ptr& caster, const ESM::RefId& source, ESM::RefNum item)> hook)
     {
         boltHook() = std::move(hook);
+    }
+
+    void World::setAdjustHook(std::function<bool(const Ptr&)> hook)
+    {
+        adjustHook() = std::move(hook);
     }
 
     MWWorld::Ptr World::moveObject(
@@ -1314,6 +1325,9 @@ namespace MWWorld
                                 << "' - it has no cell";
             return;
         }
+
+        if (adjustHook() && adjustHook()(ptr))
+            return;
 
         const float terrainHeight = ptr.getCell()->isExterior()
             ? getTerrainHeightAt(pos, ptr.getCell()->getCell()->getWorldSpace())
