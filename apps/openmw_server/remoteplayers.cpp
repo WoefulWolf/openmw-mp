@@ -83,6 +83,35 @@ namespace OMWServer
         return body.mInterior ? worldModel.getCell(*body.mInterior) : worldModel.getExterior(*body.mGridCenter);
     }
 
+    bool RemotePlayers::readyToPlace(Body& body) const
+    {
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        if (!scene.isCellActive(spawnCell(body)))
+            return false;
+        if (!body.mGridCenter)
+            return true;
+        // What it stood on may belong to a neighbouring cell (a large rock); placing before that loads drops it
+        // through to the ground
+        const auto now = std::chrono::steady_clock::now();
+        if (!body.mWaitingSince)
+            body.mWaitingSince = now;
+        if (now - *body.mWaitingSince > std::chrono::seconds(10))
+        {
+            Log(Debug::Warning) << "Remote player " << body.mName << " placed before the cells around it loaded";
+            return true;
+        }
+        const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+        MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
+        const ESM::ExteriorCellLocation center = *body.mGridCenter;
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                if (cells.search(center.mX + dx, center.mY + dy) != nullptr
+                    && !scene.isCellActive(
+                        model.getExterior({ center.mX + dx, center.mY + dy, center.mWorldspace }, false)))
+                    return false;
+        return true;
+    }
+
     void RemotePlayers::place(Body& body)
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -178,7 +207,7 @@ namespace OMWServer
         {
             if (!body.mRefNum)
             {
-                if (scene.isCellActive(spawnCell(body)))
+                if (readyToPlace(body))
                     place(body);
                 continue;
             }

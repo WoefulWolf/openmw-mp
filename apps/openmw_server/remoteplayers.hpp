@@ -63,10 +63,12 @@ namespace OMWServer
             std::optional<ESM::ExteriorCellLocation> mGridCenter; // outside
             std::optional<ESM::RefId> mInterior; // inside
             std::optional<ESM::NPC> mRecord; // a returning character's own
+            std::optional<std::chrono::steady_clock::time_point> mWaitingSince; // for the cells around
         };
 
         void place(Body& body);
         MWWorld::CellStore& spawnCell(const Body& body) const;
+        bool readyToPlace(Body& body) const;
         void publishGrids();
         void updateNavigator();
         const Body* get(Id id) const;
