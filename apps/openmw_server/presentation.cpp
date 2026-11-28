@@ -57,19 +57,120 @@ namespace OMWServer
         mObjectEffects.clear();
     }
 
+    void Presentation::startLoop(Loop loop)
+    {
+        std::lock_guard lock(mMutex);
+        for (const Loop& playing : mLoops)
+            if (playing.mObject == loop.mObject && playing.mSound == loop.mSound && playing.mFile == loop.mFile)
+                return;
+        mLoops.push_back(std::move(loop));
+    }
+
+    void Presentation::stopLoops(const ESM::RefNum& object, const ESM::RefId& sound, std::string_view file)
+    {
+        std::lock_guard lock(mMutex);
+        const bool all = sound.empty() && file.empty();
+        std::erase_if(mLoops, [&](const Loop& loop) {
+            return loop.mObject == object && (all || (loop.mSound == sound && loop.mFile == file));
+        });
+    }
+
+    bool Presentation::isLooping(const ESM::RefNum& object, const ESM::RefId& sound, std::string_view file) const
+    {
+        std::lock_guard lock(mMutex);
+        for (const Loop& loop : mLoops)
+            if (loop.mObject == object && loop.mSound == sound && loop.mFile == file)
+                return true;
+        return false;
+    }
+
+    std::vector<Presentation::Loop> Presentation::loops() const
+    {
+        std::lock_guard lock(mMutex);
+        return mLoops;
+    }
+
     ServerSoundManager::ServerSoundManager(const VFS::Manager* vfs, Presentation& presentation)
         : MWSound::SoundManager(vfs, false)
         , mPresentation(presentation)
     {
     }
 
-    void ServerSoundManager::addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound)
+    bool ServerSoundManager::reported(const MWWorld::ConstPtr& reference) const
     {
         if (reference.isEmpty() || !reference.isInCell())
-            return;
+            return false;
         // A landing outside the script phases; a player hears its own body land
-        if (!mPresentation.isCapturing()
-            && (!MWMechanics::soundsPresented() || MWBase::Environment::get().getWorld()->isRemotePlayer(reference)))
+        return mPresentation.isCapturing()
+            || (MWMechanics::soundsPresented() && !MWBase::Environment::get().getWorld()->isRemotePlayer(reference));
+    }
+
+    bool ServerSoundManager::startLoop(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId,
+        std::string_view file, float volume, float pitch, MWSound::PlayMode mode)
+    {
+        if (!(static_cast<int>(mode) & static_cast<int>(MWSound::PlayMode::Loop)) || !reported(reference)
+            || !reference.getCellRef().getRefNum().isSet()
+            || MWBase::Environment::get().getWorld()->isRemotePlayer(reference))
+            return false;
+        Presentation::Loop loop;
+        loop.mObject = reference.getCellRef().getRefNum();
+        loop.mSound = soundId;
+        loop.mFile = std::string(file);
+        loop.mVolume = volume;
+        loop.mPitch = pitch;
+        loop.mMode = static_cast<int>(mode);
+        mPresentation.startLoop(std::move(loop));
+        return true;
+    }
+
+    bool ServerSoundManager::getSoundPlaying(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId) const
+    {
+        if (!reference.isEmpty() && mPresentation.isLooping(reference.getCellRef().getRefNum(), soundId, {}))
+            return true;
+        return MWSound::SoundManager::getSoundPlaying(reference, soundId);
+    }
+
+    bool ServerSoundManager::getSoundPlaying(
+        const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView fileName) const
+    {
+        if (!reference.isEmpty()
+            && mPresentation.isLooping(reference.getCellRef().getRefNum(), ESM::RefId(), fileName.value()))
+            return true;
+        return MWSound::SoundManager::getSoundPlaying(reference, fileName);
+    }
+
+    void ServerSoundManager::stopSound3D(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId)
+    {
+        if (!reference.isEmpty() && !soundId.empty())
+            mPresentation.stopLoops(reference.getCellRef().getRefNum(), soundId, {});
+        MWSound::SoundManager::stopSound3D(reference, soundId);
+    }
+
+    void ServerSoundManager::stopSound3D(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView fileName)
+    {
+        if (!reference.isEmpty() && !fileName.value().empty())
+            mPresentation.stopLoops(reference.getCellRef().getRefNum(), ESM::RefId(), fileName.value());
+        MWSound::SoundManager::stopSound3D(reference, fileName);
+    }
+
+    void ServerSoundManager::stopSound3D(const MWWorld::ConstPtr& reference)
+    {
+        if (!reference.isEmpty())
+            mPresentation.stopLoops(reference.getCellRef().getRefNum(), ESM::RefId(), {});
+        MWSound::SoundManager::stopSound3D(reference);
+    }
+
+    void ServerSoundManager::fadeOutSound3D(
+        const MWWorld::ConstPtr& reference, const ESM::RefId& soundId, float duration)
+    {
+        if (!reference.isEmpty() && !soundId.empty())
+            mPresentation.stopLoops(reference.getCellRef().getRefNum(), soundId, {});
+        MWSound::SoundManager::fadeOutSound3D(reference, soundId, duration);
+    }
+
+    void ServerSoundManager::addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound)
+    {
+        if (!reported(reference))
             return;
         // By RefNum so clients find their own copy; objects without one play at their position
         if (reference.getCellRef().getRefNum().isSet())
@@ -92,11 +193,14 @@ namespace OMWServer
     MWSound::Sound* ServerSoundManager::playSound3D(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId,
         float volume, float pitch, MWSound::Type type, MWSound::PlayMode mode, float offset)
     {
-        Presentation::Sound sound;
-        sound.mSound = soundId;
-        sound.mVolume = volume;
-        sound.mPitch = pitch;
-        addAttached(reference, std::move(sound));
+        if (!startLoop(reference, soundId, {}, volume, pitch, mode))
+        {
+            Presentation::Sound sound;
+            sound.mSound = soundId;
+            sound.mVolume = volume;
+            sound.mPitch = pitch;
+            addAttached(reference, std::move(sound));
+        }
         return MWSound::SoundManager::playSound3D(reference, soundId, volume, pitch, type, mode, offset);
     }
 
@@ -104,11 +208,14 @@ namespace OMWServer
         VFS::Path::NormalizedView fileName, float volume, float pitch, MWSound::Type type, MWSound::PlayMode mode,
         float offset)
     {
-        Presentation::Sound sound;
-        sound.mFile = std::string(fileName.value());
-        sound.mVolume = volume;
-        sound.mPitch = pitch;
-        addAttached(reference, std::move(sound));
+        if (!startLoop(reference, ESM::RefId(), fileName.value(), volume, pitch, mode))
+        {
+            Presentation::Sound sound;
+            sound.mFile = std::string(fileName.value());
+            sound.mVolume = volume;
+            sound.mPitch = pitch;
+            addAttached(reference, std::move(sound));
+        }
         return MWSound::SoundManager::playSound3D(reference, fileName, volume, pitch, type, mode, offset);
     }
 

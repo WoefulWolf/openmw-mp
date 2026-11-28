@@ -76,6 +76,7 @@ namespace OMWServer
                 std::chrono::steady_clock::time_point mSince;
             };
             std::optional<Hold> mHold; // teleported outside, before the cells around loaded
+            bool mLettingGo = false; // its placing after a hold moves it, but doesn't hold it again
             std::optional<osg::Vec3f> mLastSpot; // a jump from here is a teleport
         };
 

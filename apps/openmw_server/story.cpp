@@ -26,6 +26,7 @@
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/containerstore.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
@@ -501,8 +502,20 @@ namespace OMWServer
         // The original leaves this character's phase and stays for everyone else
         const MWWorld::Ptr copy = world.placeObject(object, object.getCell(), object.getRefData().getPosition());
         // placeObject briefly registered the copy under the original's number
-        MWBase::Environment::get().getWorldModel()->registerPtr(object);
-        MWBase::Environment::get().getWorldModel()->registerPtr(copy);
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        worldModel.registerPtr(object);
+        worldModel.registerPtr(copy);
+        // Its things were copied with the original's numbers; taking one would hide the original's
+        if (object.getClass().isActor())
+        {
+            for (const MWWorld::Ptr& item : copy.getClass().getContainerStore(copy))
+            {
+                item.getCellRef().unsetRefNum();
+                worldModel.registerPtr(item);
+            }
+            for (const MWWorld::Ptr& item : object.getClass().getContainerStore(object))
+                worldModel.registerPtr(item);
+        }
         const ESM::RefNum copyRefNum = copy.getCellRef().getRefNum();
         mStory.copies()[original] = copyRefNum;
         mStory.phase()[original] = false;

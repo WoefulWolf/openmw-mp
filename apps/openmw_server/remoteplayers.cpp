@@ -102,11 +102,19 @@ namespace OMWServer
             return true;
         }
 
-        ESM::ExteriorCellLocation cellAt(const MWWorld::Ptr& ptr)
+        // The grid's centre moves once the body is past its centre cell by the threshold, as stock's
+        ESM::ExteriorCellLocation gridFor(
+            const std::optional<ESM::ExteriorCellLocation>& center, const osg::Vec3f& position, ESM::RefId worldspace)
         {
-            const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
-            return ESM::positionToExteriorCellLocation(
-                position.x(), position.y(), ptr.getCell()->getCell()->getWorldSpace());
+            if (center && center->mWorldspace == worldspace)
+            {
+                const osg::Vec2f middle = ESM::indexToPosition(*center, true);
+                const float distance
+                    = std::max(std::abs(middle.x() - position.x()), std::abs(middle.y() - position.y()));
+                if (distance <= ESM::getCellSize(worldspace) / 2 + cellLoadingThreshold)
+                    return *center;
+            }
+            return ESM::positionToExteriorCellLocation(position.x(), position.y(), worldspace);
         }
     }
 
@@ -119,12 +127,15 @@ namespace OMWServer
         {
             if (body.mRefNum != refNum)
                 continue;
+            if (body.mLettingGo)
+                return false;
             if (body.mHold)
             {
                 body.mHold->mAt = ptr.getRefData().getPosition().asVec3(); // moved again
                 return true;
             }
-            if (cellsAroundLoaded(cellAt(ptr)))
+            if (cellsAroundLoaded(gridFor(body.mGridCenter, ptr.getRefData().getPosition().asVec3(),
+                    ptr.getCell()->getCell()->getWorldSpace())))
                 return false;
             body.mHold = Body::Hold{ ptr.getRefData().getPosition().asVec3(), std::chrono::steady_clock::now() };
             return true;
@@ -140,12 +151,15 @@ namespace OMWServer
         const std::optional<osg::Vec3f> from = body.mHold ? std::optional(body.mHold->mAt) : body.mLastSpot;
         const bool jumped = from && (position - *from).length() > teleportDistance;
         body.mLastSpot = position;
-        if (jumped && (body.mHold || !cellsAroundLoaded(cellAt(ptr))))
+        // The cells this body's grid loads (update() moved it already)
+        const ESM::ExteriorCellLocation grid
+            = gridFor(body.mGridCenter, position, ptr.getCell()->getCell()->getWorldSpace());
+        if (jumped && (body.mHold || !cellsAroundLoaded(grid)))
             body.mHold = Body::Hold{ position, std::chrono::steady_clock::now() };
         if (!body.mHold)
             return;
         const auto waited = std::chrono::steady_clock::now() - body.mHold->mSince;
-        const bool ready = cellsAroundLoaded(cellAt(ptr));
+        const bool ready = cellsAroundLoaded(grid);
         if (!ready && waited < cellsAroundTimeout)
         {
             // No gravity while collision is off; kept where it arrived
@@ -156,9 +170,11 @@ namespace OMWServer
         }
         const osg::Vec3f at = body.mHold->mAt;
         body.mHold.reset();
+        body.mLettingGo = true;
         const MWWorld::Ptr moved = world.moveObject(ptr, at);
         world.setActorCollisionMode(moved, true, true);
         world.adjustPosition(moved, false);
+        body.mLettingGo = false;
         body.mLastSpot = moved.getRefData().getPosition().asVec3();
         const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(waited).count();
         if (ready)
@@ -313,19 +329,11 @@ namespace OMWServer
                 body.mGridCenter.reset();
                 changed = true;
             }
-            const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
-            const ESM::RefId worldspace = ptr.getCell()->getCell()->getWorldSpace();
-            bool recentre = true;
-            if (body.mGridCenter && body.mGridCenter->mWorldspace == worldspace)
+            const ESM::ExteriorCellLocation grid = gridFor(
+                body.mGridCenter, ptr.getRefData().getPosition().asVec3(), ptr.getCell()->getCell()->getWorldSpace());
+            if (body.mGridCenter != grid)
             {
-                const osg::Vec2f center = ESM::indexToPosition(*body.mGridCenter, true);
-                const float distance
-                    = std::max(std::abs(center.x() - position.x()), std::abs(center.y() - position.y()));
-                recentre = distance > ESM::getCellSize(worldspace) / 2 + cellLoadingThreshold;
-            }
-            if (recentre)
-            {
-                body.mGridCenter = ESM::positionToExteriorCellLocation(position.x(), position.y(), worldspace);
+                body.mGridCenter = grid;
                 changed = true;
             }
             updateHold(body, ptr);

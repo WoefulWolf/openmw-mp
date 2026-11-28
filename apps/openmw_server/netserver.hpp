@@ -252,6 +252,8 @@ namespace OMWServer
             std::optional<std::uint64_t> mSentPhase; // same for the phase
             bool mStoryTested = false;
             std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
+            // Sound loops the client was told of, by object and sound
+            std::map<std::pair<std::uint64_t, std::string>, Multiplayer::Protocol::WorldSound> mLoops;
             bool mWelcomed = false; // the body is placed and the client knows it
             bool mMapLoading = false; // its explored map is being read; sent before Welcome
             std::optional<std::vector<std::byte>> mStoredMap;
@@ -332,6 +334,8 @@ namespace OMWServer
         /// Sounds and effects scripts played this tick, to players in earshot
         void sendPresentation(const std::vector<Presentation::Sound>& sounds,
             const std::vector<Presentation::Effect>& effects, const std::vector<Presentation::ObjectEffect>& objectEffects);
+        /// Loops on objects to those near who see them; loops end with their object's scene
+        void syncLoops(Presentation& presentation);
 
     private:
         void handleUnequip(Player& player, const Multiplayer::Protocol::Unequip& unequip);
@@ -457,6 +461,7 @@ namespace OMWServer
         bool keepForOthers(const PendingRemoval& removal);
         /// The taken copy gets a new refnum so the content's original can respawn
         void freeTakenRefNum(const PendingRemoval& removal);
+        void carryLocals(std::uint32_t playerId, const ESM::RefNum& from, const ESM::RefNum& to);
         /// Respawned objects that clients still hide
         void tellRestored(const std::vector<ESM::RefNum>& restored);
         /// Per-cell reset times for door tooltips

@@ -8,14 +8,25 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm3/cellref.hpp>
+#include <components/esm3/loadalch.hpp>
+#include <components/esm3/loadappa.hpp>
+#include <components/esm3/loadarmo.hpp>
+#include <components/esm3/loadbook.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadclot.hpp>
 #include <components/esm3/loadcont.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddial.hpp>
 #include <components/esm3/loadinfo.hpp>
+#include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadlevlist.hpp>
 #include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadmisc.hpp>
 #include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadprob.hpp>
+#include <components/esm3/loadrepa.hpp>
+#include <components/esm3/loadweap.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/readerscache.hpp>
 #include <components/misc/strings/lower.hpp>
@@ -26,6 +37,46 @@ namespace OMWServer
 {
     namespace
     {
+        template <class T>
+        bool scripted(const MWWorld::ESMStore& store, const ESM::RefId& id)
+        {
+            const T* record = store.get<T>().search(id);
+            return record != nullptr && !record->mScript.empty();
+        }
+
+        bool hasOwnScript(const MWWorld::ESMStore& store, const ESM::RefId& id)
+        {
+            switch (store.find(id))
+            {
+                case ESM::REC_ALCH:
+                    return scripted<ESM::Potion>(store, id);
+                case ESM::REC_APPA:
+                    return scripted<ESM::Apparatus>(store, id);
+                case ESM::REC_ARMO:
+                    return scripted<ESM::Armor>(store, id);
+                case ESM::REC_BOOK:
+                    return scripted<ESM::Book>(store, id);
+                case ESM::REC_CLOT:
+                    return scripted<ESM::Clothing>(store, id);
+                case ESM::REC_INGR:
+                    return scripted<ESM::Ingredient>(store, id);
+                case ESM::REC_LIGH:
+                    return scripted<ESM::Light>(store, id);
+                case ESM::REC_LOCK:
+                    return scripted<ESM::Lockpick>(store, id);
+                case ESM::REC_MISC:
+                    return scripted<ESM::Miscellaneous>(store, id);
+                case ESM::REC_PROB:
+                    return scripted<ESM::Probe>(store, id);
+                case ESM::REC_REPA:
+                    return scripted<ESM::Repair>(store, id);
+                case ESM::REC_WEAP:
+                    return scripted<ESM::Weapon>(store, id);
+                default:
+                    return false;
+            }
+        }
+
         bool isItemRecord(const MWWorld::ESMStore& store, const ESM::RefId& id)
         {
             switch (store.find(id))
@@ -210,7 +261,7 @@ namespace OMWServer
             }
         }
 
-        // Named by a script or dialogue and unique: a quest item
+        // Unique and named by a script or dialogue, or with a script of its own (a story it runs): a quest item
         std::unordered_set<std::string> names;
         for (const ESM::Script& script : store.get<ESM::Script>())
         {
@@ -238,7 +289,7 @@ namespace OMWServer
         }
         for (const auto& [item, source] : mUnique)
         {
-            if (!names.contains(Misc::StringUtils::lowerCase(item.toString())))
+            if (!names.contains(Misc::StringUtils::lowerCase(item.toString())) && !hasOwnScript(store, item))
                 continue;
             mQuest.insert(item);
             Log(Debug::Verbose) << "Loot: quest item " << item << (source.mInside ? " inside " : " placed as ")

@@ -78,7 +78,8 @@ int main(int argc, char** argv)
     bool putBack = false; // --put-back 1: after taking, put it back, then open the container again
     // --steps "a|b|...": one every 2.5 s from 6 s after joining. "@line", "use INDEX:FILE",
     // "take|put INDEX:FILE RECORD", "press N", "equip RECORD", "ready", "pick INDEX:FILE",
-    // "rest HOURS SLEEP" (SLEEP 0 waits).
+    // "rest HOURS SLEEP" (SLEEP 0 waits), "drop RECORD", "wait". For INDEX:FILE, "placed:RECORD" is the last
+    // object of that record placed (an underscore for a space).
     std::vector<std::string> steps;
     std::size_t nextStep = 0;
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
@@ -107,6 +108,7 @@ int main(int argc, char** argv)
     std::size_t mapBytes = 0; // --map-bytes: a made-up map this size to send once joined
     std::vector<std::byte> mapIn; // pieces of the map the server sent
     std::map<std::uint32_t, std::vector<std::string>> seenContents; // by container index, as last sent
+    std::map<std::string, Protocol::RefNum> placedByRecord; // the last placed of each record, lower case
     bool holdWeapon = false; // "ready": what it has equipped held out
     bool holdMagic = false; // "ready magic": its spell ready
     float aimPitch = 0.f; // "aim": where it looks up or down (radians, positive down)
@@ -739,6 +741,7 @@ int main(int argc, char** argv)
                 {
                     std::printf("%s: sees %s placed as %u (%s)\n", name.c_str(), placed->mRecord.c_str(),
                         placed->mRefNum.mIndex, placed->mYours ? "its own" : "someone else's");
+                    placedByRecord[Misc::StringUtils::lowerCase(placed->mRecord)] = placed->mRefNum;
                     if (picker && !placed->mYours)
                     {
                         endpoint->send(connection,
@@ -778,17 +781,18 @@ int main(int argc, char** argv)
                 else if (const auto* ws = std::get_if<Protocol::WorldSound>(&message))
                 {
                     ++soundsHeard;
-                    // Each sound once per source; a loop repeats every few seconds
+                    // Each sound once per source; loops each time they start or stop
                     const std::string source = ws->mSound + ws->mFile + "@" + std::to_string(ws->mAttach) + ":"
                         + std::to_string(ws->mObject.mIndex) + ":" + std::to_string(ws->mPlayerId);
-                    if (heardSounds.insert(source).second || ws->mVoice)
-                        std::printf("%s: hears %s%s (%s)%s%s\n", name.c_str(), ws->mSound.c_str(), ws->mFile.c_str(),
+                    if (heardSounds.insert(source).second || ws->mVoice || ws->mLoop)
+                        std::printf("%s: hears %s%s (%s)%s%s%s\n", name.c_str(), ws->mSound.c_str(), ws->mFile.c_str(),
                             ws->mAttach == 2 ? (ws->mPlayerId == welcome.mPlayerId ? "on me" : "on a player")
                                              : ws->mAttach == 1 ? ("on object " + std::to_string(ws->mObject.mIndex)
                                                                     + ":" + std::to_string(ws->mObject.mContentFile))
                                                                       .c_str()
                                                                 : "at a place",
-                            ws->mVoice ? " said: " : "", ws->mSubtitle.c_str());
+                            ws->mVoice ? " said: " : "", ws->mSubtitle.c_str(),
+                            ws->mLoop == 1 ? " loops" : ws->mLoop == 2 ? " stops" : "");
                 }
                 else if (const auto* we = std::get_if<Protocol::WorldEffect>(&message))
                 {
@@ -1057,7 +1061,14 @@ int main(int argc, char** argv)
             && now - start > std::chrono::milliseconds(6000 + 2500 * static_cast<int>(nextStep)))
         {
             const std::string& step = steps[nextStep++];
-            const auto objectOf = [](const std::string& text) {
+            const auto objectOf = [&](const std::string& text) {
+                if (text.rfind("placed:", 0) == 0)
+                {
+                    std::string record = Misc::StringUtils::lowerCase(text.substr(7));
+                    std::replace(record.begin(), record.end(), '_', ' ');
+                    const auto found = placedByRecord.find(record);
+                    return found != placedByRecord.end() ? found->second : Protocol::RefNum{};
+                }
                 const std::size_t colon = text.find(':');
                 return Protocol::RefNum{ static_cast<std::uint32_t>(std::stoul(text.substr(0, colon))),
                     colon == std::string::npos ? 1 : std::stoi(text.substr(colon + 1)) };
@@ -1084,6 +1095,18 @@ int main(int argc, char** argv)
                     Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
                         static_cast<std::uint8_t>(hours), static_cast<std::uint8_t>(sleep) })),
                     Net::Delivery::Reliable);
+            }
+            else if (step == "wait")
+            {
+            }
+            else if (step.rfind("drop ", 0) == 0)
+            {
+                Protocol::Drop drop;
+                drop.mRecord = step.substr(5);
+                drop.mCount = 1;
+                drop.mPosition = last.mPosition;
+                drop.mLocalObject = { static_cast<std::uint32_t>(++juggles), -1 };
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
             }
             else if (step == "ready")
                 holdWeapon = true; // what it holds out, from now on

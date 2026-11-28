@@ -540,6 +540,8 @@ namespace Multiplayer::Protocol
                 w.write(m.mPitch);
                 w.write(m.mVoice);
                 w.writeString(m.mSubtitle);
+                w.write(m.mLoop);
+                w.write(m.mMode);
             }
 
             void operator()(const ActorEquipment& m) const
@@ -1222,6 +1224,10 @@ namespace Multiplayer::Protocol
                 m.mPitch = r.read<float>();
                 m.mVoice = r.read<std::uint8_t>();
                 m.mSubtitle = r.readString(maxDialogueText);
+                m.mLoop = r.read<std::uint8_t>();
+                if (m.mLoop > 2)
+                    throw DecodeError("sound loop out of range");
+                m.mMode = r.read<std::uint8_t>();
                 result = std::move(m);
                 break;
             }

@@ -1325,8 +1325,62 @@ namespace OMWMp
                 effect.mAmbientLight != 0);
     }
 
+    void ClientHook::playLoop(const Protocol::WorldSound& sound)
+    {
+        const MWWorld::Ptr target = localObject(sound.mObject);
+        if (target.isEmpty() || !target.isInCell() || !target.getRefData().isEnabled())
+            return;
+        MWBase::SoundManager& sounds = *MWBase::Environment::get().getSoundManager();
+        const auto mode = static_cast<MWSound::PlayMode>(sound.mMode | static_cast<int>(MWSound::PlayMode::Loop));
+        if (!sound.mSound.empty())
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(sound.mSound);
+            if (!sounds.getSoundPlaying(target, id))
+                sounds.playSound3D(target, id, sound.mVolume, sound.mPitch, MWSound::Type::Sfx, mode);
+        }
+        else if (!sound.mFile.empty())
+        {
+            const VFS::Path::Normalized file(sound.mFile);
+            if (!sounds.getSoundPlaying(target, file))
+                sounds.playSound3D(target, file, sound.mVolume, sound.mPitch, MWSound::Type::Sfx, mode);
+        }
+    }
+
+    void ClientHook::updateLoops()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (mLoops.empty() || now < mNextLoopCheck)
+            return;
+        mNextLoopCheck = now + std::chrono::milliseconds(500);
+        for (const auto& [key, sound] : mLoops)
+            playLoop(sound);
+    }
+
     void ClientHook::playSound(const Protocol::WorldSound& sound)
     {
+        if (sound.mLoop != 0)
+        {
+            std::pair<std::uint64_t, std::string> key{
+                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(sound.mObject.mContentFile)) << 32)
+                    | sound.mObject.mIndex,
+                sound.mSound.empty() ? sound.mFile : sound.mSound };
+            if (sound.mLoop == 1)
+            {
+                mLoops[key] = sound;
+                playLoop(sound);
+                return;
+            }
+            mLoops.erase(key);
+            const MWWorld::Ptr target = localObject(sound.mObject);
+            if (target.isEmpty() || !target.isInCell())
+                return;
+            MWBase::SoundManager& sounds = *MWBase::Environment::get().getSoundManager();
+            if (!sound.mSound.empty())
+                sounds.stopSound3D(target, ESM::RefId::deserializeText(sound.mSound));
+            else if (!sound.mFile.empty())
+                sounds.stopSound3D(target, VFS::Path::Normalized(sound.mFile));
+            return;
+        }
         // On our copy of the object so it follows it, else at the position
         MWWorld::Ptr target;
         if (sound.mAttach == 2)
@@ -2440,6 +2494,7 @@ namespace OMWMp
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);
         updateFades();
+        updateLoops();
         if (mChoiceOpen)
         {
             const int pressed = MWBase::Environment::get().getWindowManager()->readPressedButton();

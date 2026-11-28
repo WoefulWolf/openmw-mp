@@ -657,6 +657,7 @@ namespace OMWServer
                     std::vector<Presentation::ObjectEffect> objectEffects;
                     mPresentation.take(sounds, effects, objectEffects);
                     mNetServer->sendPresentation(sounds, effects, objectEffects);
+                    mNetServer->syncLoops(mPresentation);
                 }
                 mNetServer->syncInventories();
                 mNetServer->endTick();

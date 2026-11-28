@@ -2369,8 +2369,25 @@ namespace OMWServer
         placement.rot[0] = 0;
         placement.rot[1] = 0;
         placement.rot[2] = drop.mYaw;
+        // Its script's state goes with it, as the dropper's world has it
+        std::optional<MWScript::Locals> locals;
+        for (const MWWorld::Ptr& item : store)
+        {
+            const ESM::RefId& script = item.getClass().getScript(item);
+            if (item.getCellRef().getRefId() != id || script.empty())
+                continue;
+            if (player.mStory)
+                if (const auto own = player.mStory->objectLocals().find(item.getCellRef().getRefNum());
+                    own != player.mStory->objectLocals().end() && own->second.mScript == script)
+                    locals = own->second.mLocals;
+            if (!locals)
+                locals = item.getRefData().getLocals();
+            break;
+        }
         MWWorld::ManualRef ref(world.getStore(), id, drop.mCount);
         const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), cell, placement);
+        if (locals)
+            placed.getRefData().getLocals() = *locals;
         player.mTouchedCells.insert(placed.getCell());
         placed.getCellRef().setOwner(ESM::RefId());
         store.remove(id, drop.mCount);
@@ -2867,6 +2884,19 @@ namespace OMWServer
         }
     }
 
+    void NetServer::carryLocals(std::uint32_t playerId, const ESM::RefNum& from, const ESM::RefNum& to)
+    {
+        // A taken item's script goes on as its taker's world had it
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (player.mId != playerId || !player.mStory)
+                continue;
+            std::map<ESM::RefNum, Story::ObjectLocals>& locals = player.mStory->objectLocals();
+            if (const auto had = locals.find(from); had != locals.end())
+                locals[to] = had->second;
+        }
+    }
+
     void NetServer::freeTakenRefNum(const PendingRemoval& removal)
     {
         if (removal.mCell == nullptr || !removal.mRefNum.hasContentFile())
@@ -2888,6 +2918,7 @@ namespace OMWServer
         {
             taken.getCellRef().unsetRefNum();
             worldModel.registerPtr(taken);
+            carryLocals(removal.mPlayerId, removal.mRefNum, taken.getCellRef().getRefNum());
         }
         worldModel.registerPtr(world);
         mRespawns.noticeTaken(world, Respawns::Clock::now());
@@ -3077,6 +3108,7 @@ namespace OMWServer
         {
             taken.getCellRef().unsetRefNum();
             worldModel.registerPtr(taken);
+            carryLocals(removal.mPlayerId, removal.mRefNum, taken.getCellRef().getRefNum());
         }
         worldModel.registerPtr(world);
         MWBase::Environment::get().getWorld()->undeleteObject(world);
@@ -3136,6 +3168,68 @@ namespace OMWServer
         }
         syncCharacters();
         syncActorEquipment();
+    }
+
+    void NetServer::syncLoops(Presentation& presentation)
+    {
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
+        std::vector<Presentation::Loop> loops = presentation.loops();
+        std::erase_if(loops, [&](const Presentation::Loop& loop) {
+            const MWWorld::Ptr object = worldModel.getPtr(loop.mObject);
+            const bool gone = object.isEmpty() || !object.isInCell() || object.mRef->isDeleted()
+                || !object.getRefData().isEnabled() || !scene.isCellActive(*object.getCell());
+            if (gone)
+                presentation.stopLoops(loop.mObject, loop.mSound, loop.mFile);
+            return gone;
+        });
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            std::map<std::pair<std::uint64_t, std::string>, Protocol::WorldSound> wanted;
+            for (const Presentation::Loop& loop : loops)
+            {
+                if (body.isEmpty())
+                    break;
+                const MWWorld::Ptr object = worldModel.getPtr(loop.mObject);
+                std::pair<std::uint64_t, std::string> key{ refKey(loop.mObject),
+                    loop.mSound.empty() ? loop.mFile : loop.mSound.serializeText() };
+                // A little farther to stop than to start, so one standing at the edge doesn't flicker
+                const float range = player.mLoops.contains(key) ? presentationRange * 1.25f : presentationRange;
+                if (object.getCell()->getCell()->getWorldSpace() != body.getCell()->getCell()->getWorldSpace()
+                    || (object.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length()
+                        > range
+                    || !visibleFor(player, object))
+                    continue;
+                Protocol::WorldSound message;
+                message.mAttach = 1;
+                message.mObject = toWireRefNum(loop.mObject);
+                message.mPosition = toWire(object.getRefData().getPosition().asVec3());
+                message.mSound = loop.mSound.serializeText();
+                message.mFile = loop.mFile;
+                message.mVolume = loop.mVolume;
+                message.mPitch = loop.mPitch;
+                message.mLoop = 1;
+                message.mMode = static_cast<std::uint8_t>(loop.mMode);
+                wanted.emplace(std::move(key), std::move(message));
+            }
+            if (!mEndpoint)
+                continue;
+            for (const auto& [key, message] : player.mLoops)
+            {
+                if (wanted.contains(key))
+                    continue;
+                Protocol::WorldSound stop = message;
+                stop.mLoop = 2;
+                send(connection, stop, Net::Delivery::Reliable);
+            }
+            for (const auto& [key, message] : wanted)
+                if (!player.mLoops.contains(key))
+                    send(connection, message, Net::Delivery::Reliable);
+            player.mLoops = std::move(wanted);
+        }
     }
 
     void NetServer::sendPresentation(const std::vector<Presentation::Sound>& sounds,

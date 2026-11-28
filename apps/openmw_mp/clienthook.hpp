@@ -4,6 +4,7 @@
 #include <array>
 #include <deque>
 #include <cstdint>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -123,6 +124,9 @@ namespace OMWMp
         void applyOwnStats(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyCharacter(const Multiplayer::Protocol::CharacterStats& character);
         void playSound(const Multiplayer::Protocol::WorldSound& sound);
+        void playLoop(const Multiplayer::Protocol::WorldSound& sound);
+        /// Loops the server keeps play whenever their object is in the scene
+        void updateLoops();
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
         void reportSelectedMagic();
         void applyJournal(const Multiplayer::Protocol::JournalState& state);
@@ -239,6 +243,8 @@ namespace OMWMp
         osg::Vec3f mPendingCorrection; // server error left to blend in
         std::map<std::uint32_t, osg::Vec3f> mPredicted; // input sequence -> predicted position
         std::map<std::uint32_t, Puppet> mPuppets; // other players
+        std::map<std::pair<std::uint64_t, std::string>, Multiplayer::Protocol::WorldSound> mLoops;
+        std::chrono::steady_clock::time_point mNextLoopCheck;
         std::vector<Multiplayer::Net::Event> mEvents;
     };
 }
