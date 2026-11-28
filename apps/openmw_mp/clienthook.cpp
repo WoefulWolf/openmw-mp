@@ -1636,6 +1636,10 @@ namespace OMWMp
         else
             cell = &worldModel.getCell(ESM::RefId::deserializeText(placed.mCell));
         MWWorld::ManualRef ref(world.getStore(), record, placed.mCount);
+        ref.getPtr().getCellRef().setCharge(placed.mCharge);
+        ref.getPtr().getCellRef().setEnchantmentCharge(placed.mEnchantCharge);
+        if (!placed.mSoul.empty())
+            ref.getPtr().getCellRef().setSoul(ESM::RefId::deserializeText(placed.mSoul));
         const MWWorld::Ptr copy = world.placeObject(ref.getPtr(), cell, position);
         ++mSceneEvents.mPlaced;
         worldModel.registerPtr(copy);

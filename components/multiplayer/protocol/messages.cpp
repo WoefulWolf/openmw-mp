@@ -645,6 +645,9 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mCell);
                 w.write(m.mYours);
                 writeRefNum(w, m.mLocalObject);
+                w.write(m.mCharge);
+                w.write(m.mEnchantCharge);
+                w.writeString(m.mSoul);
             }
 
             void operator()(const ObjectsRemoved& m) const
@@ -1350,6 +1353,9 @@ namespace Multiplayer::Protocol
                 m.mCell = r.readString(maxCellIdLength);
                 m.mYours = r.read<std::uint8_t>();
                 m.mLocalObject = readRefNum(r);
+                m.mCharge = r.read<std::int32_t>();
+                m.mEnchantCharge = r.read<float>();
+                m.mSoul = r.readString(maxRecordIdLength);
                 result = std::move(m);
                 break;
             }

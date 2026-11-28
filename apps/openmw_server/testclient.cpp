@@ -739,8 +739,10 @@ int main(int argc, char** argv)
                     std::printf("%s: told %zu objects are gone\n", name.c_str(), gone->mObjects.size());
                 else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
                 {
-                    std::printf("%s: sees %s placed as %u (%s)\n", name.c_str(), placed->mRecord.c_str(),
-                        placed->mRefNum.mIndex, placed->mYours ? "its own" : "someone else's");
+                    std::printf("%s: sees %s placed as %u (%s)%s%s\n", name.c_str(), placed->mRecord.c_str(),
+                        placed->mRefNum.mIndex, placed->mYours ? "its own" : "someone else's",
+                        placed->mCharge != -1 ? (" [" + std::to_string(placed->mCharge) + "]").c_str() : "",
+                        placed->mSoul.empty() ? "" : (" {" + placed->mSoul + "}").c_str());
                     placedByRecord[Misc::StringUtils::lowerCase(placed->mRecord)] = placed->mRefNum;
                     if (picker && !placed->mYours)
                     {

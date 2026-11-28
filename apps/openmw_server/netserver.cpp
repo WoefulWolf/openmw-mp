@@ -363,6 +363,10 @@ namespace OMWServer
             message.mYaw = placed.getRefData().getPosition().rot[2];
             if (!placed.getCell()->isExterior())
                 message.mCell = placed.getCell()->getCell()->getId().serializeText();
+            message.mCharge = placed.getCellRef().getCharge();
+            message.mEnchantCharge = placed.getCellRef().getEnchantmentCharge();
+            if (!placed.getCellRef().getSoul().empty())
+                message.mSoul = placed.getCellRef().getSoul().serializeText();
             return message;
         }
 

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 43;
+    constexpr std::uint16_t protocolVersion = 44;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -466,6 +466,10 @@ namespace Multiplayer::Protocol
         std::string mCell; // Serialized cell id
         std::uint8_t mYours = 0; // 1: the client already has it as mLocalObject
         RefNum mLocalObject;
+        // An item's state, for its tooltip
+        std::int32_t mCharge = -1;
+        float mEnchantCharge = -1.f;
+        std::string mSoul;
     };
 
     /// Sent on opening and on any change while open
