@@ -9,6 +9,7 @@
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -167,7 +168,7 @@ namespace MWClass
 
         if (isLocked && hasKey)
         {
-            MWBase::Environment::get().getWindowManager()->messageBox(std::string{ keyName } + " #{sKeyUsed}");
+            MWMechanics::messageFor(actor, std::string{ keyName } + " #{sKeyUsed}");
             ptr.getCellRef().unlock();
             // using a key disarms the trap
             if (isTrapped)

@@ -162,8 +162,6 @@ namespace MWMechanics
         if (!found)
             return;
 
-        bool castByPlayer = (!mCaster.isEmpty() && mCaster == getPlayer());
-
         const ActiveSpells* targetSpells = nullptr;
         if (targetIsActor)
             targetSpells = &target.getClass().getCreatureStats(target).getActiveSpells();
@@ -171,8 +169,7 @@ namespace MWMechanics
         // Re-casting a bound equipment effect has no effect if the spell is still active
         if (!containsRecastable && targetSpells && targetSpells->isSpellActive(mId))
         {
-            if (castByPlayer)
-                MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicCannotRecast}");
+            messageFor(mCaster, "#{sMagicCannotRecast}");
             return;
         }
 
@@ -257,9 +254,8 @@ namespace MWMechanics
 
             if (item.getCellRef().getEnchantmentCharge() < castCost)
             {
-                if (mCaster == getPlayer())
+                if (messageFor(mCaster, "#{sMagicInsufficientCharge}"))
                 {
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInsufficientCharge}");
 
                     // Failure sound
                     ESM::RefId school = ESM::Skill::Alteration;
@@ -282,7 +278,7 @@ namespace MWMechanics
 
         if (type == ESM::Enchantment::WhenUsed)
         {
-            if (mCaster == getPlayer())
+            if (isPlayerControlled(mCaster))
                 mCaster.getClass().skillUsageSucceeded(mCaster, ESM::Skill::Enchant, ESM::Skill::Enchant_UseMagicItem);
         }
         else if (type == ESM::Enchantment::CastOnce)
@@ -292,7 +288,7 @@ namespace MWMechanics
         }
         else if (type == ESM::Enchantment::WhenStrikes)
         {
-            if (mCaster == getPlayer())
+            if (isPlayerControlled(mCaster))
                 mCaster.getClass().skillUsageSucceeded(mCaster, ESM::Skill::Enchant, ESM::Skill::Enchant_CastOnStrike);
         }
 
@@ -351,8 +347,7 @@ namespace MWMechanics
                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
                 if (Misc::Rng::roll0to99(prng) >= successChance)
                 {
-                    if (mCaster == getPlayer())
-                        MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicSkillFail}");
+                    messageFor(mCaster, "#{sMagicSkillFail}");
                     fail = true;
                 }
 
@@ -371,7 +366,7 @@ namespace MWMechanics
                 stats.getSpells().usePower(spell);
         }
 
-        if (!mScriptedSpell && mCaster == getPlayer() && spellIncreasesSkill(spell))
+        if (!mScriptedSpell && isPlayerControlled(mCaster) && spellIncreasesSkill(spell))
             mCaster.getClass().skillUsageSucceeded(mCaster, school, ESM::Skill::Spellcast_Success);
 
         // A non-actor doesn't play its spell cast effects from a character controller, so play them here
@@ -403,7 +398,6 @@ namespace MWMechanics
             return true;
         }
 
-        if (mCaster == getPlayer())
         {
             // "X has no effect on you"
             std::string message = MWBase::Environment::get()
@@ -412,7 +406,7 @@ namespace MWMechanics
                                       .find("sNotifyMessage50")
                                       ->mValue.getString();
             message = Misc::StringUtils::format(message, ingredient->mName);
-            MWBase::Environment::get().getWindowManager()->messageBox(message);
+            messageFor(mCaster, message);
         }
 
         return false;

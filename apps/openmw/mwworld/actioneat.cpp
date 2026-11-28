@@ -10,7 +10,7 @@ namespace MWWorld
 {
     void ActionEat::executeImp(const Ptr& actor)
     {
-        if (actor.getClass().consume(getTarget(), actor) && actor == MWMechanics::getPlayer())
+        if (actor.getClass().consume(getTarget(), actor) && MWMechanics::isPlayerControlled(actor))
             actor.getClass().skillUsageSucceeded(actor, ESM::Skill::Alchemy, ESM::Skill::Alchemy_UseIngredient);
     }
 

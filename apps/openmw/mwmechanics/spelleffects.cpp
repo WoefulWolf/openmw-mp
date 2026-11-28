@@ -376,10 +376,8 @@ namespace
             if (magnitudeMult == 0)
             {
                 // Fully resisted, show message
-                if (target == MWMechanics::getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicPCResisted}");
-                else if (caster == MWMechanics::getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicTargetResisted}");
+                if (!MWMechanics::messageFor(target, "#{sMagicPCResisted}"))
+                    MWMechanics::messageFor(caster, "#{sMagicTargetResisted}");
                 return MWMechanics::MagicApplicationResult::Type::REMOVED;
             }
             else if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude))
@@ -497,8 +495,8 @@ namespace MWMechanics
                         }
                     }
                 }
-                else if (caster == getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sTeleportDisabled}");
+                else
+                    messageFor(caster, "#{sTeleportDisabled}");
             }
             else if (effect.mEffectId == ESM::MagicEffect::Mark)
             {
@@ -506,8 +504,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Invalid;
                 else if (world->isTeleportingEnabled())
                     world->getPlayer().markPosition(target.getCell(), target.getRefData().getPosition());
-                else if (caster == getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sTeleportDisabled}");
+                else
+                    messageFor(caster, "#{sTeleportDisabled}");
             }
             else if (effect.mEffectId == ESM::MagicEffect::Recall)
             {
@@ -531,8 +529,8 @@ namespace MWMechanics
                         }
                     }
                 }
-                else if (caster == getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sTeleportDisabled}");
+                else
+                    messageFor(caster, "#{sTeleportDisabled}");
             }
             else if (effect.mEffectId == ESM::MagicEffect::CommandCreature
                 || effect.mEffectId == ESM::MagicEffect::CommandHumanoid)
@@ -962,8 +960,7 @@ namespace MWMechanics
             {
                 if (!world->isLevitationEnabled())
                 {
-                    if (target == getPlayer())
-                        MWBase::Environment::get().getWindowManager()->messageBox("#{sLevitateDisabled}");
+                    messageFor(target, "#{sLevitateDisabled}");
                     return true;
                 }
             }
@@ -981,8 +978,7 @@ namespace MWMechanics
                     return false;
                 if (!world->isWaterWalkingCastableOnTarget(target))
                 {
-                    if (target == getPlayer())
-                        MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidEffect}");
+                    messageFor(target, "#{sMagicInvalidEffect}");
                     return true;
                 }
             }
@@ -1247,8 +1243,7 @@ namespace MWMechanics
                     applyActorMagicEffect(target, caster, spellParams, otherEffect, receivedMagicDamage, affectedHealth,
                         recalculateMagicka);
             }
-            if (target == getPlayer())
-                MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicCorprusWorsens}");
+            messageFor(target, "#{sMagicCorprusWorsens}");
             return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
         }
         else if (shouldRemoveEffect(target, effect))
@@ -1281,8 +1276,7 @@ namespace MWMechanics
                     MWBase::Environment::get().getSoundManager()->playSound3D(
                         target, ESM::RefId::stringRefId("Open Lock"), 1.f, 1.f);
 
-                    if (caster == getPlayer())
-                        MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicLockSuccess}");
+                    messageFor(caster, "#{sMagicLockSuccess}");
                     target.getCellRef().lock(magnitude);
                 }
             }
@@ -1307,8 +1301,7 @@ namespace MWMechanics
                         MWBase::Environment::get().getSoundManager()->playSound3D(
                             target, ESM::RefId::stringRefId("Open Lock"), 1.f, 1.f);
 
-                        if (caster == getPlayer())
-                            MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicOpenSuccess}");
+                        messageFor(caster, "#{sMagicOpenSuccess}");
                         target.getCellRef().unlock();
                     }
                 }
@@ -1359,8 +1352,8 @@ namespace MWMechanics
 
                 if (effect.mEffectId == ESM::MagicEffect::Soultrap && !target.getClass().isNpc()
                     && target.getType() == ESM::Creature::sRecordId
-                    && target.get<ESM::Creature>()->mBase->mData.mSoul == 0 && caster == getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidTarget}");
+                    && target.get<ESM::Creature>()->mBase->mData.mSoul == 0)
+                    messageFor(caster, "#{sMagicInvalidTarget}");
             }
             float magnitude = roll(effect);
             // Note that there's an early out for Flag_Applied AppliedOnce effects so we don't have to exclude them here

@@ -177,6 +177,32 @@ namespace MWMechanics
         return actor == getPlayer() || MWBase::Environment::get().getWorld()->isRemotePlayer(actor);
     }
 
+    namespace
+    {
+        ActorMessage& actorMessageHook()
+        {
+            static ActorMessage hook;
+            return hook;
+        }
+    }
+
+    void setActorMessageHook(ActorMessage hook)
+    {
+        actorMessageHook() = std::move(hook);
+    }
+
+    bool messageFor(const MWWorld::Ptr& actor, std::string_view message)
+    {
+        if (actor.isEmpty() || message.empty())
+            return false;
+        if (actorMessageHook() && actorMessageHook()(actor, message))
+            return true;
+        if (actor != getPlayer())
+            return false;
+        MWBase::Environment::get().getWindowManager()->messageBox(message);
+        return true;
+    }
+
     PlayerAnchors::PlayerAnchors()
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();

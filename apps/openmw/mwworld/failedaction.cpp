@@ -15,7 +15,6 @@ namespace MWWorld
 
     void FailedAction::executeImp(const Ptr& actor)
     {
-        if (actor == MWMechanics::getPlayer() && !mMessage.empty())
-            MWBase::Environment::get().getWindowManager()->messageBox(mMessage);
+        MWMechanics::messageFor(actor, mMessage);
     }
 }

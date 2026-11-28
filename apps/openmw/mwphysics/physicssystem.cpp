@@ -65,11 +65,10 @@ namespace
             return;
         const bool isPlayer = (ptr == MWMechanics::getPlayer());
         // Advance acrobatics and set flag for GetPCJumping
-        if (isPlayer)
-        {
+        if (MWMechanics::isPlayerControlled(ptr))
             ptr.getClass().skillUsageSucceeded(ptr, ESM::Skill::Acrobatics, ESM::Skill::Acrobatics_Jump);
+        if (isPlayer)
             MWBase::Environment::get().getWorld()->getPlayer().setJumping(true);
-        }
 
         // Decrease fatigue
         if (!isPlayer || !MWBase::Environment::get().getWorld()->getGodModeState())

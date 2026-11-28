@@ -7,6 +7,7 @@
 #include <components/misc/strings/format.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -88,7 +89,7 @@ namespace MWWorld
                 tooltip.erase(0, 1);
 
             if (tooltip.size() > 0)
-                MWBase::Environment::get().getWindowManager()->messageBox(tooltip);
+                MWMechanics::messageFor(actor, tooltip);
         }
 
         auto world = MWBase::Environment::get().getWorld();

@@ -416,6 +416,7 @@ namespace OMWServer
         MWWorld::CellStore::setRespawnHook({});
         MWWorld::World::setTransformHook({});
         MWMechanics::setToolHooks({}, {});
+        MWMechanics::setActorMessageHook({});
         MWLua::LuaManager::setPlayerBodies({}, {});
     }
 
@@ -517,6 +518,15 @@ namespace OMWServer
                     return ptr.getType() == ESM::NPC::sRecordId && mBodies.isBodyRecord(ptr.getCellRef().getRefId());
                 },
                 { "scripts/omw/skillhandlers.lua", "scripts/omw/playerskillhandlers.lua" });
+            // Messages the engine shows the player go to the player whose body they are for
+            MWMechanics::setActorMessageHook([this](const MWWorld::Ptr& actor, std::string_view message) {
+                Player* player = playerWithBody(actor);
+                if (player == nullptr)
+                    return false;
+                Log(Debug::Info) << "Notice: " << player->mName << " is told \"" << message << "\"";
+                player->mNotices.emplace_back(message);
+                return true;
+            });
             // A body picks or probes what its client aimed at, once, with the story's lock in place
             MWMechanics::setToolHooks(
                 [this](const MWWorld::Ptr& actor) -> MWWorld::Ptr {

@@ -169,7 +169,7 @@ namespace MWMechanics
 
             blockerStats.setBlock(true);
 
-            if (blocker == getPlayer())
+            if (isPlayerControlled(blocker))
                 blocker.getClass().skillUsageSucceeded(blocker, ESM::Skill::Block, ESM::Skill::Block_Success);
 
             return true;
@@ -202,8 +202,8 @@ namespace MWMechanics
 
         damage *= 1.f - std::min(1.f, resistance - weakness);
 
-        if (resistance - weakness >= 1.f && attacker == getPlayer())
-            MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicTargetResistsWeapons}");
+        if (resistance - weakness >= 1.f)
+            messageFor(attacker, "#{sMagicTargetResistsWeapons}");
     }
 
     void applyWerewolfDamageMult(const MWWorld::Ptr& actor, const MWWorld::Ptr& weapon, float& damage)
@@ -272,7 +272,7 @@ namespace MWMechanics
                 resistNormalWeapon(victim, attacker, projectile, damage);
             applyWerewolfDamageMult(victim, projectile, damage);
 
-            if (attacker == getPlayer())
+            if (isPlayerControlled(attacker))
                 attacker.getClass().skillUsageSucceeded(attacker, weaponSkill, ESM::Skill::Weapon_SuccessfulHit);
 
             const MWMechanics::AiSequence& sequence = victim.getClass().getCreatureStats(victim).getAiSequence();

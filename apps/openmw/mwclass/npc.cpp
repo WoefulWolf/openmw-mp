@@ -1,4 +1,4 @@
-﻿#include "npc.hpp"
+#include "npc.hpp"
 
 #include <MyGUI_TextIterator.h>
 #include <MyGUI_UString.h>
@@ -638,7 +638,7 @@ namespace MWClass
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& store = world->getStore().get<ESM::GameSetting>();
 
-        if (ptr == MWMechanics::getPlayer())
+        if (MWMechanics::isPlayerControlled(ptr))
         {
             ESM::RefId weapskill = ESM::Skill::HandToHand;
             if (!weapon.isEmpty())
@@ -652,7 +652,7 @@ namespace MWClass
             if (unaware)
             {
                 damage *= store.find("fCombatCriticalStrikeMult")->mValue.getFloat();
-                MWBase::Environment::get().getWindowManager()->messageBox("#{sTargetCriticalStrike}");
+                MWMechanics::messageFor(ptr, "#{sTargetCriticalStrike}");
                 if (healthdmg)
                 {
                     MWBase::Environment::get().getSoundManager()->playSound3D(

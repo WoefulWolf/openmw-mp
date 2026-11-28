@@ -19,6 +19,7 @@
 
 #include "../mwrender/renderingmanager.hpp"
 
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -346,6 +347,15 @@ namespace MWLua
             objectT[sol::meta_function::equal_to] = [](const ObjectT& a, const ObjectT& b) { return a.id() == b.id(); };
             objectT[sol::meta_function::to_string] = &ObjectT::toString;
             objectT["sendEvent"] = [context](const ObjectT& dest, std::string eventName, const sol::object& eventData) {
+                // Multiplayer: ShowMessage sent to a remote player's body goes to its player
+                if (eventName == "ShowMessage" && eventData.is<sol::table>())
+                {
+                    const MWWorld::Ptr ptr = dest.ptrOrEmpty();
+                    const sol::object message = eventData.as<sol::table>()["message"];
+                    if (!ptr.isEmpty() && ptr != MWMechanics::getPlayer() && message.is<std::string>()
+                        && MWMechanics::messageFor(ptr, message.as<std::string>()))
+                        return;
+                }
                 context.mLuaEvents->addLocalEvent(
                     { dest.id(), std::move(eventName), LuaUtil::serialize(eventData, context.mSerializer) });
             };

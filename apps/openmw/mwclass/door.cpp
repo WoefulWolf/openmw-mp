@@ -158,8 +158,7 @@ namespace MWClass
 
         if (isLocked && hasKey)
         {
-            if (actor == MWMechanics::getPlayer())
-                MWBase::Environment::get().getWindowManager()->messageBox(std::string{ keyName } + " #{sKeyUsed}");
+            MWMechanics::messageFor(actor, std::string{ keyName } + " #{sKeyUsed}");
             ptr.getCellRef().unlock(); // Call the function here. because that makes sense.
             // using a key disarms the trap
             if (isTrapped)

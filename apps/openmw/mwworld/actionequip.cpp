@@ -33,8 +33,7 @@ namespace MWWorld
             auto result = object.getClass().canBeEquipped(object, actor);
 
             // display error message if the player tried to equip something
-            if (!result.second.empty() && actor == MWMechanics::getPlayer())
-                MWBase::Environment::get().getWindowManager()->messageBox(result.second);
+            MWMechanics::messageFor(actor, result.second);
 
             switch (result.first)
             {

@@ -59,6 +59,11 @@ namespace MWMechanics
     using ToolResult
         = std::function<void(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message)>;
     void setToolHooks(ToolTarget target, ToolResult result);
+
+    /// Multiplayer: a message for a non-player actor goes to the hook (true: it took it)
+    using ActorMessage = std::function<bool(const MWWorld::Ptr& actor, std::string_view message)>;
+    void setActorMessageHook(ActorMessage hook);
+    bool messageFor(const MWWorld::Ptr& actor, std::string_view message);
     MWWorld::Ptr toolTarget(const MWWorld::Ptr& actor);
     void toolResult(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message);
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor);

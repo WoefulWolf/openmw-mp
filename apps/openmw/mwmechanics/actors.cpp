@@ -213,8 +213,7 @@ namespace
                 // Restack the gem with other gems with the same soul
                 gem->getContainerStore()->restack(*gem);
 
-                if (caster == MWMechanics::getPlayer())
-                    MWBase::Environment::get().getWindowManager()->messageBox("#{sSoultrapSuccess}");
+                MWMechanics::messageFor(caster, "#{sSoultrapSuccess}");
 
                 const ESM::Static* const fx
                     = world->getStore().get<ESM::Static>().search(ESM::RefId::stringRefId("VFX_Soul_Trap"));

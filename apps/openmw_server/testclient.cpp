@@ -103,6 +103,8 @@ int main(int argc, char** argv)
     bool tap = false; // --fight with clicks too short for any input to carry
     std::uint8_t attacks = 0;
     bool holdWeapon = false; // "ready": what it has equipped held out
+    bool holdMagic = false; // "ready magic": its spell ready
+    float aimPitch = 0.f; // "aim": where it looks up or down (radians, positive down)
     long long lastTapCycle = -1;
     for (int i = 1; i + 1 < argc; i += 2)
     {
@@ -1002,6 +1004,23 @@ int main(int argc, char** argv)
             }
             else if (step == "ready")
                 holdWeapon = true; // what it holds out, from now on
+            else if (step == "ready magic")
+                holdMagic = true; // its spell ready, from now on
+            else if (step.rfind("aim ", 0) == 0)
+            {
+                // "aim YAW PITCH" in degrees, pitch positive down, from now on
+                const std::size_t gap = step.find(' ', 4);
+                yaw = std::stof(step.substr(4, gap - 4)) * 0.0174533f;
+                aimPitch = gap == std::string::npos ? 0.f : std::stof(step.substr(gap + 1)) * 0.0174533f;
+            }
+            else if (step == "swing")
+                ++attacks; // one press: a swing, or a cast with magic ready
+            else if (step.rfind("select ", 0) == 0)
+            {
+                Protocol::SelectMagic select;
+                select.mSpell = ESMRefText(step.substr(7));
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(select)), Net::Delivery::Reliable);
+            }
             else if (step.rfind("pick ", 0) == 0)
             {
                 // Face it, then one swing of the held lockpick or probe
@@ -1162,6 +1181,10 @@ int main(int argc, char** argv)
             }
             if (holdWeapon)
                 input.mStance = 1;
+            if (holdMagic)
+                input.mStance = 2;
+            if (!fighter)
+                input.mPitch = aimPitch;
             if (reportSpeed > 0.f)
             {
                 // Walk on from where the last input left the player, at the server's last height

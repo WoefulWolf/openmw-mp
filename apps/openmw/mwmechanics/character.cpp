@@ -2135,7 +2135,7 @@ namespace MWMechanics
             if (vec.x() != 0.f || vec.y() != 0.f)
             {
                 // advance athletics
-                if (isPlayer)
+                if (isPlayerControlled(mPtr))
                 {
                     if (inwater)
                     {
@@ -2273,7 +2273,7 @@ namespace MWMechanics
                         else
                         {
                             // report acrobatics progression
-                            if (isPlayer)
+                            if (isPlayerControlled(mPtr))
                                 cls.skillUsageSucceeded(mPtr, ESM::Skill::Acrobatics, ESM::Skill::Acrobatics_Fall);
                         }
                     }

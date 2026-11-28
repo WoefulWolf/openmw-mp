@@ -2943,8 +2943,8 @@ namespace MWWorld
             }
         }
 
-        if (isPlayer && result != MWWorld::SpellCastState::Success)
-            MWBase::Environment::get().getWindowManager()->messageBox(message);
+        if (result != MWWorld::SpellCastState::Success)
+            MWMechanics::messageFor(actor, message);
 
         return result;
     }
