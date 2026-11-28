@@ -245,6 +245,7 @@ namespace OMWMp
         std::map<std::uint32_t, Puppet> mPuppets; // other players
         std::map<std::pair<std::uint64_t, std::string>, Multiplayer::Protocol::WorldSound> mLoops;
         std::chrono::steady_clock::time_point mNextLoopCheck;
+        std::optional<std::chrono::steady_clock::time_point> mLevelUpAt; // after a rest's dark screen
         std::vector<Multiplayer::Net::Event> mEvents;
     };
 }

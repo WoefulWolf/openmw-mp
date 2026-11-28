@@ -60,6 +60,7 @@ namespace Multiplayer::Protocol
             SkillRaised = 130,
             CastOutcome = 131,
             ServerMapPiece = 132,
+            Rested = 133,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -347,6 +348,13 @@ namespace Multiplayer::Protocol
             void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
 
             void operator()(const MapPiece& m) const { writeMapPiece(w, Type::ServerMapPiece, m); }
+
+            void operator()(const Rested& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Rested));
+                w.write(m.mHours);
+                w.write(m.mLevelUp);
+            }
 
             void operator()(const CastOutcome& m) const
             {
@@ -981,6 +989,16 @@ namespace Multiplayer::Protocol
             case Type::ServerMapPiece:
                 result = readMapPiece(r);
                 break;
+            case Type::Rested:
+            {
+                Rested m;
+                m.mHours = r.read<std::uint8_t>();
+                if (m.mHours < 1 || m.mHours > 24)
+                    throw DecodeError("rest hours out of range");
+                m.mLevelUp = r.read<std::uint8_t>();
+                result = m;
+                break;
+            }
             case Type::CastOutcome:
             {
                 CastOutcome m;

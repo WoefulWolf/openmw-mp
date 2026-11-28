@@ -59,6 +59,7 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
+#include "../openmw/mwmechanics/disease.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwmechanics/magiceffects.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
@@ -1768,6 +1769,9 @@ namespace OMWServer
             case Containers::Access::Open:
                 break;
         }
+        // As vanilla's ActionOpen: looting a diseased body may pass its disease on
+        if (!body.isEmpty())
+            MWMechanics::diseaseContact(body, container);
         contents.mItems = contentsFor(player, container);
         if (contents.mItems.size() > Protocol::maxInventoryItems)
             contents.mItems.resize(Protocol::maxInventoryItems);
@@ -4225,15 +4229,18 @@ namespace OMWServer
                 const MWWorld::Ptr placed = world.safePlaceObject(ref.getPtr(), body, body.getCell(), 0, 220.f);
                 Log(Debug::Info) << "Rest: " << player.mName << " is woken by " << placed.getCellRef().getRefId();
             }
-            return;
         }
 
-        // A level-up due after sleeping: the client opens the level-up window.
-        if (sleep && stats.getLevelProgress() >= store.get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger())
+        // A level-up due after sleeping through: the client opens the level-up window once the screen clears
+        Protocol::Rested done;
+        done.mHours = static_cast<std::uint8_t>(std::max(1, rested));
+        if (interruptAt == -1 && sleep
+            && stats.getLevelProgress() >= store.get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger())
         {
             Log(Debug::Info) << "Rest: " << player.mName << " may level up";
-            send(connection, Protocol::LevelUpReady{}, Net::Delivery::Reliable);
+            done.mLevelUp = 1;
         }
+        send(connection, done, Net::Delivery::Reliable);
     }
 
     void NetServer::handleLevelUp(Player& player, const Protocol::LevelUp& levelUp)

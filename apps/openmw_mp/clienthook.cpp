@@ -440,10 +440,7 @@ namespace OMWMp
         });
         // The server rests and levels the character; world time is shared and doesn't move
         MWGui::WaitDialog::setRestHook([this](int hours, bool sleep) {
-            // A fade in place of the vanilla progress bar, as around jail
-            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
-            windows.fadeScreenOut(0.5f);
-            windows.fadeScreenIn(0.5f, false, 1.f);
+            // The screen darkens once the server says how long it rested
             if (mEndpoint && !mDisconnected)
                 mEndpoint->send(mConnection,
                     Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
@@ -589,6 +586,17 @@ namespace OMWMp
         if (std::get_if<Protocol::LevelUpReady>(&message))
         {
             MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Levelup);
+            return;
+        }
+        if (const auto* rested = std::get_if<Protocol::Rested>(&message))
+        {
+            // A second of dark screen per hour, in place of vanilla's progress bar
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            const float dark = static_cast<float>(rested->mHours);
+            windows.fadeScreenOut(0.5f);
+            windows.fadeScreenIn(0.5f, false, dark);
+            if (rested->mLevelUp)
+                mLevelUpAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(1000 * (dark + 1.f)));
             return;
         }
         if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
@@ -2503,6 +2511,11 @@ namespace OMWMp
         input.mTeleports = mTeleports.value_or(0);
         updateFades();
         updateLoops();
+        if (mLevelUpAt && std::chrono::steady_clock::now() >= *mLevelUpAt)
+        {
+            mLevelUpAt.reset();
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Levelup);
+        }
         if (mChoiceOpen)
         {
             const int pressed = MWBase::Environment::get().getWindowManager()->readPressedButton();

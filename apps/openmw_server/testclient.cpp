@@ -81,7 +81,7 @@ int main(int argc, char** argv)
     // --steps "a|b|...": one every 2.5 s from 6 s after joining. "@line", "use INDEX:FILE",
     // "take|put INDEX:FILE RECORD", "press N", "equip RECORD", "ready", "pick INDEX:FILE",
     // "rest HOURS SLEEP" (SLEEP 0 waits), "drop RECORD [SOUL]", "wait". For INDEX:FILE, "placed:RECORD" is the last
-    // object of that record placed (an underscore for a space).
+    // object of that record placed (an underscore may stand for a space).
     std::vector<std::string> steps;
     std::size_t nextStep = 0;
     std::optional<std::chrono::steady_clock::time_point> putBackAt;
@@ -444,6 +444,12 @@ int main(int argc, char** argv)
                 }
                 else if (std::get_if<Protocol::LevelUpReady>(&message))
                     std::printf("%s: LEVEL UP READY\n", name.c_str());
+                else if (const auto* rested = std::get_if<Protocol::Rested>(&message))
+                {
+                    std::printf("%s: RESTED %u hours\n", name.c_str(), rested->mHours);
+                    if (rested->mLevelUp)
+                        std::printf("%s: LEVEL UP READY\n", name.c_str());
+                }
                 else if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
                 {
                     for (const Protocol::ObjectMove& move : moves->mObjects)
@@ -1071,8 +1077,12 @@ int main(int argc, char** argv)
                 if (text.rfind("placed:", 0) == 0)
                 {
                     std::string record = Misc::StringUtils::lowerCase(text.substr(7));
-                    std::replace(record.begin(), record.end(), '_', ' ');
-                    const auto found = placedByRecord.find(record);
+                    auto found = placedByRecord.find(record);
+                    if (found == placedByRecord.end())
+                    {
+                        std::replace(record.begin(), record.end(), '_', ' ');
+                        found = placedByRecord.find(record);
+                    }
                     return found != placedByRecord.end() ? found->second : Protocol::RefNum{};
                 }
                 const std::size_t colon = text.find(':');

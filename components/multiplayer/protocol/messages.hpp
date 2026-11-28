@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 44;
+    constexpr std::uint16_t protocolVersion = 45;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -511,6 +511,13 @@ namespace Multiplayer::Protocol
     {
     };
 
+    /// A rest the server ran: the screen stays dark a second per hour, as vanilla's progress bar
+    struct Rested
+    {
+        std::uint8_t mHours = 0; // 1..24; fewer than asked if woken
+        std::uint8_t mLevelUp = 0; // 1: then the level-up window opens
+    };
+
     /// Whether an ending cast worked, so its bolt flies here too. mAttach as in WorldSound.
     struct CastOutcome
     {
@@ -616,7 +623,7 @@ namespace Multiplayer::Protocol
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);
