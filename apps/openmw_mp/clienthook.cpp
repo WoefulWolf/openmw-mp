@@ -8,6 +8,8 @@
 #include "../openmw/mwbase/journal.hpp"
 
 #include <components/esm3/loadacti.hpp>
+#include <components/esm3/loadbook.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadlock.hpp>
 #include <components/esm3/loadprob.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
@@ -28,6 +30,7 @@
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadskil.hpp>
+#include <components/esm3/loadspel.hpp>
 #include <components/l10n/manager.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
@@ -46,6 +49,7 @@
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwmechanics/spellutil.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/spells.hpp"
 #include "../openmw/mwrender/animation.hpp"
@@ -53,6 +57,7 @@
 #include "../openmw/mwmechanics/movement.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
+#include "../openmw/mwworld/worldimp.hpp"
 #include "../openmw/mwworld/datetimemanager.hpp"
 #include "../openmw/mwworld/doorstate.hpp"
 #include "../openmw/mwworld/player.hpp"
@@ -121,6 +126,41 @@ namespace OMWMp
             for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
                 counts[it->getCellRef().getRefId().serializeText()] += it->getCellRef().getCount();
             return counts;
+        }
+
+        // The server tells stacks apart by record and wear
+        std::string stackKeyOf(const std::string& record, int charge, float enchantCharge, const std::string& soul)
+        {
+            return record + '|' + std::to_string(charge) + '|' + std::to_string(enchantCharge) + '|' + soul;
+        }
+
+        std::string stackKeyOf(const Protocol::InventoryItem& item)
+        {
+            return stackKeyOf(item.mRecord, item.mCharge, item.mEnchantCharge, item.mSoul);
+        }
+
+        std::string stackKeyOf(const MWWorld::Ptr& item)
+        {
+            const MWWorld::CellRef& ref = item.getCellRef();
+            return stackKeyOf(ref.getRefId().serializeText(),
+                item.getType() == ESM::Light::sRecordId ? -1 : ref.getCharge(), ref.getEnchantmentCharge(),
+                ref.getSoul().empty() ? std::string() : ref.getSoul().serializeText());
+        }
+
+        // Keeps the server's wear
+        MWWorld::ContainerStoreIterator addItem(
+            MWWorld::ContainerStore& store, const Protocol::InventoryItem& item, int count)
+        {
+            const ESM::RefId id = ESM::RefId::deserializeText(item.mRecord);
+            MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), id, count);
+            MWWorld::CellRef& cellRef = ref.getPtr().getCellRef();
+            if (item.mCharge != -1 && ref.getPtr().getType() != ESM::Light::sRecordId)
+                cellRef.setCharge(item.mCharge);
+            if (item.mEnchantCharge != -1.f)
+                cellRef.setEnchantmentCharge(item.mEnchantCharge);
+            if (!item.mSoul.empty())
+                cellRef.setSoul(ESM::RefId::deserializeText(item.mSoul));
+            return store.add(ref.getPtr(), count, false);
         }
 
         bool isLootable(const MWWorld::Ptr& ptr)
@@ -205,6 +245,7 @@ namespace OMWMp
         MWMechanics::setToolHooks({}, {});
         MWGui::WaitDialog::setRestHook({});
         MWGui::LevelupDialog::setLevelUpHook({});
+        MWWorld::World::setBoltHook({});
     }
 
     std::string ClientHook::respawnLine(const MWWorld::ConstPtr& object) const
@@ -320,10 +361,24 @@ namespace OMWMp
         localPlayer.setActivationInterceptor([this](const MWWorld::Ptr& object) { return interceptActivation(object); });
         // The server uses items; drops are reported to it
         localPlayer.setUseInterceptor([this](const MWWorld::Ptr& item) {
+            // Vanilla use would end the drag; the server's answer shows once nothing is held
+            MWBase::Environment::get().getWindowManager()->finishDragging();
+            // Books open here; the server reads them too, for skill books
+            if (item.getType() == ESM::Book::sRecordId)
+                openBook(item);
             if (mEndpoint && !mDisconnected)
                 mEndpoint->send(mConnection,
                     Protocol::encode(Protocol::ClientMessage(
                         Protocol::UseItem{ item.getCellRef().getRefId().serializeText() })),
+                    Net::Delivery::Reliable);
+            return true;
+        });
+        // Take button of a book or scroll
+        localPlayer.setTakeInterceptor([this](const MWWorld::Ptr& object) {
+            const std::optional<Protocol::RefNum> target = object.isInCell() ? serverRefOf(object) : std::nullopt;
+            if (target && mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection,
+                    Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ *target, 1 })),
                     Net::Delivery::Reliable);
             return true;
         });
@@ -345,6 +400,13 @@ namespace OMWMp
         });
         // The server picks or probes what we faced when swinging; here it only animates
         MWMechanics::setToolHooks([](const MWWorld::Ptr&) { return MWWorld::Ptr(); }, {});
+        // Bolts wait for the server's cast roll; failed casts fizzle
+        MWWorld::World::setBoltHook([this](const MWWorld::Ptr& caster, const ESM::RefId& source, ESM::RefNum item) {
+            PendingBolt& pending = mBolts[caster.mRef];
+            pending.mCaster = caster;
+            pending.mReleases.push_back(PendingBolt::Release{ source, item, now() });
+            return true;
+        });
         // The server rests and levels the character; world time is shared and doesn't move
         MWGui::WaitDialog::setRestHook([this](int hours, bool sleep) {
             // A fade in place of the vanilla progress bar, as around jail
@@ -525,7 +587,7 @@ namespace OMWMp
             }
             mPhase = std::move(objects);
             for (const Protocol::PhaseState::Lock& lock : phase->mLocks)
-                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0 };
+                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0, lock.mDisarmed != 0 };
             mFramesSincePhase = 10;
             return;
         }
@@ -533,7 +595,7 @@ namespace OMWMp
         {
             // Locks as this player sees them: unlocked by anyone, or by its story
             for (const Protocol::PhaseState::Lock& lock : locks->mLocks)
-                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0 };
+                mLocks[key(lock.mRefNum)] = { lock.mLevel, lock.mLocked != 0, lock.mDisarmed != 0 };
             mFramesSincePhase = 10;
             return;
         }
@@ -543,7 +605,13 @@ namespace OMWMp
                 ingestSnapshot(*snapshot);
         }
         else if (const auto* inventory = std::get_if<Protocol::InventoryState>(&message))
-            applyInventory(*inventory);
+        {
+            // Rebuilding the inventory under a dragged item would drop it
+            if (MWBase::Environment::get().getWindowManager()->isDraggingItem())
+                mDeferredInventory = *inventory;
+            else
+                applyInventory(*inventory);
+        }
         else if (const auto* times = std::get_if<Protocol::ResetTimes>(&message))
         {
             // Counted down locally from arrival
@@ -625,13 +693,20 @@ namespace OMWMp
         else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
             applyPlaced(*placed);
         else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
-            applyContainer(*contents);
+        {
+            if (MWBase::Environment::get().getWindowManager()->isDraggingItem())
+                mDeferredContainers.push_back(*contents);
+            else
+                applyContainer(*contents);
+        }
         else if (const auto* character = std::get_if<Protocol::CharacterStats>(&message))
             applyCharacter(*character);
         else if (const auto* sound = std::get_if<Protocol::WorldSound>(&message))
             playSound(*sound);
         else if (const auto* actorEffect = std::get_if<Protocol::ActorEffect>(&message))
             applyActorEffect(*actorEffect);
+        else if (const auto* outcome = std::get_if<Protocol::CastOutcome>(&message))
+            applyCastOutcome(*outcome);
         else if (const auto* active = std::get_if<Protocol::PlayerActiveSpells>(&message))
             applyActiveSpells(*active);
         else if (const auto* actorEquipment = std::get_if<Protocol::ActorEquipment>(&message))
@@ -711,12 +786,17 @@ namespace OMWMp
         mark();
         applyRemovals();
         applyObjectMoves();
+        resolveBolts();
         mark();
         applyPhase();
         mark();
         reportUnequips();
         mark();
+        // As in vanilla, an item dragged out of a container is taken at once; server updates
+        // wait for the drop so the drag goes on.
         reportContainerMoves();
+        if (!MWBase::Environment::get().getWindowManager()->isDraggingItem())
+            applyDeferredItems();
         mark();
         reportSelectedMagic();
         mark();
@@ -977,6 +1057,66 @@ namespace OMWMp
             mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(selected)), Net::Delivery::Reliable);
     }
 
+    void ClientHook::applyCastOutcome(const Protocol::CastOutcome& outcome)
+    {
+        MWWorld::Ptr caster;
+        if (outcome.mAttach == 2)
+        {
+            if (outcome.mPlayerId == mWelcome.mPlayerId)
+                caster = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            else if (const auto puppet = mPuppets.find(outcome.mPlayerId);
+                puppet != mPuppets.end() && puppet->second.mRefNum)
+                caster = MWBase::Environment::get().getWorldModel()->getPtr(*puppet->second.mRefNum);
+        }
+        else
+            caster = localObject(outcome.mObject);
+        if (caster.isEmpty() || !caster.isInCell())
+            return;
+        PendingBolt& pending = mBolts[caster.mRef];
+        pending.mCaster = caster;
+        pending.mOutcomes.push_back(PendingBolt::Outcome{ outcome.mSucceeded != 0, now() });
+    }
+
+    void ClientHook::resolveBolts()
+    {
+        // Pair each local release with the server's outcome, whichever comes first
+        constexpr double patience = 2.0; // seconds either waits for the other
+        const double at = now();
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        for (auto it = mBolts.begin(); it != mBolts.end();)
+        {
+            PendingBolt& pending = it->second;
+            while (!pending.mReleases.empty() && !pending.mOutcomes.empty())
+            {
+                const PendingBolt::Release release = pending.mReleases.front();
+                const bool succeeded = pending.mOutcomes.front().mSucceeded;
+                pending.mReleases.pop_front();
+                pending.mOutcomes.pop_front();
+                MWWorld::Ptr caster = pending.mCaster;
+                if (caster.isEmpty() || !caster.isInCell() || caster.mRef->isDeleted()
+                    || !MWBase::Environment::get().getWorldScene()->isCellActive(*caster.getCell()))
+                    continue; // gone from view meanwhile
+                if (succeeded)
+                    world.launchMagicBolt(release.mSource, caster, osg::Vec3f(0, 1, 0), release.mItem, std::nullopt);
+                else if (const ESM::Spell* spell = world.getStore().get<ESM::Spell>().search(release.mSource))
+                {
+                    const ESM::RefId school = MWMechanics::getSpellSchool(spell, caster);
+                    if (const ESM::Skill* skill = world.getStore().get<ESM::Skill>().search(school); skill && skill->mSchool)
+                        MWBase::Environment::get().getSoundManager()->playSound3D(
+                            caster, skill->mSchool->mFailureSound, 1.0f, 1.0f);
+                }
+            }
+            while (!pending.mReleases.empty() && at - pending.mReleases.front().mAt > patience)
+                pending.mReleases.pop_front();
+            while (!pending.mOutcomes.empty() && at - pending.mOutcomes.front().mAt > patience)
+                pending.mOutcomes.pop_front();
+            if (pending.mReleases.empty() && pending.mOutcomes.empty())
+                it = mBolts.erase(it);
+            else
+                ++it;
+        }
+    }
+
     void ClientHook::applyActorEffect(const Protocol::ActorEffect& effect)
     {
         MWWorld::Ptr target;
@@ -1047,11 +1187,20 @@ namespace OMWMp
         for (const Protocol::StatValue& attribute : character.mAttributes)
         {
             const ESM::RefId id = ESM::RefId::deserializeText(attribute.mId);
-            stats.setAttribute(id, attribute.mBase);
+            MWMechanics::AttributeValue value = stats.getAttribute(id);
+            value.setBase(attribute.mBase);
+            value.restore(value.getDamage());
+            value.damage(attribute.mDamage); // damaged until restored (shown in red)
+            stats.setAttribute(id, value);
             stats.setSkillIncreasesForAttribute(id, attribute.mIncreases); // the level-up window's bonuses
         }
         for (const Protocol::StatValue& skill : character.mSkills)
-            stats.getSkill(ESM::RefId::deserializeText(skill.mId)).setBase(skill.mBase);
+        {
+            MWMechanics::SkillValue& value = stats.getSkill(ESM::RefId::deserializeText(skill.mId));
+            value.setBase(skill.mBase);
+            value.restore(value.getDamage());
+            value.damage(skill.mDamage);
+        }
         MWMechanics::Spells& spells = stats.getSpells();
         std::vector<std::string> known;
         for (const ESM::Spell* spell : spells)
@@ -1084,6 +1233,12 @@ namespace OMWMp
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         MWWorld::InventoryStore& store = player.getClass().getInventoryStore(player);
         const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        if (updateWear(store, inventory))
+        {
+            // Only wear changed (a hit, a used lockpick): don't re-equip mid-swing
+            MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
+            return;
+        }
         store.clear();
         mServerEquipment.fill(std::string());
         for (const Protocol::InventoryItem& item : inventory.mItems)
@@ -1099,9 +1254,8 @@ namespace OMWMp
                 Log(Debug::Warning) << "Multiplayer: the server's inventory has an unknown item " << item.mRecord;
                 continue;
             }
-            // InventoryStore hides the base's add-by-id overload
             const MWWorld::ContainerStoreIterator added
-                = static_cast<MWWorld::ContainerStore&>(store).add(id, item.mCount, false);
+                = addItem(static_cast<MWWorld::ContainerStore&>(store), item, item.mCount);
             if (item.mSlot >= 0 && item.mSlot < MWWorld::InventoryStore::Slots && added != store.end())
             {
                 try
@@ -1114,6 +1268,52 @@ namespace OMWMp
                 }
             }
         }
+    }
+
+    bool ClientHook::updateWear(MWWorld::InventoryStore& store, const Protocol::InventoryState& inventory)
+    {
+        // Pair stacks by record, count and slot
+        std::vector<MWWorld::Ptr> local;
+        for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
+            local.push_back(*it);
+        if (local.size() != inventory.mItems.size())
+            return false;
+        std::vector<bool> taken(local.size(), false);
+        std::vector<std::pair<MWWorld::Ptr, const Protocol::InventoryItem*>> pairs;
+        for (const Protocol::InventoryItem& item : inventory.mItems)
+        {
+            bool found = false;
+            for (std::size_t i = 0; i < local.size() && !found; ++i)
+            {
+                const MWWorld::Ptr& here = local[i];
+                if (taken[i] || here.getCellRef().getRefId().serializeText() != item.mRecord
+                    || here.getCellRef().getCount() != item.mCount)
+                    continue;
+                const bool equippedHere = item.mSlot >= 0
+                    ? store.getSlot(item.mSlot) != store.end() && store.getSlot(item.mSlot)->mRef == here.mRef
+                    : !store.isEquipped(here);
+                if (!equippedHere)
+                    continue;
+                taken[i] = true;
+                pairs.emplace_back(here, &item);
+                found = true;
+            }
+            if (!found)
+                return false;
+        }
+        bool changed = false;
+        for (const auto& [here, item] : pairs)
+        {
+            if (stackKeyOf(here) == stackKeyOf(*item))
+                continue;
+            MWWorld::CellRef& ref = here.getCellRef();
+            if (here.getType() != ESM::Light::sRecordId)
+                ref.setCharge(item->mCharge);
+            ref.setEnchantmentCharge(item->mEnchantCharge);
+            ref.setSoul(item->mSoul.empty() ? ESM::RefId() : ESM::RefId::deserializeText(item->mSoul));
+            changed = true;
+        }
+        return changed || !pairs.empty();
     }
 
     void ClientHook::reportUnequips()
@@ -1229,10 +1429,24 @@ namespace OMWMp
             if (ptr.isEmpty() || !ptr.isInCell())
                 continue;
             MWWorld::CellRef& ref = ptr.getCellRef();
-            if (ref.getLockLevel() != lock.first || ref.isLocked() != lock.second)
+            if (ref.getLockLevel() != lock.mLevel || ref.isLocked() != lock.mLocked)
             {
-                ref.setLockLevel(lock.first);
-                ref.setLocked(lock.second);
+                ref.setLockLevel(lock.mLevel);
+                ref.setLocked(lock.mLocked);
+            }
+            // The "Trapped" tooltip reads the local trap
+            if (lock.mDisarmed && !ref.getTrap().empty())
+            {
+                mDisarmedTraps[object] = ref.getTrap();
+                ref.setTrap(ESM::RefId());
+            }
+            else if (!lock.mDisarmed && ref.getTrap().empty())
+            {
+                if (const auto trap = mDisarmedTraps.find(object); trap != mDisarmedTraps.end())
+                {
+                    ref.setTrap(trap->second);
+                    mDisarmedTraps.erase(trap);
+                }
             }
         }
     }
@@ -1302,23 +1516,38 @@ namespace OMWMp
                 "Only doors, activators, items, containers and people can be used in multiplayer so far.");
             return true;
         }
-        const ESM::RefNum refNum = object.getCellRef().getRefNum();
-        Protocol::RefNum target{ refNum.mIndex, refNum.mContentFile };
-        if (!refNum.hasContentFile())
-        {
-            // A dropped item has its own server RefNum
-            const auto server = mLocalToServer.find(key(target));
-            if (server == mLocalToServer.end())
-                return true;
-            target = { static_cast<std::uint32_t>(server->second & 0xffffffffu),
-                static_cast<std::int32_t>(server->second >> 32) };
-        }
+        const std::optional<Protocol::RefNum> target = serverRefOf(object);
+        if (!target)
+            return true;
         if (container)
-            mRequestedContainer = key(target);
+            mRequestedContainer = key(*target);
+        // Books open here as in vanilla; the server reads them too, for skill books and scripts
+        if (object.getType() == ESM::Book::sRecordId)
+            openBook(object);
         if (mEndpoint && !mDisconnected)
-            mEndpoint->send(
-                mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ target })), Net::Delivery::Reliable);
+            mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ *target })),
+                Net::Delivery::Reliable);
         return true;
+    }
+
+    std::optional<Protocol::RefNum> ClientHook::serverRefOf(const MWWorld::Ptr& object) const
+    {
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        const Protocol::RefNum local{ refNum.mIndex, refNum.mContentFile };
+        if (refNum.hasContentFile())
+            return local;
+        // A dropped item has its own server RefNum
+        const auto server = mLocalToServer.find(key(local));
+        if (server == mLocalToServer.end())
+            return std::nullopt;
+        return Protocol::RefNum{ static_cast<std::uint32_t>(server->second & 0xffffffffu),
+            static_cast<std::int32_t>(server->second >> 32) };
+    }
+
+    void ClientHook::openBook(const MWWorld::Ptr& book)
+    {
+        const bool scroll = book.get<ESM::Book>()->mBase->mData.mIsScroll;
+        MWBase::Environment::get().getWindowManager()->pushGuiMode(scroll ? MWGui::GM_Scroll : MWGui::GM_Book, book);
     }
 
     void ClientHook::reportToolTarget(const MWWorld::Ptr& player)
@@ -1443,25 +1672,35 @@ namespace OMWMp
         // Sync by record so the window's stacks and a dragged one stay valid where unchanged
         MWWorld::ContainerStore& store = container.getClass().getContainerStore(container);
         store.resolve(); // the local levelled roll happens now, then gives way to the server's
-        std::map<std::string, int> wanted;
+        // Same record with different wear is its own stack
+        std::map<std::string, std::pair<const Protocol::InventoryItem*, int>> wanted;
         for (const Protocol::InventoryItem& item : contents.mItems)
-            wanted[item.mRecord] += item.mCount;
-        const std::map<std::string, int> have = countsOf(store);
-        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
-        for (const auto& [record, count] : have)
         {
-            const auto found = wanted.find(record);
-            const int target = found == wanted.end() ? 0 : found->second;
-            if (count > target)
-                store.remove(ESM::RefId::deserializeText(record), count - target);
+            auto& entry = wanted[stackKeyOf(item)];
+            entry.first = &item;
+            entry.second += item.mCount;
         }
-        for (const auto& [record, count] : wanted)
+        std::map<std::string, std::pair<MWWorld::Ptr, int>> have;
+        for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
         {
-            const auto found = have.find(record);
-            const int current = found == have.end() ? 0 : found->second;
-            const ESM::RefId id = ESM::RefId::deserializeText(record);
-            if (count > current && records.find(id) != 0)
-                static_cast<MWWorld::ContainerStore&>(store).add(id, count - current, false);
+            auto& entry = have[stackKeyOf(*it)];
+            entry.first = *it;
+            entry.second += it->getCellRef().getCount();
+        }
+        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        for (const auto& [stack, held] : have)
+        {
+            const auto found = wanted.find(stack);
+            const int target = found == wanted.end() ? 0 : found->second.second;
+            if (held.second > target)
+                store.remove(held.first, held.second - target);
+        }
+        for (const auto& [stack, item] : wanted)
+        {
+            const auto found = have.find(stack);
+            const int current = found == have.end() ? 0 : found->second.second;
+            if (item.second > current && records.find(ESM::RefId::deserializeText(item.first->mRecord)) != 0)
+                addItem(store, *item.first, item.second - current);
         }
         windows.inventoryUpdated(container);
 
@@ -1471,6 +1710,20 @@ namespace OMWMp
             windows.pushGuiMode(MWGui::GM_Container, container);
         }
         mOpenContainer->mBaseline = countsOf(store);
+    }
+
+    void ClientHook::applyDeferredItems()
+    {
+        if (mDeferredInventory)
+        {
+            const Protocol::InventoryState inventory = std::move(*mDeferredInventory);
+            mDeferredInventory.reset();
+            applyInventory(inventory);
+        }
+        std::vector<Protocol::ContainerContents> containers = std::move(mDeferredContainers);
+        mDeferredContainers.clear();
+        for (const Protocol::ContainerContents& contents : containers)
+            applyContainer(contents);
     }
 
     void ClientHook::reportContainerMoves()

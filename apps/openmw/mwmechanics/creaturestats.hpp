@@ -267,6 +267,8 @@ namespace MWMechanics
 
         /// Who was fighting this actor when it died, if anyone
         ESM::RefNum getKiller() const;
+        /// For a kill by spell rather than by the last fight
+        void setKiller(ESM::RefNum killer);
 
         void writeState(ESM::CreatureStats& state) const;
 

@@ -107,6 +107,27 @@ namespace
             Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(Protocol::SkillRaised{ "security", 6, 1 }))));
         check(decodedRaise.mSkill == "security" && decodedRaise.mLevel == 6 && decodedRaise.mLevelUp == 1,
             "skill raised round trip");
+        Protocol::CastOutcome outcome;
+        outcome.mAttach = 2;
+        outcome.mPlayerId = 7;
+        outcome.mSucceeded = 1;
+        const auto decodedOutcome
+            = std::get<Protocol::CastOutcome>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(outcome))));
+        check(decodedOutcome.mAttach == 2 && decodedOutcome.mPlayerId == 7 && decodedOutcome.mSucceeded == 1,
+            "cast outcome round trip");
+        Protocol::InventoryState worn;
+        worn.mItems.push_back({ "pick_master", 2, -1, 17, -1.f, "" });
+        worn.mItems.push_back({ "misc_soulgem_common", 1, -1, -1, 12.5f, "mudcrab" });
+        const auto decodedWorn
+            = std::get<Protocol::InventoryState>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(worn))));
+        check(decodedWorn.mItems.size() == 2 && decodedWorn.mItems[0].mCharge == 17
+                && decodedWorn.mItems[1].mEnchantCharge == 12.5f && decodedWorn.mItems[1].mSoul == "mudcrab",
+            "item condition round trip");
+        Protocol::LockStates disarmed;
+        disarmed.mLocks.push_back({ { 5, 1 }, 40, 1, 1 });
+        const auto decodedDisarmed
+            = std::get<Protocol::LockStates>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(disarmed))));
+        check(decodedDisarmed.mLocks.size() == 1 && decodedDisarmed.mLocks[0].mDisarmed == 1, "disarmed trap round trip");
 
         Protocol::AccountInfo account;
         account.mCharacters = { "Alice", "Alys" };

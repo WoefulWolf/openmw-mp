@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <components/esm3/cellref.hpp>
@@ -208,7 +209,7 @@ namespace OMWServer
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
             std::set<std::uint64_t> mKnownSpawns; // runtime-created objects the client has
             unsigned mSnapshotsSinceItemScan = 0;
-            std::map<std::uint64_t, std::pair<int, bool>> mSentLocks; // where not the content's
+            std::map<std::uint64_t, std::tuple<int, bool, bool>> mSentLocks; // where it differs from the content
             const void* mLastCell = nullptr; // for noticing teleports
             osg::Vec3f mLastPosition;
             std::uint8_t mTeleports = 0;
@@ -291,11 +292,21 @@ namespace OMWServer
         std::vector<MWWorld::Ptr> foesOf(const MWWorld::Ptr& body) const;
         // Moved or rotated by scripts since last sent; sent a few times a second
         std::set<ESM::RefNum> mMovedObjects;
+        // Nearby clients launch the bolt only if the cast succeeded
+        struct CastEnded
+        {
+            ESM::RefNum mCaster;
+            osg::Vec3f mPosition;
+            ESM::RefId mWorldspace;
+            bool mSucceeded = false;
+        };
+        std::vector<CastEnded> mCastsEnded;
         // Nearest temple or shrine marker, or outside its town if wanted
         struct WakePlace
         {
             MWWorld::ConstPtr mMarker; // empty: wakes where it fell
             bool mOutside = false;
+            bool mHostileNear = false; // outside because someone at the marker would attack
             std::string mTown;
         };
         WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;

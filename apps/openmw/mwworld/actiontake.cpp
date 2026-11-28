@@ -9,6 +9,7 @@
 
 #include "class.hpp"
 #include "containerstore.hpp"
+#include "player.hpp"
 
 namespace MWWorld
 {
@@ -22,6 +23,8 @@ namespace MWWorld
         // When in GUI mode, we should use drag and drop
         if (actor == MWBase::Environment::get().getWorld()->getPlayerPtr())
         {
+            if (MWBase::Environment::get().getWorld()->getPlayer().interceptTake(getTarget()))
+                return;
             MWGui::GuiMode mode = MWBase::Environment::get().getWindowManager()->getMode();
             if (mode == MWGui::GM_Inventory || mode == MWGui::GM_Container)
             {

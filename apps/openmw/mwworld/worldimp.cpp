@@ -1047,6 +1047,31 @@ namespace MWWorld
         transformHook() = std::move(hook);
     }
 
+    namespace
+    {
+        std::function<void(const Ptr&, bool)>& castHook()
+        {
+            static std::function<void(const Ptr&, bool)> hook;
+            return hook;
+        }
+
+        std::function<bool(const Ptr&, const ESM::RefId&, ESM::RefNum)>& boltHook()
+        {
+            static std::function<bool(const Ptr&, const ESM::RefId&, ESM::RefNum)> hook;
+            return hook;
+        }
+    }
+
+    void World::setCastHook(std::function<void(const Ptr& caster, bool succeeded)> hook)
+    {
+        castHook() = std::move(hook);
+    }
+
+    void World::setBoltHook(std::function<bool(const Ptr& caster, const ESM::RefId& source, ESM::RefNum item)> hook)
+    {
+        boltHook() = std::move(hook);
+    }
+
     MWWorld::Ptr World::moveObject(
         const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics, bool keepActive)
     {
@@ -2973,7 +2998,8 @@ namespace MWWorld
             {
                 cast.playSpellCastingEffects(spell);
                 showTouched(spell->mEffects);
-                launchMagicBolt(spell->mId, actor, osg::Vec3f(0, 1, 0), ESM::RefNum(), std::nullopt);
+                if (!boltHook() || !boltHook()(actor, spell->mId, ESM::RefNum()))
+                    launchMagicBolt(spell->mId, actor, osg::Vec3f(0, 1, 0), ESM::RefNum(), std::nullopt);
                 return;
             }
             MWWorld::ContainerStore& inv = actor.getClass().getContainerStore(actor);
@@ -2987,8 +3013,9 @@ namespace MWWorld
             cast.playSpellCastingEffects(enchantment);
             showTouched(enchantment->mEffects);
             mWorldModel.registerPtr(item);
-            launchMagicBolt(item.getCellRef().getRefId(), actor, osg::Vec3f(0, 1, 0), item.getCellRef().getRefNum(),
-                std::nullopt);
+            if (!boltHook() || !boltHook()(actor, item.getCellRef().getRefId(), item.getCellRef().getRefNum()))
+                launchMagicBolt(item.getCellRef().getRefId(), actor, osg::Vec3f(0, 1, 0),
+                    item.getCellRef().getRefNum(), std::nullopt);
             return;
         }
 
@@ -3082,10 +3109,13 @@ namespace MWWorld
                     getActorVelocity(*mPhysics, boltTarget) };
         }
 
+        bool succeeded = false;
+        bool attempted = false;
         if (!selectedSpell.empty())
         {
             const ESM::Spell* spell = mStore.get<ESM::Spell>().find(selectedSpell);
-            cast.cast(spell);
+            succeeded = cast.cast(spell);
+            attempted = true;
         }
         else
         {
@@ -3093,9 +3123,12 @@ namespace MWWorld
             if (inv.getSelectedEnchantItem() != inv.end())
             {
                 const auto& itemPtr = *inv.getSelectedEnchantItem();
-                cast.cast(itemPtr);
+                succeeded = cast.cast(itemPtr);
+                attempted = true;
             }
         }
+        if (attempted && castHook())
+            castHook()(actor, succeeded);
     }
 
     void World::launchProjectile(MWWorld::Ptr& actor, MWWorld::Ptr& projectile, const osg::Vec3f& worldPos,

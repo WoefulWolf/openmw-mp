@@ -62,6 +62,7 @@ namespace MWWorld
 
         std::function<bool(const MWWorld::Ptr&)> mActivationInterceptor;
         std::function<bool(const MWWorld::Ptr&)> mUseInterceptor;
+        std::function<bool(const MWWorld::Ptr&)> mTakeInterceptor;
         std::function<void(const MWWorld::Ptr&)> mDropListener;
         std::function<bool()> mDeathInterceptor;
 
@@ -112,6 +113,12 @@ namespace MWWorld
             mUseInterceptor = std::move(interceptor);
         }
         bool interceptUse(const MWWorld::Ptr& item) const { return mUseInterceptor && mUseInterceptor(item); }
+        /// Multiplayer: true takes over taking an object (a book's Take button)
+        void setTakeInterceptor(std::function<bool(const MWWorld::Ptr& object)> interceptor)
+        {
+            mTakeInterceptor = std::move(interceptor);
+        }
+        bool interceptTake(const MWWorld::Ptr& object) const { return mTakeInterceptor && mTakeInterceptor(object); }
         /// Multiplayer: true takes over the end of death instead of the load game offer
         void setDeathInterceptor(std::function<bool()> interceptor) { mDeathInterceptor = std::move(interceptor); }
         bool interceptDeath() const { return mDeathInterceptor && mDeathInterceptor(); }

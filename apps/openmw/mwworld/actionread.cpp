@@ -24,11 +24,13 @@ namespace MWWorld
     void ActionRead::executeImp(const MWWorld::Ptr& actor)
     {
         const MWWorld::Ptr player = MWMechanics::getPlayer();
-        if (actor != player && getTarget().getContainerStore() != nullptr)
+        // A remote player's body reads for that player; its screen is elsewhere
+        const bool remote = actor != player && MWMechanics::isPlayerControlled(actor);
+        if (actor != player && !remote && getTarget().getContainerStore() != nullptr)
             return;
 
         // Ensure we're not in combat
-        if (MWMechanics::isPlayerInCombat()
+        if (!remote && MWMechanics::isPlayerInCombat()
             // Reading in combat is still allowed if the scroll/book is not in the player inventory yet
             // (since otherwise, there would be no way to pick it up)
             && getTarget().getContainerStore() == &player.getClass().getContainerStore(player))
@@ -39,18 +41,22 @@ namespace MWWorld
 
         LiveCellRef<ESM::Book>* ref = getTarget().get<ESM::Book>();
 
-        if (ref->mBase->mData.mIsScroll)
-            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Scroll, getTarget());
-        else
-            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Book, getTarget());
+        if (!remote)
+        {
+            if (ref->mBase->mData.mIsScroll)
+                MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Scroll, getTarget());
+            else
+                MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_Book, getTarget());
+        }
 
-        MWMechanics::NpcStats& npcStats = player.getClass().getNpcStats(player);
+        const MWWorld::Ptr reader = remote ? actor : player;
+        MWMechanics::NpcStats& npcStats = reader.getClass().getNpcStats(reader);
 
         // Skill gain from books
         const ESM::RefId& skill = ref->mBase->mData.mSkillId;
         if (!skill.empty() && !npcStats.hasBeenUsed(ref->mBase->mId))
         {
-            MWBase::Environment::get().getLuaManager()->skillLevelUp(player, skill, "book");
+            MWBase::Environment::get().getLuaManager()->skillLevelUp(reader, skill, "book");
 
             npcStats.flagAsUsed(ref->mBase->mId);
         }

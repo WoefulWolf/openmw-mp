@@ -57,7 +57,24 @@ namespace Multiplayer::Protocol
             RestMenu = 128,
             LevelUpReady = 129,
             SkillRaised = 130,
+            CastOutcome = 131,
         };
+
+        void writeItemState(Writer& w, const InventoryItem& item)
+        {
+            w.write(item.mCharge);
+            w.write(item.mEnchantCharge);
+            w.writeString(item.mSoul);
+        }
+
+        void readItemState(Reader& r, InventoryItem& item)
+        {
+            item.mCharge = r.read<std::int32_t>();
+            item.mEnchantCharge = r.read<float>();
+            item.mSoul = r.readString(maxRecordIdLength);
+            if (!std::isfinite(item.mEnchantCharge))
+                throw DecodeError("item charge out of range");
+        }
 
         void writeVec3(Writer& w, const Vec3& v)
         {
@@ -132,6 +149,7 @@ namespace Multiplayer::Protocol
                 w.write(static_cast<std::uint8_t>(Type::Activate));
                 w.write(m.mTarget.mIndex);
                 w.write(m.mTarget.mContentFile);
+                w.write(m.mTake);
             }
 
             void operator()(const TestConsole& m) const
@@ -300,6 +318,15 @@ namespace Multiplayer::Protocol
 
             void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
 
+            void operator()(const CastOutcome& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::CastOutcome));
+                w.write(m.mAttach);
+                writeRefNum(w, m.mObject);
+                w.write(m.mPlayerId);
+                w.write(m.mSucceeded);
+            }
+
             void operator()(const SkillRaised& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::SkillRaised));
@@ -332,6 +359,7 @@ namespace Multiplayer::Protocol
                     writeRefNum(w, lock.mRefNum);
                     w.write(lock.mLevel);
                     w.write(lock.mLocked);
+                    w.write(lock.mDisarmed);
                 }
             }
 
@@ -344,6 +372,7 @@ namespace Multiplayer::Protocol
                     writeRefNum(w, lock.mRefNum);
                     w.write(lock.mLevel);
                     w.write(lock.mLocked);
+                    w.write(lock.mDisarmed);
                 }
             }
 
@@ -444,6 +473,7 @@ namespace Multiplayer::Protocol
                     w.writeString(item.mRecord);
                     w.write(item.mCount);
                     w.write(item.mSlot);
+                    writeItemState(w, item);
                 }
             }
 
@@ -460,6 +490,7 @@ namespace Multiplayer::Protocol
                         w.writeString(v.mId);
                         w.write(v.mBase);
                         w.write(v.mIncreases);
+                        w.write(v.mDamage);
                     }
                 }
                 w.write(static_cast<std::uint16_t>(m.mSpells.size()));
@@ -565,6 +596,7 @@ namespace Multiplayer::Protocol
                 {
                     w.writeString(item.mRecord);
                     w.write(item.mCount);
+                    writeItemState(w, item);
                 }
             }
 
@@ -736,6 +768,7 @@ namespace Multiplayer::Protocol
                 Activate m;
                 m.mTarget.mIndex = r.read<std::uint32_t>();
                 m.mTarget.mContentFile = r.read<std::int32_t>();
+                m.mTake = r.read<std::uint8_t>();
                 result = m;
                 break;
             }
@@ -903,6 +936,16 @@ namespace Multiplayer::Protocol
             case Type::LevelUpReady:
                 result = LevelUpReady{};
                 break;
+            case Type::CastOutcome:
+            {
+                CastOutcome m;
+                m.mAttach = r.read<std::uint8_t>();
+                m.mObject = readRefNum(r);
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mSucceeded = r.read<std::uint8_t>();
+                result = std::move(m);
+                break;
+            }
             case Type::SkillRaised:
             {
                 SkillRaised m;
@@ -964,6 +1007,7 @@ namespace Multiplayer::Protocol
                     lock.mRefNum = readRefNum(r);
                     lock.mLevel = r.read<std::int32_t>();
                     lock.mLocked = r.read<std::uint8_t>();
+                    lock.mDisarmed = r.read<std::uint8_t>();
                     m.mLocks.push_back(lock);
                 }
                 result = std::move(m);
@@ -985,6 +1029,7 @@ namespace Multiplayer::Protocol
                     lock.mRefNum = readRefNum(r);
                     lock.mLevel = r.read<std::int32_t>();
                     lock.mLocked = r.read<std::uint8_t>();
+                    lock.mDisarmed = r.read<std::uint8_t>();
                     m.mLocks.push_back(lock);
                 }
                 result = std::move(m);
@@ -1095,6 +1140,7 @@ namespace Multiplayer::Protocol
                     item.mRecord = r.readString(maxRecordIdLength);
                     item.mCount = r.read<std::int32_t>();
                     item.mSlot = r.read<std::int8_t>();
+                    readItemState(r, item);
                     if (item.mCount <= 0 || item.mSlot < -1 || item.mSlot > 31)
                         throw DecodeError("inventory item out of range");
                 }
@@ -1114,6 +1160,9 @@ namespace Multiplayer::Protocol
                         v.mId = r.readString(maxRecordIdLength);
                         v.mBase = r.read<float>();
                         v.mIncreases = r.read<std::int32_t>();
+                        v.mDamage = r.read<float>();
+                        if (!std::isfinite(v.mDamage))
+                            throw DecodeError("stat damage out of range");
                     }
                 }
                 m.mSpells.resize(r.readCount(maxSpells));
@@ -1233,6 +1282,7 @@ namespace Multiplayer::Protocol
                 {
                     item.mRecord = r.readString(maxRecordIdLength);
                     item.mCount = r.read<std::int32_t>();
+                    readItemState(r, item);
                     if (item.mCount <= 0)
                         throw DecodeError("container item out of range");
                 }

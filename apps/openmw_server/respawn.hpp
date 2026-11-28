@@ -119,6 +119,7 @@ namespace OMWServer
         int minutes(const MWWorld::Ptr& ptr, Kind kind) const;
         bool mayComeBackInFront(const MWWorld::Ptr& ptr, Kind kind) const;
         bool lockFree(const MWWorld::Ptr& ptr) const;
+        void relock(const MWWorld::Ptr& ptr, const ESM::RefNum& refNum) const; // the content's lock and trap
         bool reviveInScene(const MWWorld::Ptr& ptr) const;
         void reviveLoading(const MWWorld::Ptr& ptr) const;
         void restoreContainer(const MWWorld::Ptr& ptr) const;

@@ -202,7 +202,10 @@ namespace OMWServer
                 if ((kinds & Kind_Item) == 0 && ref.getCount(false) == 0 && cls.isItem(ptr)
                     && mLoot.contentCount(ref.getRefNum()) > 0)
                     changed.emplace_back(ptr, Kind_Item);
-                if ((kinds & Kind_Lock) == 0 && mLoot.contentLock(ref.getRefNum()).second && !ref.isLocked())
+                // Lock and trap come back together
+                if ((kinds & Kind_Lock) == 0
+                    && ((mLoot.contentLock(ref.getRefNum()).second && !ref.isLocked())
+                        || (!mLoot.contentTrap(ref.getRefNum()).empty() && ref.getTrap().empty())))
                     changed.emplace_back(ptr, Kind_Lock);
                 return true;
             },
@@ -222,6 +225,16 @@ namespace OMWServer
         }
         else if (ptr.getType() == ESM::Container::sRecordId)
             stamp(ptr, Kind_Container, now);
+    }
+
+    void Respawns::relock(const MWWorld::Ptr& ptr, const ESM::RefNum& refNum) const
+    {
+        const std::pair<int, bool> lock = mLoot.contentLock(refNum);
+        if (lock.second)
+            ptr.getCellRef().lock(lock.first);
+        const ESM::RefId trap = mLoot.contentTrap(refNum);
+        if (!trap.empty())
+            ptr.getCellRef().setTrap(trap);
     }
 
     bool Respawns::lockFree(const MWWorld::Ptr& ptr) const
@@ -394,7 +407,7 @@ namespace OMWServer
             if ((pending.mKinds & Kind_Lock) != 0)
             {
                 if (lockFree(ptr))
-                    ptr.getCellRef().lock(mLoot.contentLock(refNum).first);
+                    relock(ptr, refNum);
                 else
                     waiting |= Kind_Lock;
             }
@@ -487,7 +500,7 @@ namespace OMWServer
             if ((pending.mKinds & Kind_Lock) != 0)
             {
                 if (lockFree(ptr))
-                    ptr.getCellRef().lock(mLoot.contentLock(refNum).first);
+                    relock(ptr, refNum);
                 else
                     waiting |= Kind_Lock;
             }

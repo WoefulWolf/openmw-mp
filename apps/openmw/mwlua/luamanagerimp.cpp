@@ -421,6 +421,9 @@ namespace MWLua
         for (DelayedAction& action : mActionQueue)
             action.apply();
         mActionQueue.clear();
+        for (DelayedAction& action : mTeleportActorActions)
+            action.apply();
+        mTeleportActorActions.clear();
 
         if (mTeleportPlayerAction)
             mTeleportPlayerAction->apply();
@@ -430,6 +433,7 @@ namespace MWLua
     void LuaManager::clear()
     {
         mActionQueue.clear();
+        mTeleportActorActions.clear();
         mTeleportPlayerAction.reset();
         LuaUi::clearGameInterface();
         for (const std::string& name : mUiResourceManager.gameCursorNames())
@@ -1086,6 +1090,13 @@ namespace MWLua
         if (mApplyingDelayedActions)
             throw std::runtime_error("DelayedAction is not allowed to create another DelayedAction");
         mActionQueue.emplace_back(&mLua, std::move(action), name);
+    }
+
+    void LuaManager::addTeleportActorAction(std::function<void()> action, std::string_view name)
+    {
+        if (mApplyingDelayedActions)
+            throw std::runtime_error("DelayedAction is not allowed to create another DelayedAction");
+        mTeleportActorActions.emplace_back(&mLua, std::move(action), name);
     }
 
     void LuaManager::addTeleportPlayerAction(std::function<void()> action)

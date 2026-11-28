@@ -41,6 +41,16 @@ namespace MWLua
             return anim;
         }
 
+        // Null for a remote player's body that changed cell and has no animation yet
+        MWRender::Animation* getVfxAnimation(const Object& object)
+        {
+            const MWWorld::Ptr& ptr = getMutablePtrOrThrow(object);
+            auto world = MWBase::Environment::get().getWorld();
+            if (world->getAnimation(ptr) == nullptr && world->isRemotePlayer(ptr))
+                return nullptr;
+            return getMutableAnimationOrThrow(object);
+        }
+
         const MWRender::Animation* getConstAnimationOrThrow(const Object& object)
         {
             auto world = MWBase::Environment::get().getWorld();
@@ -270,8 +280,9 @@ namespace MWLua
                         particleTexture = options->get_or<std::string>("particleTextureOverride", ""),
                         useAmbientLight = options->get_or("useAmbientLight", true),
                         autoTransform = options->get_or("autoTransform", true), transform] {
-                        MWRender::Animation* anim = getMutableAnimationOrThrow(object);
-
+                        MWRender::Animation* anim = getVfxAnimation(object);
+                        if (anim == nullptr)
+                            return;
                         anim->addEffect(model, effectId, loop, boneName, particleTexture, useAmbientLight,
                             autoTransform, transform);
                     },
@@ -281,8 +292,9 @@ namespace MWLua
             {
                 context.mLuaManager->addAction(
                     [object = Object(object), model = std::string(model)] {
-                        MWRender::Animation* anim = getMutableAnimationOrThrow(object);
-                        anim->addEffect(model, "");
+                        MWRender::Animation* anim = getVfxAnimation(object);
+                        if (anim != nullptr)
+                            anim->addEffect(model, "");
                     },
                     "addVfxAction");
             }

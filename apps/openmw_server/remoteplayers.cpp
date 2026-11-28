@@ -18,6 +18,8 @@
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/manualref.hpp"
@@ -104,6 +106,7 @@ namespace OMWServer
         MWWorld::ManualRef ref(store, created->mId);
         const MWWorld::Ptr placed = world.placeObject(ref.getPtr(), &cell, body.mSpawnPosition);
         world.addRemotePlayer(placed);
+        placed.getClass().getCreatureStats(placed).recalculateMagicka(); // as a player's, now it is one
         body.mRefNum = placed.getCellRef().getRefNum();
         body.mRecord.reset();
         Log(Debug::Info) << "Remote player " << body.mName << " placed in " << cell.getCell()->getId();

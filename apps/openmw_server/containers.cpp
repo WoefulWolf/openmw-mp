@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <components/esm3/loadcont.hpp>
+#include <components/esm3/loadligh.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/world.hpp"
@@ -38,9 +39,23 @@ namespace OMWServer::Containers
         store.resolve();
         std::vector<Multiplayer::Protocol::InventoryItem> items;
         for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
-            items.push_back(Multiplayer::Protocol::InventoryItem{
-                it->getCellRef().getRefId().serializeText(), it->getCellRef().getCount(), -1 });
+            items.push_back(itemOf(*it));
         return items;
+    }
+
+    Multiplayer::Protocol::InventoryItem itemOf(const MWWorld::Ptr& item, int slot)
+    {
+        const MWWorld::CellRef& ref = item.getCellRef();
+        Multiplayer::Protocol::InventoryItem state;
+        state.mRecord = ref.getRefId().serializeText();
+        state.mCount = ref.getCount();
+        state.mSlot = static_cast<std::int8_t>(slot);
+        if (item.getClass().hasItemHealth(item)) // condition or tool uses; a light's charge is its burn time
+            state.mCharge = ref.getCharge();
+        state.mEnchantCharge = ref.getEnchantmentCharge();
+        if (!ref.getSoul().empty())
+            state.mSoul = ref.getSoul().serializeText();
+        return state;
     }
 
     int moveItems(MWWorld::ContainerStore& from, MWWorld::ContainerStore& to, const ESM::RefId& record, int count,

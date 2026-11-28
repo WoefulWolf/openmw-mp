@@ -376,6 +376,15 @@ int main(int argc, char** argv)
                 else if (const auto* raised = std::get_if<Protocol::SkillRaised>(&message))
                     std::printf("%s: SKILL %s rises to %d%s\n", name.c_str(), raised->mSkill.c_str(), raised->mLevel,
                         raised->mLevelUp ? " (may level up)" : "");
+                else if (const auto* outcome = std::get_if<Protocol::CastOutcome>(&message))
+                {
+                    if (outcome->mAttach == 2)
+                        std::printf("%s: CAST OUTCOME player %u %s\n", name.c_str(), outcome->mPlayerId,
+                            outcome->mSucceeded ? "works" : "fails");
+                    else
+                        std::printf("%s: CAST OUTCOME actor %u:%d %s\n", name.c_str(), outcome->mObject.mIndex,
+                            outcome->mObject.mContentFile, outcome->mSucceeded ? "works" : "fails");
+                }
                 else if (std::get_if<Protocol::LevelUpReady>(&message))
                     std::printf("%s: LEVEL UP READY\n", name.c_str());
                 else if (const auto* moves = std::get_if<Protocol::ObjectMoves>(&message))
@@ -413,7 +422,7 @@ int main(int argc, char** argv)
                     std::string list;
                     for (const Protocol::PhaseState::Lock& lock : locks->mLocks)
                         list += " " + std::to_string(lock.mRefNum.mIndex) + "=" + std::to_string(lock.mLevel)
-                            + (lock.mLocked ? " locked," : " unlocked,");
+                            + (lock.mLocked ? " locked" : " unlocked") + (lock.mDisarmed ? " disarmed," : ",");
                     std::printf("%s: LOCKS%s\n", name.c_str(), list.c_str());
                 }
                 else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
@@ -634,7 +643,9 @@ int main(int argc, char** argv)
                         equipped += item.mSlot >= 0 ? 1 : 0;
                     std::string contents;
                     for (const Protocol::InventoryItem& item : inv->mItems)
-                        contents += (contents.empty() ? "" : ", ") + item.mRecord + " x" + std::to_string(item.mCount);
+                        contents += (contents.empty() ? "" : ", ") + item.mRecord + " x" + std::to_string(item.mCount)
+                            + (item.mCharge != -1 ? " [" + std::to_string(item.mCharge) + "]" : std::string())
+                            + (item.mSoul.empty() ? std::string() : " {" + item.mSoul + "}");
                     std::printf("%s: inventory has %zu stacks, %zu equipped: %s\n", name.c_str(), inv->mItems.size(),
                         equipped, contents.c_str());
                     inventoryStacks = inv->mItems.size();
@@ -688,6 +699,14 @@ int main(int argc, char** argv)
                             longBlade = v.mBase;
                     std::printf("%s: character level %d, class %s, %zu attributes, %zu skills, long blade %.0f\n",
                         name.c_str(), c->mLevel, c->mClass.c_str(), c->mAttributes.size(), c->mSkills.size(), longBlade);
+                    std::string damaged;
+                    for (const auto* list : { &c->mAttributes, &c->mSkills })
+                        for (const Protocol::StatValue& v : *list)
+                            if (v.mDamage > 0)
+                                damaged += " " + v.mId + " " + std::to_string(static_cast<int>(v.mBase)) + "-"
+                                    + std::to_string(static_cast<int>(v.mDamage));
+                    if (!damaged.empty())
+                        std::printf("%s: DAMAGED%s\n", name.c_str(), damaged.c_str());
                     std::string spells;
                     for (const std::string& spell : c->mSpells)
                         spells += " " + spell;
@@ -1021,6 +1040,50 @@ int main(int argc, char** argv)
                 select.mSpell = ESMRefText(step.substr(7));
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(select)), Net::Delivery::Reliable);
             }
+            else if (step == "talk" || step.rfind("talk-nearest ", 0) == 0)
+            {
+                // Nearest living actor in view, or of those listed (talk-nearest 1,2,3 as indices)
+                std::set<std::uint32_t> among;
+                if (step != "talk")
+                {
+                    std::stringstream list(step.substr(13));
+                    for (std::string index; std::getline(list, index, ',');)
+                        if (!index.empty())
+                            among.insert(static_cast<std::uint32_t>(std::stoul(index)));
+                }
+                const Protocol::ActorState* nearest = nullptr;
+                float best = 1e9f;
+                for (const Protocol::ActorState& a : last.mActors)
+                {
+                    const float d = std::hypot(a.mPosition.mX - last.mPosition.mX, a.mPosition.mY - last.mPosition.mY);
+                    if ((a.mFlags & Protocol::ActorState::sDead) == 0 && d < best
+                        && (among.empty() || among.contains(a.mRefNum.mIndex)))
+                    {
+                        best = d;
+                        nearest = &a;
+                    }
+                }
+                if (nearest != nullptr && !among.empty() && best > 100.f)
+                {
+                    // Out of reach: first stand beside it (needs --test-console)
+                    const float dx = last.mPosition.mX - nearest->mPosition.mX;
+                    const float dy = last.mPosition.mY - nearest->mPosition.mY;
+                    const float scale = 70.f / std::max(1.f, std::hypot(dx, dy));
+                    char line[160];
+                    std::snprintf(line, sizeof(line), "Player->Position %.0f %.0f %.0f 0",
+                        nearest->mPosition.mX + dx * scale, nearest->mPosition.mY + dy * scale,
+                        nearest->mPosition.mZ + 20.f);
+                    endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ line })),
+                        Net::Delivery::Reliable);
+                    best = 70.f;
+                }
+                if (nearest != nullptr)
+                {
+                    std::printf("%s: talks to %u, %.0f units away\n", name.c_str(), nearest->mRefNum.mIndex, best);
+                    endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Talk{ nearest->mRefNum })),
+                        Net::Delivery::Reliable);
+                }
+            }
             else if (step.rfind("pick ", 0) == 0)
             {
                 // Face it, then one swing of the held lockpick or probe
@@ -1037,8 +1100,13 @@ int main(int argc, char** argv)
                 const std::size_t space2 = rest.find(' ');
                 const Protocol::RefNum object = objectOf(rest.substr(0, space2));
                 const std::string record = space2 == std::string::npos ? std::string() : rest.substr(space2 + 1);
-                if (verb == "use")
-                    endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Activate{ object })),
+                if (verb == "use" || verb == "pickup") // pickup: a book's or scroll's Take button
+                    endpoint->send(connection,
+                        Protocol::encode(Protocol::ClientMessage(
+                            Protocol::Activate{ object, static_cast<std::uint8_t>(verb == "pickup" ? 1 : 0) })),
+                        Net::Delivery::Reliable);
+                else if (verb == "talk")
+                    endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Talk{ object })),
                         Net::Delivery::Reliable);
                 else if (verb == "take" || verb == "put")
                     endpoint->send(connection,

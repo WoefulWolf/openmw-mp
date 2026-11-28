@@ -32,6 +32,9 @@ namespace OMWServer::Containers
     /// Resolves levelled lists on first look, like the engine
     std::vector<Multiplayer::Protocol::InventoryItem> contentsOf(const MWWorld::Ptr& container);
 
+    /// As clients see it; wear (condition, charge, soul) keeps stacks apart
+    Multiplayer::Protocol::InventoryItem itemOf(const MWWorld::Ptr& item, int slot = -1);
+
     /// Moves up to count items, keeping each stack's state. Returns how many moved.
     /// allowAutoEquip: NPCs and corpses put on given clothing or armour, like the container window
     int moveItems(MWWorld::ContainerStore& from, MWWorld::ContainerStore& to, const ESM::RefId& record, int count,

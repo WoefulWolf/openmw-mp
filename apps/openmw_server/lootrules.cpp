@@ -97,6 +97,7 @@ namespace OMWServer
         mUnique.clear();
         mQuest.clear();
         mContentLocks.clear();
+        mContentTraps.clear();
         mContentCounts.clear();
         mQuestActors.clear();
         mJournalScripts.clear();
@@ -133,6 +134,7 @@ namespace OMWServer
                         {
                             placed.erase(ref.mRefNum);
                             mContentLocks.erase(ref.mRefNum);
+                            mContentTraps.erase(ref.mRefNum);
                             continue;
                         }
                         placed[ref.mRefNum] = Placed{ ref.mRefID, std::max(1, ref.mCount) };
@@ -142,6 +144,10 @@ namespace OMWServer
                             mContentLocks[ref.mRefNum] = { ref.mLockLevel, ref.mIsLocked };
                         else
                             mContentLocks.erase(ref.mRefNum);
+                        if (!ref.mTrap.empty())
+                            mContentTraps[ref.mRefNum] = ref.mTrap;
+                        else
+                            mContentTraps.erase(ref.mRefNum);
                     }
                 }
                 catch (const std::exception& e)
@@ -287,6 +293,12 @@ namespace OMWServer
     {
         const auto found = mContentLocks.find(refNum);
         return found == mContentLocks.end() ? std::pair<int, bool>{ 0, false } : found->second;
+    }
+
+    ESM::RefId LootRules::contentTrap(const ESM::RefNum& refNum) const
+    {
+        const auto found = mContentTraps.find(refNum);
+        return found == mContentTraps.end() ? ESM::RefId() : found->second;
     }
 
     bool LootRules::isSource(const ESM::RefId& item, const ESM::RefNum& object) const

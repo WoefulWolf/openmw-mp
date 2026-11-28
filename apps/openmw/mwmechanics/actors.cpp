@@ -875,6 +875,23 @@ namespace MWMechanics
                             actorKilled = true;
                             break;
                         }
+                        // A remote player's or its follower's spell: that player killed it
+                        MWWorld::Ptr remoteLeader;
+                        for (const MWWorld::Ptr& remote : MWBase::Environment::get().getWorld()->getRemotePlayers())
+                        {
+                            std::set<MWWorld::Ptr> siding;
+                            if (remote != caster)
+                                getActorsSidingWith(remote, siding);
+                            if (remote == caster || siding.contains(caster))
+                                remoteLeader = remote;
+                        }
+                        if (!remoteLeader.isEmpty())
+                        {
+                            creatureStats.setKiller(remoteLeader.getCellRef().getRefNum());
+                            MWBase::Environment::get().getMechanicsManager()->actorKilled(creature, caster);
+                            actorKilled = true;
+                            break;
+                        }
                     }
                 }
 

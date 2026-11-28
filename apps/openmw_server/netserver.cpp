@@ -283,8 +283,7 @@ namespace OMWServer
             {
                 const MWWorld::Ptr item = *it;
                 const auto slot = slots.find(item.mRef);
-                items.push_back(Protocol::InventoryItem{ item.getCellRef().getRefId().serializeText(),
-                    item.getCellRef().getCount(), static_cast<std::int8_t>(slot == slots.end() ? -1 : slot->second) });
+                items.push_back(Containers::itemOf(item, slot == slots.end() ? -1 : slot->second));
             }
             return items;
         }
@@ -316,9 +315,11 @@ namespace OMWServer
             character.mClass = actor.get<ESM::NPC>()->mBase->mClass.serializeText();
             for (const ESM::Attribute& attribute : store.get<ESM::Attribute>())
                 character.mAttributes.push_back({ attribute.mId.serializeText(),
-                    stats.getAttribute(attribute.mId).getBase(), stats.getSkillIncreasesForAttribute(attribute.mId) });
+                    stats.getAttribute(attribute.mId).getBase(), stats.getSkillIncreasesForAttribute(attribute.mId),
+                    stats.getAttribute(attribute.mId).getDamage() });
             for (const ESM::Skill& skill : store.get<ESM::Skill>())
-                character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase() });
+                character.mSkills.push_back({ skill.mId.serializeText(), stats.getSkill(skill.mId).getBase(), 0,
+                    stats.getSkill(skill.mId).getDamage() });
             for (const ESM::Spell* spell : stats.getSpells())
                 character.mSpells.push_back(spell->mId.serializeText());
             character.mBounty = stats.getBounty();
@@ -331,7 +332,8 @@ namespace OMWServer
             const auto same = [](const std::vector<Protocol::StatValue>& x, const std::vector<Protocol::StatValue>& y) {
                 return std::equal(x.begin(), x.end(), y.begin(), y.end(),
                     [](const Protocol::StatValue& l, const Protocol::StatValue& r) {
-                        return l.mId == r.mId && l.mBase == r.mBase && l.mIncreases == r.mIncreases;
+                        return l.mId == r.mId && l.mBase == r.mBase && l.mIncreases == r.mIncreases
+                            && l.mDamage == r.mDamage;
                     });
             };
             return a.mLevel == b.mLevel && a.mClass == b.mClass && same(a.mAttributes, b.mAttributes)
@@ -343,7 +345,8 @@ namespace OMWServer
         {
             return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                 [](const Protocol::InventoryItem& x, const Protocol::InventoryItem& y) {
-                    return x.mRecord == y.mRecord && x.mCount == y.mCount && x.mSlot == y.mSlot;
+                    return x.mRecord == y.mRecord && x.mCount == y.mCount && x.mSlot == y.mSlot
+                        && x.mCharge == y.mCharge && x.mEnchantCharge == y.mEnchantCharge && x.mSoul == y.mSoul;
                 });
         }
 
@@ -415,6 +418,7 @@ namespace OMWServer
         MWMechanics::Actors::setNoticeGate({});
         MWWorld::CellStore::setRespawnHook({});
         MWWorld::World::setTransformHook({});
+        MWWorld::World::setCastHook({});
         MWMechanics::setToolHooks({}, {});
         MWMechanics::setActorMessageHook({});
         MWLua::LuaManager::setPlayerBodies({}, {});
@@ -594,6 +598,16 @@ namespace OMWServer
                 if (ptr.isInCell() && !ptr.getClass().isActor() && ptr.getType() != ESM::Door::sRecordId
                     && ptr.getCellRef().getRefNum().isSet())
                     mMovedObjects.insert(ptr.getCellRef().getRefNum());
+            });
+            // Clients show no bolt for a failed cast
+            MWWorld::World::setCastHook([this](const MWWorld::Ptr& caster, bool succeeded) {
+                if (!caster.isInCell() || !caster.getCellRef().getRefNum().isSet())
+                    return;
+                mCastsEnded.push_back(CastEnded{ caster.getCellRef().getRefNum(),
+                    caster.getRefData().getPosition().asVec3(), caster.getCell()->getCell()->getWorldSpace(),
+                    succeeded });
+                if (const Player* player = playerWithBody(caster))
+                    Log(Debug::Info) << "Cast: " << player->mName << "'s cast " << (succeeded ? "works" : "fails");
             });
             MWMechanics::Actors::setNoticeGate([this](const MWWorld::Ptr& actor) {
                 if (mReturning.empty() || !actor.getCellRef().getRefNum().isSet())
@@ -1402,6 +1416,8 @@ namespace OMWServer
                 // Restore the savegame state
                 body.getClass().readAdditionalState(body, *player.mRestoreState);
                 player.mRestoreState.reset();
+                // Older saves carry an NPC's magicka
+                body.getClass().getCreatureStats(body).recalculateMagicka();
                 MWWorld::InventoryStore& inventory = body.getClass().getInventoryStore(body);
                 for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
                 {
@@ -1556,18 +1572,20 @@ namespace OMWServer
             }
             return;
         }
-        Log(Debug::Info) << "Network: " << player.mName << " activates " << target.getCellRef().getRefId();
+        const bool book = target.getType() == ESM::Book::sRecordId;
+        Log(Debug::Info) << "Network: " << player.mName << (book ? (activate.mTake ? " takes " : " reads ") : " activates ")
+                         << target.getCellRef().getRefId();
         player.mTouchedCells.insert(target.getCell());
         if (door && target.getCellRef().getTeleport())
             player.mDoorTeleport = Player::DoorTeleport{ target.getCellRef().getDestCell(),
                 target.getCellRef().getDoorDest().asVec3(), 30 };
         mActivations[refKey(target.getCellRef().getRefNum())] = { player.mId, 60 };
-        if (target.getType() == ESM::Book::sRecordId)
+        if (book && activate.mTake)
         {
-            // Reading needs a screen: take it instead
+            // The Take button in the book or scroll window
             MWWorld::ActionTake(target).execute(body);
         }
-        else
+        else // read: skill books raise skills, the book's script runs
             MWBase::Environment::get().getLuaManager()->objectActivated(target, body);
         if (!door && !activator)
             mPendingRemovals.push_back(PendingRemoval{ target.getCellRef().getRefNum(), 30, target.getCell(), player.mId });
@@ -1845,6 +1863,18 @@ namespace OMWServer
         const MWWorld::Ptr speaker = speakerFor(player, refNum, 1.f);
         if (speaker.isEmpty() || !player.mStory)
         {
+            const MWWorld::Ptr wanted = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+            if (!wanted.isEmpty() && !body.isEmpty() && wanted.isInCell())
+                Log(Debug::Info) << "Network: " << player.mName << " cannot talk to " << wanted.getCellRef().getRefId()
+                                 << " ("
+                                 << static_cast<int>((wanted.getRefData().getPosition().asVec3()
+                                                         - body.getRefData().getPosition().asVec3())
+                                                         .length())
+                                 << " units away"
+                                 << (wanted.getClass().isActor() && wanted.getClass().getCreatureStats(wanted).isDead()
+                                            ? ", dead"
+                                            : "")
+                                 << (visibleFor(player, wanted) ? "" : ", not in this character's world") << ")";
             send(connection, Protocol::DialogueReply{ talk.mActor, Protocol::DialogueReply::sRefused }, Net::Delivery::Reliable);
             return;
         }
@@ -1852,6 +1882,8 @@ namespace OMWServer
         // As vanilla: nobody talks while fighting
         if (speaker.getClass().getCreatureStats(speaker).getAiSequence().isInCombat())
         {
+            Log(Debug::Info) << "Network: " << player.mName << " cannot talk to " << speaker.getCellRef().getRefId()
+                             << " (fighting)";
             Protocol::DialogueReply refused{ talk.mActor, Protocol::DialogueReply::sRefused };
             refused.mResponses.push_back({ "", "#{sActorInCombat}" });
             send(connection, refused, Net::Delivery::Reliable);
@@ -3018,7 +3050,11 @@ namespace OMWServer
     void NetServer::sendPresentation(const std::vector<Presentation::Sound>& sounds,
         const std::vector<Presentation::Effect>& effects, const std::vector<Presentation::ObjectEffect>& objectEffects)
     {
-        if (!mEndpoint || (sounds.empty() && effects.empty() && objectEffects.empty()))
+        if (!mEndpoint)
+            return;
+        std::vector<CastEnded> castsEnded = std::move(mCastsEnded);
+        mCastsEnded.clear();
+        if (sounds.empty() && effects.empty() && objectEffects.empty() && castsEnded.empty())
             return;
         // So a sound on a body follows that player
         std::map<std::uint64_t, std::uint32_t> bodies;
@@ -3068,6 +3104,19 @@ namespace OMWServer
                 }
             }
             toEveryoneNear(sound.mPosition, sound.mWorldspace, message);
+        }
+        for (const CastEnded& ended : castsEnded)
+        {
+            Protocol::CastOutcome message;
+            if (const auto player = bodies.find(key(ended.mCaster)); player != bodies.end())
+            {
+                message.mAttach = 2;
+                message.mPlayerId = player->second;
+            }
+            else
+                message.mObject = toWireRefNum(ended.mCaster);
+            message.mSucceeded = ended.mSucceeded ? 1 : 0;
+            toEveryoneNear(ended.mPosition, ended.mWorldspace, message);
         }
         for (const Presentation::ObjectEffect& effect : objectEffects)
         {
@@ -4008,8 +4057,18 @@ namespace OMWServer
                                             .find("iCrimeThreshold")
                                             ->mValue.getInteger();
         const MWWorld::ConstPtr& best = wake.mMarker;
-        if (!best.isEmpty() && body.getClass().getNpcStats(body).getBounty() >= wantedBounty
-            && best.mCell->isExterior() && best.mCell->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId)
+        if (best.isEmpty() || !best.mCell->isExterior()
+            || best.mCell->getCell()->getWorldSpace() != ESM::Cell::sDefaultWorldspaceId)
+            return wake;
+        // Nor in reach of anyone who'd attack it there, like crime witnesses: it would die again
+        if (body.getClass().getNpcStats(body).getBounty() < wantedBounty)
+        {
+            const osg::Vec3f at = best.getRefData().getPosition().asVec3();
+            for (const auto& [where, reach] : activeHostiles())
+                if ((where - osg::Vec2f(at.x(), at.y())).length() < reach - respawnHostileMargin)
+                    wake.mHostileNear = true;
+        }
+        if (body.getClass().getNpcStats(body).getBounty() >= wantedBounty || wake.mHostileNear)
         {
             const ESM::Cell* town = MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(
                 best.mCell->getCell()->getGridX(), best.mCell->getCell()->getGridY());
@@ -4061,7 +4120,10 @@ namespace OMWServer
                                  << (foes.empty() ? std::string() : "; fighting them: " + foes);
                 // Decided as the respawn below decides it
                 const WakePlace wake = wakePlace(player, body);
-                player.mNotices.push_back(wake.mOutside
+                player.mNotices.push_back(wake.mHostileNear
+                        ? "You have died. Those who would attack you are near the nearest temple or shrine; you will "
+                          "wake in the wilds outside " + wake.mTown + "."
+                        : wake.mOutside
                         ? "You have died. With a price on your head, you will wake in the wilds outside " + wake.mTown
                             + "."
                         : wake.mMarker.isEmpty() ? std::string("You have died. You will wake where you fell.")
@@ -4127,7 +4189,7 @@ namespace OMWServer
                 }
                 const ESM::RefId cell = cellAt(*spot);
                 MWWorld::ActionTeleport(cell, *spot, false).execute(body);
-                Log(Debug::Info) << "Crime: " << player.mName << " is wanted; respawned outside " << town << " at ("
+                Log(Debug::Info) << "Crime: " << player.mName << " respawned outside " << town << " at ("
                                  << static_cast<int>(spot->pos[0]) << ", " << static_cast<int>(spot->pos[1]) << ", "
                                  << static_cast<int>(spot->pos[2]) << ") in " << cell << ", "
                                  << static_cast<int>(nearestGuard) << " units from the nearest guard"
@@ -4143,7 +4205,9 @@ namespace OMWServer
                     wake.mTown, now };
                 MWWorld::ActionTeleport(best.mCell->getCell()->getId(), best.getRefData().getPosition(), false)
                     .execute(body);
-                Log(Debug::Info) << "Crime: " << player.mName << " died wanted (bounty "
+                Log(Debug::Info) << "Crime: " << player.mName
+                                 << (wake.mHostileNear ? " died with hostiles in reach of the marker (bounty "
+                                                       : " died wanted (bounty ")
                                  << body.getClass().getNpcStats(body).getBounty() << "); comes back outside "
                                  << wake.mTown;
                 continue;
@@ -4694,15 +4758,20 @@ namespace OMWServer
                     if (own != player.mStory->locks().end())
                         lock = { own->second.mLevel, own->second.mLocked };
                 }
+                // Disarmed or sprung traps are gone for everyone, like picked locks
+                const bool disarmed = ptr.getCellRef().getTrap().empty() && !mLoot.contentTrap(refNum).empty();
+                const std::tuple<int, bool, bool> state{ lock.first, lock.second, disarmed };
                 const std::uint64_t key = refKey(refNum);
                 const auto sent = player.mSentLocks.find(key);
-                const std::pair<int, bool> told
-                    = sent != player.mSentLocks.end() ? sent->second : mLoot.contentLock(refNum);
-                if (told == lock || lockChanges.mLocks.size() >= Protocol::maxPhaseObjects)
+                const std::pair<int, bool> content = mLoot.contentLock(refNum);
+                const std::tuple<int, bool, bool> told = sent != player.mSentLocks.end()
+                    ? sent->second
+                    : std::tuple<int, bool, bool>{ content.first, content.second, false };
+                if (told == state || lockChanges.mLocks.size() >= Protocol::maxPhaseObjects)
                     return;
-                player.mSentLocks[key] = lock;
-                lockChanges.mLocks.push_back(Protocol::PhaseState::Lock{
-                    toWireRefNum(refNum), lock.first, static_cast<std::uint8_t>(lock.second ? 1 : 0) });
+                player.mSentLocks[key] = state;
+                lockChanges.mLocks.push_back(Protocol::PhaseState::Lock{ toWireRefNum(refNum), lock.first,
+                    static_cast<std::uint8_t>(lock.second ? 1 : 0), static_cast<std::uint8_t>(disarmed ? 1 : 0) });
             };
             std::set<const void*> inViewNow;
             Protocol::ObjectMoves objectMoves;

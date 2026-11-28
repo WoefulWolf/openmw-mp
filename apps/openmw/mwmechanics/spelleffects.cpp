@@ -17,6 +17,8 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwlua/luamanagerimp.hpp"
+
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aifollow.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -474,12 +476,28 @@ namespace MWMechanics
             else if (effect.mEffectId == ESM::MagicEffect::AlmsiviIntervention
                 || effect.mEffectId == ESM::MagicEffect::DivineIntervention)
             {
-                if (target != getPlayer())
+                if (!isPlayerControlled(target))
                     return ESM::ActiveEffect::Flag_Invalid;
                 else if (world->isTeleportingEnabled())
                 {
                     std::string_view marker
                         = (effect.mEffectId == ESM::MagicEffect::DivineIntervention) ? "divinemarker" : "templemarker";
+                    if (target != getPlayer())
+                    {
+                        // Becomes another Ptr, so it moves after the actors update
+                        MWBase::Environment::get().getWorldModel()->registerPtr(target);
+                        const ESM::RefNum body = target.getCellRef().getRefNum();
+                        static_cast<MWLua::LuaManager&>(*MWBase::Environment::get().getLuaManager())
+                            .addTeleportActorAction(
+                                [body, marker = std::string(marker)] {
+                                    const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(body);
+                                    if (!ptr.isEmpty() && ptr.isInCell())
+                                        MWBase::Environment::get().getWorld()->teleportToClosestMarker(
+                                            ptr, ESM::RefId::stringRefId(marker));
+                                },
+                                "Intervention");
+                        return ESM::ActiveEffect::Flag_Applied;
+                    }
                     world->teleportToClosestMarker(target, ESM::RefId::stringRefId(marker));
                     if (!caster.isEmpty())
                     {

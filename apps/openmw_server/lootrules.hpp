@@ -44,6 +44,9 @@ namespace OMWServer
         /// Level and locked; (0, false) if none
         std::pair<int, bool> contentLock(const ESM::RefNum& refNum) const;
 
+        /// Trap spell; empty if none
+        ESM::RefId contentTrap(const ESM::RefNum& refNum) const;
+
         /// 0 if the reference isn't an item
         int contentCount(const ESM::RefNum& refNum) const;
 
@@ -63,6 +66,7 @@ namespace OMWServer
         std::unordered_map<ESM::RefId, Source> mUnique;
         std::unordered_set<ESM::RefId> mQuest;
         std::map<ESM::RefNum, std::pair<int, bool>> mContentLocks;
+        std::map<ESM::RefNum, ESM::RefId> mContentTraps;
         std::map<ESM::RefNum, int> mContentCounts; // of items placed in the world
         std::unordered_set<std::string> mQuestActors; // lower case
         std::unordered_set<ESM::RefId> mJournalScripts;

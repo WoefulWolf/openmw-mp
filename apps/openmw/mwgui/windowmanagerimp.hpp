@@ -215,6 +215,12 @@ namespace MWGui
         void getMousePosition(int& x, int& y) override;
         void getMousePosition(float& x, float& y) override;
         void setDragDrop(bool dragDrop) override;
+        bool isDraggingItem() const override { return mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop; }
+        void finishDragging() override
+        {
+            if (isDraggingItem())
+                mDragAndDrop->finish();
+        }
         bool getWorldMouseOver() override;
 
         float getScalingFactor() const override;

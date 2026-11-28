@@ -2,6 +2,7 @@
 #define OPENMW_MP_CLIENTHOOK_H
 
 #include <array>
+#include <deque>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -20,6 +21,11 @@
 #include "../openmw/mwworld/ptr.hpp"
 
 #include "interpolation.hpp"
+
+namespace MWWorld
+{
+    class InventoryStore;
+}
 
 namespace OMWMp
 {
@@ -67,6 +73,8 @@ namespace OMWMp
         void goTo(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyDoors(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyInventory(const Multiplayer::Protocol::InventoryState& inventory);
+        // Sets wear in place if that's all that differs; false otherwise
+        bool updateWear(MWWorld::InventoryStore& store, const Multiplayer::Protocol::InventoryState& inventory);
         void applyRemovals();
         void applyObjectMoves();
         void reportToolTarget(const MWWorld::Ptr& player);
@@ -78,7 +86,14 @@ namespace OMWMp
         std::string respawnLine(const MWWorld::ConstPtr& object) const;
         void applyPhase();
         std::map<std::uint64_t, bool> mPhase; // enabled or not for this character, by RefNum
-        std::map<std::uint64_t, std::pair<int, bool>> mLocks; // set by this character's story: level, locked
+        struct LockState
+        {
+            int mLevel = 0;
+            bool mLocked = false;
+            bool mDisarmed = false; // the content's trap is gone
+        };
+        std::map<std::uint64_t, LockState> mLocks; // set by this character's story
+        std::map<std::uint64_t, ESM::RefId> mDisarmedTraps; // removed here, restored if re-armed
         int mFarSnapshots = 0; // in a row with the player somewhere else entirely
         // Hard corrections, for the log
         int mSnaps = 0;
@@ -103,6 +118,8 @@ namespace OMWMp
         void reportUnequips();
         void sendDrop(const MWWorld::Ptr& dropped);
         void applyContainer(const Multiplayer::Protocol::ContainerContents& contents);
+        void applyCastOutcome(const Multiplayer::Protocol::CastOutcome& outcome);
+        void resolveBolts(); // match local bolts with the server's cast outcomes
         void applyOwnStats(const Multiplayer::Protocol::Snapshot& snapshot);
         void applyCharacter(const Multiplayer::Protocol::CharacterStats& character);
         void playSound(const Multiplayer::Protocol::WorldSound& sound);
@@ -112,8 +129,11 @@ namespace OMWMp
         void applyActiveSpells(const Multiplayer::Protocol::PlayerActiveSpells& active);
         void applyActorEquipment(const Multiplayer::Protocol::ActorEquipment& equipment);
         void reportContainerMoves();
+        void applyDeferredItems(); // updates held while an item was on the cursor
         MWWorld::Ptr localObject(const Multiplayer::Protocol::RefNum& server) const;
         bool interceptActivation(const MWWorld::Ptr& object);
+        std::optional<Multiplayer::Protocol::RefNum> serverRefOf(const MWWorld::Ptr& object) const;
+        void openBook(const MWWorld::Ptr& book);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
         struct ActorStatus;
@@ -171,6 +191,27 @@ namespace OMWMp
             std::map<std::string, int> mBaseline;
         };
         std::optional<OpenContainer> mOpenContainer;
+        // Bolts held until the server says whether the cast worked, by caster
+        struct PendingBolt
+        {
+            struct Release
+            {
+                ESM::RefId mSource;
+                ESM::RefNum mItem;
+                double mAt = 0;
+            };
+            struct Outcome
+            {
+                bool mSucceeded = false;
+                double mAt = 0;
+            };
+            MWWorld::Ptr mCaster;
+            std::deque<Release> mReleases;
+            std::deque<Outcome> mOutcomes;
+        };
+        std::map<const void*, PendingBolt> mBolts;
+        std::optional<Multiplayer::Protocol::InventoryState> mDeferredInventory;
+        std::vector<Multiplayer::Protocol::ContainerContents> mDeferredContainers;
         std::optional<std::uint64_t> mRequestedContainer; // activated, waiting for its contents
         std::array<std::string, 32> mServerEquipment; // record per slot, as the server last sent it
         Multiplayer::Protocol::SelectMagic mSentMagic; // the spell or item last reported as ready

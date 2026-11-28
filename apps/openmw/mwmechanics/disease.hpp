@@ -25,7 +25,7 @@ namespace MWMechanics
     /// @param carrier The disease carrier.
     inline void diseaseContact(const MWWorld::Ptr& actor, const MWWorld::Ptr& carrier)
     {
-        if (!carrier.getClass().isActor() || carrier == getPlayer())
+        if (!carrier.getClass().isActor() || isPlayerControlled(carrier))
             return;
 
         float fDiseaseXferChance = MWBase::Environment::get()
@@ -71,7 +71,7 @@ namespace MWMechanics
                 creatureStats.getActiveSpells().addSpell(spell, actor, false);
                 MWBase::Environment::get().getWorld()->applyLoopingParticles(actor);
 
-                if (actor == getPlayer())
+                if (isPlayerControlled(actor))
                 {
                     std::string msg = MWBase::Environment::get()
                                           .getESMStore()
@@ -79,7 +79,7 @@ namespace MWMechanics
                                           .find("sMagicContractDisease")
                                           ->mValue.getString();
                     msg = Misc::StringUtils::format(msg, spell->mName);
-                    MWBase::Environment::get().getWindowManager()->messageBox(msg);
+                    messageFor(actor, msg);
                 }
             }
         }

@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 37;
+    constexpr std::uint16_t protocolVersion = 39;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -106,6 +106,7 @@ namespace Multiplayer::Protocol
     struct Activate
     {
         RefNum mTarget;
+        std::uint8_t mTake = 0; // Book or scroll Take button; activating one reads it
     };
 
     struct Talk
@@ -277,6 +278,7 @@ namespace Multiplayer::Protocol
             RefNum mRefNum;
             std::int32_t mLevel = 0; // Negated while unlocked
             std::uint8_t mLocked = 0;
+            std::uint8_t mDisarmed = 0; // 1: the content's trap is gone
         };
         std::vector<Lock> mLocks;
     };
@@ -384,6 +386,9 @@ namespace Multiplayer::Protocol
         std::string mRecord; // Serialized record id
         std::int32_t mCount = 0;
         std::int8_t mSlot = -1; // MWWorld::InventoryStore slot, -1 if not equipped
+        std::int32_t mCharge = -1; // Condition or uses left, -1 full
+        float mEnchantCharge = -1.f; // -1 full
+        std::string mSoul; // Serialized creature id, or empty
     };
 
     /// Sent whole when the server's copy changes
@@ -460,6 +465,7 @@ namespace Multiplayer::Protocol
         std::string mId; // Serialized record id
         float mBase = 0;
         std::int32_t mIncreases = 0; // Attributes: skill increases since the last level-up
+        float mDamage = 0; // Below the base until restored
     };
 
     /// Sent on joining and on change
@@ -485,7 +491,16 @@ namespace Multiplayer::Protocol
     {
     };
 
-    /// The client tells the player as vanilla does
+    /// Whether an ending cast worked, so its bolt flies here too. mAttach as in WorldSound.
+    struct CastOutcome
+    {
+        std::uint8_t mAttach = 1;
+        RefNum mObject;
+        std::uint32_t mPlayerId = 0;
+        std::uint8_t mSucceeded = 0;
+    };
+
+    /// The client announces it as vanilla does
     struct SkillRaised
     {
         std::string mSkill; // Serialized id
@@ -577,7 +592,7 @@ namespace Multiplayer::Protocol
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

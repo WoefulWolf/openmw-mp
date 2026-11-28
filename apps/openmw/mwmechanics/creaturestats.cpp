@@ -373,6 +373,11 @@ namespace MWMechanics
         return mKiller;
     }
 
+    void CreatureStats::setKiller(ESM::RefNum killer)
+    {
+        mKiller = killer;
+    }
+
     void CreatureStats::setHitAttemptActor(ESM::RefNum actor)
     {
         mHitAttemptActor = actor;
@@ -410,7 +415,16 @@ namespace MWMechanics
 
         float base = 1.f;
         const auto& player = world->getPlayerPtr();
-        if (this == &player.getClass().getCreatureStats(player))
+        // Remote player bodies have a player's magicka too
+        const auto isPlayers = [&] {
+            if (this == &player.getClass().getCreatureStats(player))
+                return true;
+            for (const MWWorld::Ptr& remote : world->getRemotePlayers())
+                if (this == &remote.getClass().getCreatureStats(remote))
+                    return true;
+            return false;
+        };
+        if (isPlayers())
             base = world->getStore().get<ESM::GameSetting>().find("fPCbaseMagickaMult")->mValue.getFloat();
         else
             base = world->getStore().get<ESM::GameSetting>().find("fNPCbaseMagickaMult")->mValue.getFloat();

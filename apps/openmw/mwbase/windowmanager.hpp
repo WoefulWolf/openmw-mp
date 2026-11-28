@@ -196,6 +196,9 @@ namespace MWBase
         virtual void getMousePosition(int& x, int& y) = 0;
         virtual void getMousePosition(float& x, float& y) = 0;
         virtual void setDragDrop(bool dragDrop) = 0;
+        virtual bool isDraggingItem() const { return false; }
+        /// Puts back the item on the cursor
+        virtual void finishDragging() {}
         virtual bool getWorldMouseOver() = 0;
 
         virtual float getScalingFactor() const = 0;
