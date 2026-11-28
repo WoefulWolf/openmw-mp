@@ -438,7 +438,7 @@ namespace OMWServer
         std::map<ESM::RefId, Clock::time_point> times;
         for (const auto& [refNum, pending] : mPending)
         {
-            if (pending.mCell.empty() || pending.mFriendly)
+            if (pending.mCell.empty() || pending.mFriendly || pending.mCell.is<ESM::ESM3ExteriorCellRefId>())
                 continue;
             const auto [it, added] = times.try_emplace(pending.mCell, pending.mDue);
             if (!added)
@@ -447,11 +447,12 @@ namespace OMWServer
         return times;
     }
 
-    std::map<ESM::RefNum, Respawns::Clock::time_point> Respawns::friendlyTimes() const
+    std::map<ESM::RefNum, Respawns::Clock::time_point> Respawns::objectTimes() const
     {
         std::map<ESM::RefNum, Clock::time_point> times;
         for (const auto& [refNum, pending] : mPending)
-            if (pending.mFriendly)
+            if (pending.mFriendly
+                || (pending.mCell.is<ESM::ESM3ExteriorCellRefId>() && mLoot.isContentContainer(refNum)))
                 times.emplace(refNum, pending.mDue);
         return times;
     }

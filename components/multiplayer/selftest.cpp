@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <stdexcept>
 #include <thread>
 
 #include "auth/password.hpp"
@@ -303,13 +304,33 @@ namespace
         Protocol::ResetTimes times;
         times.mCells.push_back({ "#-2 -9", 3600 });
         times.mCells.push_back({ "Seyda Neen, Arrille's Tradehouse", 0 });
-        times.mActors.push_back({ { 128964, 1 }, 900 });
+        times.mObjects.push_back({ { 128964, 1 }, 900 });
         const auto decodedTimes
             = std::get<Protocol::ResetTimes>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(times))));
         check(decodedTimes.mCells.size() == 2 && decodedTimes.mCells[0].mSeconds == 3600
-                && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse" && decodedTimes.mActors.size() == 1
-                && decodedTimes.mActors[0].mRefNum.mIndex == 128964 && decodedTimes.mActors[0].mSeconds == 900,
+                && decodedTimes.mCells[1].mCell == "Seyda Neen, Arrille's Tradehouse" && decodedTimes.mObjects.size() == 1
+                && decodedTimes.mObjects[0].mRefNum.mIndex == 128964 && decodedTimes.mObjects[0].mSeconds == 900,
             "reset times round trip");
+
+        Protocol::MapPiece piece{ 10, 4, { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 } } };
+        const auto fromClient
+            = std::get<Protocol::MapPiece>(Protocol::decodeClient(Protocol::encode(Protocol::ClientMessage(piece))));
+        const auto fromServer
+            = std::get<Protocol::MapPiece>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(piece))));
+        check(fromClient.mTotal == 10 && fromClient.mOffset == 4 && fromClient.mData == piece.mData
+                && fromServer.mData == piece.mData,
+            "map piece round trip both ways");
+        piece.mOffset = 8;
+        bool rejected = false;
+        try
+        {
+            Protocol::encode(Protocol::ClientMessage(piece));
+        }
+        catch (const std::length_error&)
+        {
+            rejected = true;
+        }
+        check(rejected, "a map piece past its total is refused");
 
         Protocol::JailSentence jail;
         jail.mDays = 3;

@@ -27,6 +27,7 @@ namespace Multiplayer::Protocol
             UseTool = 14,
             Rest = 15,
             LevelUp = 16,
+            ClientMapPiece = 17,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -58,6 +59,7 @@ namespace Multiplayer::Protocol
             LevelUpReady = 129,
             SkillRaised = 130,
             CastOutcome = 131,
+            ServerMapPiece = 132,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -104,6 +106,27 @@ namespace Multiplayer::Protocol
             refNum.mIndex = r.read<std::uint32_t>();
             refNum.mContentFile = r.read<std::int32_t>();
             return refNum;
+        }
+
+        void writeMapPiece(Writer& w, Type type, const MapPiece& m)
+        {
+            if (m.mData.size() > maxMapPiece || m.mTotal > maxMapBytes || m.mOffset + m.mData.size() > m.mTotal)
+                throw std::length_error("map piece out of range for the wire format");
+            w.write(static_cast<std::uint8_t>(type));
+            w.write(m.mTotal);
+            w.write(m.mOffset);
+            w.writeBlob(m.mData);
+        }
+
+        MapPiece readMapPiece(Reader& r)
+        {
+            MapPiece m;
+            m.mTotal = r.read<std::uint32_t>();
+            m.mOffset = r.read<std::uint32_t>();
+            m.mData = r.readBlob(maxMapPiece);
+            if (m.mTotal > maxMapBytes || m.mOffset > m.mTotal || m.mData.size() > m.mTotal - m.mOffset)
+                throw DecodeError("map piece out of range");
+            return m;
         }
 
         float readUnit(Reader& r)
@@ -176,6 +199,8 @@ namespace Multiplayer::Protocol
                 w.write(m.mHours);
                 w.write(m.mSleep);
             }
+
+            void operator()(const MapPiece& m) const { writeMapPiece(w, Type::ClientMapPiece, m); }
 
             void operator()(const LevelUp& m) const
             {
@@ -317,6 +342,8 @@ namespace Multiplayer::Protocol
             }
 
             void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
+
+            void operator()(const MapPiece& m) const { writeMapPiece(w, Type::ServerMapPiece, m); }
 
             void operator()(const CastOutcome& m) const
             {
@@ -633,12 +660,11 @@ namespace Multiplayer::Protocol
                     w.writeString(cell.mCell);
                     w.write(cell.mSeconds);
                 }
-                w.write(static_cast<std::uint16_t>(m.mActors.size()));
-                for (const ResetTimes::Actor& actor : m.mActors)
+                w.write(static_cast<std::uint16_t>(m.mObjects.size()));
+                for (const ResetTimes::Object& object : m.mObjects)
                 {
-                    w.write(actor.mRefNum.mIndex);
-                    w.write(actor.mRefNum.mContentFile);
-                    w.write(actor.mSeconds);
+                    writeRefNum(w, object.mRefNum);
+                    w.write(object.mSeconds);
                 }
             }
 
@@ -700,8 +726,8 @@ namespace Multiplayer::Protocol
         }
         if (const auto* times = std::get_if<ResetTimes>(&message))
         {
-            if (times->mCells.size() > maxRemovedObjects || times->mActors.size() > maxRemovedObjects)
-                throw std::length_error("too many cells or actors for one message");
+            if (times->mCells.size() > maxRemovedObjects || times->mObjects.size() > maxRemovedObjects)
+                throw std::length_error("too many cells or objects for one message");
             for (const ResetTimes::Cell& cell : times->mCells)
                 if (cell.mCell.size() > maxRecordIdLength)
                     throw std::length_error("cell id too long for the wire format");
@@ -792,6 +818,9 @@ namespace Multiplayer::Protocol
                 result = m;
                 break;
             }
+            case Type::ClientMapPiece:
+                result = readMapPiece(r);
+                break;
             case Type::LevelUp:
             {
                 LevelUp m;
@@ -935,6 +964,9 @@ namespace Multiplayer::Protocol
                 break;
             case Type::LevelUpReady:
                 result = LevelUpReady{};
+                break;
+            case Type::ServerMapPiece:
+                result = readMapPiece(r);
                 break;
             case Type::CastOutcome:
             {
@@ -1327,12 +1359,11 @@ namespace Multiplayer::Protocol
                     cell.mCell = r.readString(maxRecordIdLength);
                     cell.mSeconds = r.read<std::uint32_t>();
                 }
-                m.mActors.resize(r.readCount(maxRemovedObjects));
-                for (ResetTimes::Actor& actor : m.mActors)
+                m.mObjects.resize(r.readCount(maxRemovedObjects));
+                for (ResetTimes::Object& object : m.mObjects)
                 {
-                    actor.mRefNum.mIndex = r.read<std::uint32_t>();
-                    actor.mRefNum.mContentFile = r.read<std::int32_t>();
-                    actor.mSeconds = r.read<std::uint32_t>();
+                    object.mRefNum = readRefNum(r);
+                    object.mSeconds = r.read<std::uint32_t>();
                 }
                 result = std::move(m);
                 break;

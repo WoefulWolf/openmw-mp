@@ -258,6 +258,8 @@ namespace MWClass
         }
         if (ptr.getCellRef().getTrap() != ESM::RefId())
             text += "\n#{sTrapped}";
+        if (const std::string extra = getToolTipExtra(ptr); !extra.empty())
+            text += "\n" + extra;
 
         if (MWBase::Environment::get().getWindowManager()->getFullHelp())
         {

@@ -99,6 +99,7 @@ namespace OMWServer
         mContentLocks.clear();
         mContentTraps.clear();
         mContentCounts.clear();
+        mContentContainers.clear();
         mQuestActors.clear();
         mJournalScripts.clear();
         mDangerous.clear();
@@ -166,6 +167,8 @@ namespace OMWServer
         std::unordered_map<ESM::RefId, Source> lastSource;
         for (const auto& [refNum, ref] : placed)
         {
+            if (store.get<ESM::Container>().search(ref.mRecord) != nullptr)
+                mContentContainers.insert(refNum);
             if (!isItemRecord(store, ref.mRecord))
                 continue;
             mContentCounts[refNum] = ref.mCount;

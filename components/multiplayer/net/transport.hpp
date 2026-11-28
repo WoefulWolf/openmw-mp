@@ -53,6 +53,9 @@ namespace Multiplayer::Net
 
         /// Round-trip time in milliseconds, or -1 if unknown.
         virtual int ping(ConnectionId connection) const = 0;
+
+        /// Reliable bytes not yet acknowledged by the peer
+        virtual std::size_t unacknowledged(ConnectionId connection) const = 0;
     };
 }
 

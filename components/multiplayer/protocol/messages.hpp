@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 39;
+    constexpr std::uint16_t protocolVersion = 40;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -24,6 +24,9 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxDialogueChoices = 32;
     constexpr std::size_t maxObjectMoves = 4096;
     constexpr std::size_t maxJournalBytes = 4 * 1024 * 1024;
+    constexpr std::size_t maxMapBytes = 64 * 1024 * 1024;
+    constexpr std::size_t maxMapPiece = 64 * 1024;
+    constexpr std::size_t mapBacklog = 128 * 1024; // the next piece waits until less is unacknowledged
     constexpr std::size_t maxPhaseObjects = 65535;
 
     /// Brackets an action's description in notice text; the client shows the player's key for it
@@ -417,13 +420,22 @@ namespace Multiplayer::Protocol
             std::string mCell; // ESM::RefId text
             std::uint32_t mSeconds = 0; // Until the last of it is due; 0: due once everyone leaves
         };
-        std::vector<Cell> mCells; // Shown on the doors that lead there
-        struct Actor
+        std::vector<Cell> mCells; // Interiors, shown on the doors that lead there
+        struct Object
         {
             RefNum mRefNum;
-            std::uint32_t mSeconds = 0; // 0: due once its body is free
+            std::uint32_t mSeconds = 0; // 0: due once its body is free, or a container once everyone leaves
         };
-        std::vector<Actor> mActors; // Friendly actors, shown on their bodies
+        std::vector<Object> mObjects; // Friendly actors' bodies and exterior containers, shown on themselves
+    };
+
+    /// A piece of a character's explored map, as the client saves it; the server keeps it as is.
+    /// From the client as it changes, from the server before Welcome.
+    struct MapPiece
+    {
+        std::uint32_t mTotal = 0; // bytes of the whole map
+        std::uint32_t mOffset = 0;
+        std::vector<std::byte> mData;
     };
 
     /// The client fades out, the server moves the body to prison, then the client fades back in
@@ -587,12 +599,12 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised, CastOutcome>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

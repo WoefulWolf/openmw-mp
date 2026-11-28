@@ -14,6 +14,10 @@
 #include <components/esm3/loadprob.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/esm3/esmreader.hpp>
+#include <components/esm3/esmwriter.hpp>
+#include <components/esm3/formatversion.hpp>
+#include <components/esm/records.hpp>
+#include <components/loadinglistener/loadinglistener.hpp>
 
 #include <chrono>
 
@@ -77,6 +81,7 @@ namespace OMWMp
     namespace
     {
         constexpr auto joinTimeout = std::chrono::seconds(20);
+        constexpr double mapSaveInterval = 300; // seconds; also after each loading screen
         // Game units (a character is ~128 tall). Errors below the dead zone are left alone, larger
         // ones are blended out over ~100 ms, and past the snap threshold applied at once.
         constexpr float selfCorrectionDeadZone = 16.f;
@@ -240,6 +245,21 @@ namespace OMWMp
 
     ClientHook::~ClientHook()
     {
+        if (mWelcomed && mEndpoint && !mDisconnected
+            && MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame)
+        {
+            // The map since the last save, before the connection closes
+            sendMap();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            while ((!mMapOut.empty() || mEndpoint->unacknowledged(mConnection) > 0)
+                && std::chrono::steady_clock::now() < deadline)
+            {
+                pumpMap();
+                mEvents.clear();
+                mEndpoint->poll(mEvents);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
         MWWorld::Class::setToolTipExtra({});
         MWGui::Console::setCommandHook({});
         MWMechanics::setToolHooks({}, {});
@@ -261,29 +281,30 @@ namespace OMWMp
             const int minutes = static_cast<int>(std::ceil(left / 60));
             return line("Respawns in " + std::to_string(minutes) + (minutes == 1 ? " minute" : " minutes"));
         };
-        if (object.getClass().isActor())
+        const bool actor = object.getClass().isActor();
+        if (actor || object.getType() == ESM::Container::sRecordId)
         {
             const ESM::RefNum refNum = object.getCellRef().getRefNum();
-            const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
-            if (actor.isEmpty() || !actor.getClass().getCreatureStats(actor).isDead())
+            if (actor)
+            {
+                const MWWorld::Ptr body = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+                if (body.isEmpty() || !body.getClass().getCreatureStats(body).isDead())
+                    return {};
+            }
+            const auto found = mObjectTimes.find(key(Protocol::RefNum{ refNum.mIndex, refNum.mContentFile }));
+            if (found == mObjectTimes.end())
                 return {};
-            const auto found = mFriendlyTimes.find(key(Protocol::RefNum{ refNum.mIndex, refNum.mContentFile }));
-            if (found == mFriendlyTimes.end())
-                return {};
-            return found->second == 0.0 ? line("Respawns soon") : inTime(found->second);
+            if (found->second == 0.0)
+                return line(actor ? "Respawns soon" : "Respawns when everyone leaves");
+            return inTime(found->second);
         }
         const MWWorld::ConstPtr& door = object;
         if (!door.getClass().isDoor() || !door.getCellRef().getTeleport() || mResetTimes.empty())
             return {};
-        // An interior by name, or the exterior cell of the destination
-        ESM::RefId cell = door.getCellRef().getDestCell();
+        // Interiors only; outside, looted containers show their own
+        const ESM::RefId cell = door.getCellRef().getDestCell();
         if (cell.empty())
-        {
-            const ESM::Position destination = door.getCellRef().getDoorDest();
-            const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
-                destination.pos[0], destination.pos[1], ESM::Cell::sDefaultWorldspaceId);
-            cell = ESM::RefId::esm3ExteriorCell(location.mX, location.mY);
-        }
+            return {};
         const auto found = mResetTimes.find(cell.serializeText());
         if (found == mResetTimes.end())
             return {};
@@ -301,9 +322,16 @@ namespace OMWMp
             throw std::runtime_error("Could not connect to " + mAddress + ": " + error);
         Log(Debug::Info) << "Multiplayer: connecting to " << mAddress << " as " << mName;
 
-        const auto deadline = std::chrono::steady_clock::now() + joinTimeout;
+        auto deadline = std::chrono::steady_clock::now() + joinTimeout;
+        std::size_t mapSeen = 0;
         while (!mWelcomed)
         {
+            // The stored map comes first; the wait restarts with each piece
+            if (mMapIn.size() != mapSeen)
+            {
+                mapSeen = mMapIn.size();
+                deadline = std::chrono::steady_clock::now() + joinTimeout;
+            }
             if (std::chrono::steady_clock::now() > deadline)
                 throw std::runtime_error("The server at " + mAddress + " did not answer");
             poll();
@@ -328,7 +356,9 @@ namespace OMWMp
             position.pos[0], position.pos[1], ESM::Cell::sDefaultWorldspaceId);
         const ESM::RefId cell = mWelcome.mCell.empty() ? ESM::RefId::esm3ExteriorCell(location.mX, location.mY)
                                                        : ESM::RefId::deserializeText(mWelcome.mCell);
+        applyMap();
         MWBase::Environment::get().getWorld()->changeToCell(cell, position, true, false);
+        mMapDue = now() + mapSaveInterval;
 
         // Morrowind scripts run on the server per character; Lua stays on for the UI
         if (MWBase::Environment::get().getWorld()->getScriptsEnabled())
@@ -496,6 +526,14 @@ namespace OMWMp
                         mWelcome = *welcome;
                         mWelcomed = true;
                     }
+                    else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
+                    {
+                        // Sent before Welcome
+                        if (piece->mOffset == 0)
+                            mMapIn.clear();
+                        if (!mWelcomed && piece->mOffset == mMapIn.size())
+                            mMapIn.insert(mMapIn.end(), piece->mData.begin(), piece->mData.end());
+                    }
                     else if (MWBase::Environment::get().getStateManager()->getState()
                         == MWBase::StateManager::State_NoGame)
                         mEarlyMessages.push_back(std::move(message)); // the game hasn't started yet
@@ -619,9 +657,9 @@ namespace OMWMp
             const double at = now();
             for (const Protocol::ResetTimes::Cell& cell : times->mCells)
                 mResetTimes[cell.mCell] = cell.mSeconds == 0 ? 0.0 : at + cell.mSeconds;
-            mFriendlyTimes.clear();
-            for (const Protocol::ResetTimes::Actor& actor : times->mActors)
-                mFriendlyTimes[key(actor.mRefNum)] = actor.mSeconds == 0 ? 0.0 : at + actor.mSeconds;
+            mObjectTimes.clear();
+            for (const Protocol::ResetTimes::Object& object : times->mObjects)
+                mObjectTimes[key(object.mRefNum)] = object.mSeconds == 0 ? 0.0 : at + object.mSeconds;
         }
         else if (const auto* jail = std::get_if<Protocol::JailSentence>(&message))
         {
@@ -1011,6 +1049,147 @@ namespace OMWMp
                                     << wanted[slot] << ": " << e.what();
             }
         }
+    }
+
+    void ClientHook::updateMap()
+    {
+        const double time = now();
+        const MWWorld::CellStore* cell = MWBase::Environment::get().getWorld()->getPlayerPtr().getCell();
+        if (cell == nullptr)
+            return;
+        if (cell != mMapCell)
+        {
+            if (mMapCell != nullptr && (!cell->isExterior() || !mMapCell->isExterior()))
+                mMapDue = std::min(mMapDue, time);
+            mMapCell = cell;
+        }
+        if (!mMapPrepared)
+        {
+            if (time >= mMapDue)
+            {
+                // As a save does: the global map's PNG is written on a worker meanwhile
+                MWBase::Environment::get().getWindowManager()->asyncPrepareSaveMap();
+                mMapPrepared = time;
+            }
+            return;
+        }
+        if (time - *mMapPrepared < 1.0)
+            return;
+        mMapPrepared.reset();
+        mMapDue = time + mapSaveInterval;
+        sendMap();
+    }
+
+    void ClientHook::sendMap()
+    {
+        if (!mEndpoint || mDisconnected)
+            return;
+        try
+        {
+            queueMap();
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Multiplayer: cannot save the explored map: " << e.what();
+        }
+    }
+
+    void ClientHook::queueMap()
+    {
+        // Savegame records: the global map and markers, then each cell's fog
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        for (MWWorld::CellStore* active : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            windows.writeFog(active);
+        std::ostringstream stream;
+        ESM::ESMWriter writer;
+        writer.setFormatVersion(ESM::CurrentSaveGameFormatVersion);
+        writer.setVersion(0);
+        writer.setType(0);
+        writer.setAuthor("");
+        writer.setDescription("");
+        writer.save(stream);
+        Loading::Listener progress;
+        windows.write(writer, progress);
+        MWBase::Environment::get().getWorldModel()->forEachLoadedCellStore([&](MWWorld::CellStore& cell) {
+            if (cell.getFog() == nullptr)
+                return;
+            writer.startRecord(ESM::REC_CSTA);
+            writer.writeCellId(cell.getCell()->getId());
+            cell.writeFog(writer);
+            writer.endRecord(ESM::REC_CSTA);
+        });
+        writer.close();
+        const std::string map = stream.str();
+        const std::size_t hash = std::hash<std::string>{}(map);
+        if (hash == mSentMap)
+            return;
+        if (map.size() > Protocol::maxMapBytes)
+        {
+            Log(Debug::Warning) << "Multiplayer: the explored map is too large to keep (" << map.size() << " bytes)";
+            return;
+        }
+        // A newer map starts over; the server drops the older one's pieces
+        mMapOut = map;
+        mMapOutSent = 0;
+        mSentMap = hash;
+    }
+
+    void ClientHook::pumpMap()
+    {
+        while (mMapOutSent < mMapOut.size() && mEndpoint && !mDisconnected
+            && mEndpoint->unacknowledged(mConnection) < Protocol::mapBacklog)
+        {
+            const auto* bytes = reinterpret_cast<const std::byte*>(mMapOut.data());
+            const std::size_t end = std::min(mMapOut.size(), mMapOutSent + Protocol::maxMapPiece);
+            mEndpoint->send(mConnection,
+                Protocol::encode(Protocol::ClientMessage(Protocol::MapPiece{ static_cast<std::uint32_t>(mMapOut.size()),
+                    static_cast<std::uint32_t>(mMapOutSent), std::vector<std::byte>(bytes + mMapOutSent, bytes + end) })),
+                Net::Delivery::Reliable);
+            mMapOutSent = end;
+        }
+        if (mMapOutSent >= mMapOut.size())
+        {
+            mMapOut.clear();
+            mMapOutSent = 0;
+        }
+    }
+
+    void ClientHook::applyMap()
+    {
+        if (mMapIn.empty())
+            return;
+        try
+        {
+            ESM::ESMReader reader;
+            reader.open(std::make_unique<std::istringstream>(
+                            std::string(reinterpret_cast<const char*>(mMapIn.data()), mMapIn.size())),
+                "map");
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            MWWorld::WorldModel& cells = *MWBase::Environment::get().getWorldModel();
+            while (reader.hasMoreRecs())
+            {
+                const std::uint32_t type = reader.getRecName().toInt();
+                reader.getRecHeader();
+                if (type == ESM::REC_GMAP || type == ESM::REC_MARK)
+                    windows.readRecord(reader, type);
+                else if (type == ESM::REC_CSTA)
+                {
+                    const ESM::RefId id = reader.getCellId();
+                    if (MWWorld::CellStore* cell = cells.findCell(id, false))
+                        cell->readFog(reader);
+                    else
+                        reader.skipRecord();
+                }
+                else
+                    reader.skipRecord();
+            }
+            Log(Debug::Info) << "Multiplayer: the explored map is back (" << mMapIn.size() / 1024 << " KiB)";
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Multiplayer: cannot read the explored map: " << e.what();
+        }
+        mMapIn.clear();
     }
 
     void ClientHook::applyJournal(const Protocol::JournalState& state)
@@ -2245,6 +2424,8 @@ namespace OMWMp
                 input.mFlags |= Protocol::Input::sAttack;
         }
         input.mStance = static_cast<std::uint8_t>(player.getClass().getCreatureStats(player).getDrawState());
+        updateMap();
+        pumpMap();
         input.mJumps = mJumps;
         input.mAttacks = mAttacks;
         input.mTeleports = mTeleports.value_or(0);

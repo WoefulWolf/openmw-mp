@@ -102,6 +102,8 @@ int main(int argc, char** argv)
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
     std::uint8_t attacks = 0;
+    std::size_t mapBytes = 0; // --map-bytes: a made-up map this size to send once joined
+    std::vector<std::byte> mapIn; // pieces of the map the server sent
     bool holdWeapon = false; // "ready": what it has equipped held out
     bool holdMagic = false; // "ready magic": its spell ready
     float aimPitch = 0.f; // "aim": where it looks up or down (radians, positive down)
@@ -188,6 +190,8 @@ int main(int argc, char** argv)
             fighter = value == "1";
         else if (key == "--equip")
             equip = value;
+        else if (key == "--map-bytes")
+            mapBytes = static_cast<std::size_t>(std::strtoull(value.c_str(), nullptr, 10));
         else if (key == "--tap")
             tap = value == "1";
         else if (key == "--fight-players")
@@ -368,6 +372,41 @@ int main(int argc, char** argv)
                     joined = true;
                     std::printf("%s: joined as player %u at (%.0f, %.0f, %.0f)\n", name.c_str(), w->mPlayerId,
                         w->mPosition.mX, w->mPosition.mY, w->mPosition.mZ);
+                    std::vector<std::byte> map(mapBytes);
+                    for (std::size_t i = 0; i < map.size(); ++i)
+                        map[i] = static_cast<std::byte>((i * 7 + mapBytes) & 0xff);
+                    // Paced as the client does
+                    for (std::size_t offset = 0; offset < map.size(); offset += Protocol::maxMapPiece)
+                    {
+                        while (endpoint->unacknowledged(connection) >= Protocol::mapBacklog)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        const std::size_t end = std::min(map.size(), offset + Protocol::maxMapPiece);
+                        endpoint->send(connection,
+                            Protocol::encode(Protocol::ClientMessage(Protocol::MapPiece{
+                                static_cast<std::uint32_t>(map.size()), static_cast<std::uint32_t>(offset),
+                                std::vector<std::byte>(map.begin() + offset, map.begin() + end) })),
+                            Net::Delivery::Reliable);
+                    }
+                    std::uint64_t sum = 0;
+                    for (std::size_t i = 0; i < map.size(); ++i)
+                        sum = sum * 31 + static_cast<std::uint64_t>(map[i]);
+                    if (!map.empty())
+                        std::printf("%s: MAP sent %zu bytes, sum %llu\n", name.c_str(), map.size(),
+                            static_cast<unsigned long long>(sum));
+                }
+                else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
+                {
+                    if (piece->mOffset == 0)
+                        mapIn.clear();
+                    mapIn.insert(mapIn.end(), piece->mData.begin(), piece->mData.end());
+                    if (mapIn.size() == piece->mTotal)
+                    {
+                        std::uint64_t sum = 0;
+                        for (std::size_t i = 0; i < mapIn.size(); ++i)
+                            sum = sum * 31 + static_cast<std::uint64_t>(mapIn[i]);
+                        std::printf("%s: MAP received %zu bytes, sum %llu, before joining: %s\n", name.c_str(),
+                            mapIn.size(), static_cast<unsigned long long>(sum), joined ? "no" : "yes");
+                    }
                 }
                 else if (const auto* notice = std::get_if<Protocol::Notice>(&message))
                     std::printf("%s: notice: %s\n", name.c_str(), notice->mText.c_str());
@@ -414,8 +453,8 @@ int main(int argc, char** argv)
                 {
                     for (const Protocol::ResetTimes::Cell& cell : times->mCells)
                         std::printf("%s: RESET %s in %u s\n", name.c_str(), cell.mCell.c_str(), cell.mSeconds);
-                    for (const Protocol::ResetTimes::Actor& actor : times->mActors)
-                        std::printf("%s: RESET actor %u in %u s\n", name.c_str(), actor.mRefNum.mIndex, actor.mSeconds);
+                    for (const Protocol::ResetTimes::Object& object : times->mObjects)
+                        std::printf("%s: RESET object %u in %u s\n", name.c_str(), object.mRefNum.mIndex, object.mSeconds);
                 }
                 else if (const auto* locks = std::get_if<Protocol::LockStates>(&message))
                 {

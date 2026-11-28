@@ -79,10 +79,11 @@ namespace OMWServer
         /// Quest actors this character killed that came back while it was away. Call on join.
         std::vector<std::pair<ESM::RefNum, ESM::RefId>> takeKeptDead(const std::string& character);
 
-        /// When each cell is fully reset. Friendly actors show their timer on their bodies instead.
+        /// When each interior is fully reset. Friendly actors show their timer on their bodies instead.
         std::map<ESM::RefId, Clock::time_point> resetTimes() const;
 
-        std::map<ESM::RefNum, Clock::time_point> friendlyTimes() const;
+        /// Friendly actors and containers outside, shown on themselves
+        std::map<ESM::RefNum, Clock::time_point> objectTimes() const;
 
         bool takeChanged() { return std::exchange(mChanged, false); }
 

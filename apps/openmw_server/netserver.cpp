@@ -980,6 +980,11 @@ namespace OMWServer
             handleRest(connection, player, *rest);
         else if (const auto* levelUp = std::get_if<Protocol::LevelUp>(&message))
             handleLevelUp(player, *levelUp);
+        else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
+        {
+            if (player.mWelcomed)
+                handleMapPiece(player, *piece);
+        }
         else if (const auto* answer = std::get_if<Protocol::ChoiceAnswer>(&message))
         {
             // Read by the script's next GetButtonPressed
@@ -1126,6 +1131,17 @@ namespace OMWServer
             if (found == mPlayers.end())
                 continue; // gone meanwhile
             Player& player = found->second;
+            if (answer.mKind == "map")
+            {
+                if (!player.mMapLoading || Misc::StringUtils::lowerCase(player.mName) != answer.mKey)
+                    continue;
+                player.mMapLoading = false;
+                if (answer.mFailed)
+                    Log(Debug::Warning) << "Storage: cannot read " << player.mName << "'s map";
+                else
+                    player.mStoredMap = std::move(answer.mData);
+                continue;
+            }
             if (answer.mKind == "character")
             {
                 if (!player.mLoading || Misc::StringUtils::lowerCase(player.mName) != answer.mKey)
@@ -1292,6 +1308,7 @@ namespace OMWServer
                 account.mCharacters.erase(owned);
                 writeAccount();
                 writes.push_back(Storage::Write{ "character", key, std::nullopt });
+                writes.push_back(Storage::Write{ "map", key, std::nullopt });
                 writes.push_back(Storage::Write{ "owner", key, std::nullopt });
                 Log(Debug::Info) << "Network: account " << account.mName << " deleted " << player.mName;
             }
@@ -1353,7 +1370,9 @@ namespace OMWServer
             player.mThisTick.clear();
             player.mHeld.clear();
             player.mReturning = true;
+            player.mIncomingMap.clear();
             player.mWaitCommit = commit;
+            requestMap(connection, player);
             send(connection, info, Net::Delivery::Reliable);
             Log(Debug::Info) << "Network: " << player.mName << " is back in time to take over the body (connection "
                              << connection << ")";
@@ -1365,6 +1384,58 @@ namespace OMWServer
         player.mWaitCommit = commit;
         send(connection, info, Net::Delivery::Reliable);
         mStorage.requestLoad(connection, "character", key);
+        requestMap(connection, player);
+    }
+
+    void NetServer::requestMap(Net::ConnectionId connection, Player& player)
+    {
+        player.mMapLoading = true;
+        player.mStoredMap.reset();
+        player.mStoredMapSent = 0;
+        mStorage.requestLoad(connection, "map", Misc::StringUtils::lowerCase(player.mName));
+    }
+
+    bool NetServer::sendMap(Net::ConnectionId connection, Player& player)
+    {
+        if (!player.mStoredMap)
+            return true;
+        const std::vector<std::byte>& map = *player.mStoredMap;
+        if (map.size() > Protocol::maxMapBytes)
+            Log(Debug::Warning) << "Network: " << player.mName << "'s map is too large to send";
+        else if (player.mStoredMapSent < map.size())
+        {
+            // A piece a tick, as the link drains, so other messages pass between
+            if (mEndpoint->unacknowledged(connection) >= Protocol::mapBacklog)
+                return false;
+            const std::size_t offset = player.mStoredMapSent;
+            const std::size_t end = std::min(map.size(), offset + Protocol::maxMapPiece);
+            send(connection,
+                Protocol::MapPiece{ static_cast<std::uint32_t>(map.size()), static_cast<std::uint32_t>(offset),
+                    std::vector<std::byte>(map.begin() + offset, map.begin() + end) },
+                Net::Delivery::Reliable);
+            player.mStoredMapSent = end;
+            if (end < map.size())
+                return false;
+        }
+        player.mStoredMap.reset();
+        player.mStoredMapSent = 0;
+        return true;
+    }
+
+    void NetServer::handleMapPiece(Player& player, const Protocol::MapPiece& piece)
+    {
+        if (piece.mOffset == 0)
+            player.mIncomingMap.clear();
+        if (piece.mOffset != player.mIncomingMap.size())
+            return; // a piece of a map whose start we missed
+        player.mIncomingMap.insert(player.mIncomingMap.end(), piece.mData.begin(), piece.mData.end());
+        if (player.mIncomingMap.size() < piece.mTotal)
+            return;
+        Log(Debug::Info) << "Network: " << player.mName << "'s map is saved (" << player.mIncomingMap.size() / 1024
+                         << " KiB)";
+        mStorage.commit(
+            { Storage::Write{ "map", Misc::StringUtils::lowerCase(player.mName), std::move(player.mIncomingMap) } });
+        player.mIncomingMap.clear();
     }
 
     void NetServer::admit(Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored,
@@ -1406,10 +1477,13 @@ namespace OMWServer
     {
         for (auto& [connection, player] : mPlayers)
         {
-            if (!player.mJoined || player.mWelcomed || !mBodies.isPlaced(player.mBody))
+            if (!player.mJoined || player.mWelcomed || player.mMapLoading || !mBodies.isPlaced(player.mBody))
                 continue;
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (body.isEmpty())
+                continue;
+            // Its explored map first, so the client has it as the game starts
+            if (!sendMap(connection, player))
                 continue;
             if (player.mRestoreState)
             {
@@ -1485,8 +1559,8 @@ namespace OMWServer
             // Quest actors it killed that came back while it was away stay dead for it.
             for (const auto& [actor, record] : mRespawns.takeKeptDead(player.mName))
                 keepDead(player, actor, record);
-            // Reset times for door tooltips
-            if (!mSentResetTimes.empty() || !mSentFriendlyTimes.empty())
+            // Reset times for tooltips
+            if (!mSentResetTimes.empty() || !mSentObjectTimes.empty())
                 send(connection, resetTimes(), Net::Delivery::Reliable);
             if (player.mStory)
             {
@@ -2825,7 +2899,7 @@ namespace OMWServer
             loaded.insert(cell->getCell()->getId());
         const auto nowReal = Respawns::Clock::now();
         std::erase_if(times, [&](const auto& entry) { return entry.second <= nowReal && !loaded.contains(entry.first); });
-        std::map<ESM::RefNum, Respawns::Clock::time_point> friendly = mRespawns.friendlyTimes();
+        std::map<ESM::RefNum, Respawns::Clock::time_point> objects = mRespawns.objectTimes();
         // Due but still waiting is sent too, so clients don't count past the time
         const auto markDue = [&](auto& map) {
             for (auto& [key, due] : map)
@@ -2833,11 +2907,11 @@ namespace OMWServer
                     due = Respawns::Clock::time_point::min();
         };
         markDue(times);
-        markDue(friendly);
-        if (times != mSentResetTimes || friendly != mSentFriendlyTimes)
+        markDue(objects);
+        if (times != mSentResetTimes || objects != mSentObjectTimes)
         {
             mSentResetTimes = std::move(times);
-            mSentFriendlyTimes = std::move(friendly);
+            mSentObjectTimes = std::move(objects);
             const Protocol::ResetTimes message = resetTimes();
             for (const auto& [connection, player] : mPlayers)
                 if (player.mWelcomed)
@@ -2858,14 +2932,14 @@ namespace OMWServer
                 : std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
             message.mCells.push_back({ cell.serializeText(), static_cast<std::uint32_t>(std::max<long long>(0, left)) });
         }
-        for (const auto& [refNum, due] : mSentFriendlyTimes)
+        for (const auto& [refNum, due] : mSentObjectTimes)
         {
-            if (message.mActors.size() >= Protocol::maxRemovedObjects)
+            if (message.mObjects.size() >= Protocol::maxRemovedObjects)
                 break;
             const auto left = due == Respawns::Clock::time_point::min()
                 ? 0
                 : std::chrono::duration_cast<std::chrono::seconds>(due - now).count();
-            message.mActors.push_back(
+            message.mObjects.push_back(
                 { { refNum.mIndex, refNum.mContentFile }, static_cast<std::uint32_t>(std::max<long long>(0, left)) });
         }
         return message;

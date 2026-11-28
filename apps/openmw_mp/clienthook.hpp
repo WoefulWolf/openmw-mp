@@ -126,6 +126,11 @@ namespace OMWMp
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
         void reportSelectedMagic();
         void applyJournal(const Multiplayer::Protocol::JournalState& state);
+        void updateMap(); // saves the explored map on the server now and then
+        void sendMap(); // queues the map if it changed
+        void queueMap();
+        void pumpMap(); // sends queued pieces as the link drains
+        void applyMap();
         void applyActiveSpells(const Multiplayer::Protocol::PlayerActiveSpells& active);
         void applyActorEquipment(const Multiplayer::Protocol::ActorEquipment& equipment);
         void reportContainerMoves();
@@ -153,6 +158,13 @@ namespace OMWMp
         bool mDisconnected = false;
         Multiplayer::Protocol::Welcome mWelcome;
         std::vector<Multiplayer::Protocol::ServerMessage> mEarlyMessages; // arrived before the game started
+        std::vector<std::byte> mMapIn; // the stored map, applied once the game starts
+        std::size_t mSentMap = 0; // hash of the map last sent
+        std::string mMapOut; // being sent
+        std::size_t mMapOutSent = 0;
+        double mMapDue = 0; // next save
+        std::optional<double> mMapPrepared; // since the global map started writing on a worker
+        const MWWorld::CellStore* mMapCell = nullptr; // a change through a loading screen saves soon
         std::uint32_t mLatestTick = 0;
         std::optional<std::uint8_t> mTeleports; // server's teleport count
         std::uint32_t mFirstSequenceAfterTeleport = 0; // earlier inputs predate the last teleport
@@ -180,7 +192,7 @@ namespace OMWMp
         std::optional<std::pair<double, std::string>> mJailMessage; // shown as the screen fades back in
         // Cell -> when its respawns are due, or 0 while it waits for the cell to empty
         std::map<std::string, double> mResetTimes;
-        std::map<std::uint64_t, double> mFriendlyTimes; // dead friendly actors: respawn time, or 0
+        std::map<std::uint64_t, double> mObjectTimes; // dead friendly actors, containers outside: time, or 0
         // Server-placed objects (drops) are local copies with their own RefNums
         std::map<std::uint64_t, std::uint64_t> mServerToLocal;
         std::map<std::uint64_t, std::uint64_t> mLocalToServer;

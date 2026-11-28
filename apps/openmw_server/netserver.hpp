@@ -253,6 +253,10 @@ namespace OMWServer
             bool mStoryTested = false;
             std::set<MWWorld::CellStore*> mTouchedCells; // took from or put into since the last save
             bool mWelcomed = false; // the body is placed and the client knows it
+            bool mMapLoading = false; // its explored map is being read; sent before Welcome
+            std::optional<std::vector<std::byte>> mStoredMap;
+            std::size_t mStoredMapSent = 0; // bytes of it sent
+            std::vector<std::byte> mIncomingMap; // pieces so far
         };
 
         void handleMessage(Multiplayer::Net::ConnectionId connection, const std::vector<std::byte>& data);
@@ -315,6 +319,9 @@ namespace OMWServer
         void handleRest(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Rest& rest);
         void handleLevelUp(Player& player, const Multiplayer::Protocol::LevelUp& levelUp);
+        void handleMapPiece(Player& player, const Multiplayer::Protocol::MapPiece& piece);
+        void requestMap(Multiplayer::Net::ConnectionId connection, Player& player);
+        bool sendMap(Multiplayer::Net::ConnectionId connection, Player& player); // true once all is sent
         std::string describeFoe(const Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& foe) const;
         void leaveWorld(const Player& player, const std::string& reason);
         void syncActorEquipment();
@@ -503,7 +510,7 @@ namespace OMWServer
         Respawns mRespawns{ mLoot };
         std::chrono::steady_clock::time_point mRespawnsNoticed;
         std::map<ESM::RefId, Respawns::Clock::time_point> mSentResetTimes; // as last sent
-        std::map<ESM::RefNum, Respawns::Clock::time_point> mSentFriendlyTimes;
+        std::map<ESM::RefNum, Respawns::Clock::time_point> mSentObjectTimes;
         std::vector<PendingRemoval> mPendingRemovals;
     };
 }

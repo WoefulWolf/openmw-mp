@@ -47,6 +47,8 @@ namespace OMWServer
         /// Trap spell; empty if none
         ESM::RefId contentTrap(const ESM::RefNum& refNum) const;
 
+        bool isContentContainer(const ESM::RefNum& refNum) const { return mContentContainers.contains(refNum); }
+
         /// 0 if the reference isn't an item
         int contentCount(const ESM::RefNum& refNum) const;
 
@@ -68,6 +70,7 @@ namespace OMWServer
         std::map<ESM::RefNum, std::pair<int, bool>> mContentLocks;
         std::map<ESM::RefNum, ESM::RefId> mContentTraps;
         std::map<ESM::RefNum, int> mContentCounts; // of items placed in the world
+        std::set<ESM::RefNum> mContentContainers;
         std::unordered_set<std::string> mQuestActors; // lower case
         std::unordered_set<ESM::RefId> mJournalScripts;
         std::set<ESM::RefId> mDangerous;

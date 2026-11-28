@@ -29,6 +29,9 @@ namespace Multiplayer::Net
                     error = std::string("GameNetworkingSockets_Init failed: ") + message;
                     return false;
                 }
+                // The default holds every connection at 256 KiB/s; let it rise to what the link takes
+                SteamNetworkingUtils()->SetGlobalConfigValueInt32(
+                    k_ESteamNetworkingConfig_SendRateMax, 8 * 1024 * 1024);
             }
             ++sLibraryUsers;
             return true;
@@ -168,6 +171,14 @@ namespace Multiplayer::Net
                 if (mSockets->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK)
                     return -1;
                 return status.m_nPing;
+            }
+
+            std::size_t unacknowledged(ConnectionId connection) const override
+            {
+                SteamNetConnectionRealTimeStatus_t status;
+                if (mSockets->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK)
+                    return 0;
+                return static_cast<std::size_t>(status.m_cbPendingReliable + status.m_cbSentUnackedReliable);
             }
 
         private:
