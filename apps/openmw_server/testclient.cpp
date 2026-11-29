@@ -304,6 +304,8 @@ int main(int argc, char** argv)
     bool used = false;
     std::size_t inventoryStacks = 0;
     std::vector<Protocol::InventoryItem> told; // the inventory as the server last told it
+    std::optional<Protocol::ServiceOpen> goods; // the last barter's goods
+    bool holdTalk = false; // a service step keeps the conversation open, as its window does
     std::optional<Clock::time_point> dropSent; // --juggle: waiting for the server to answer a drop
     Clock::time_point nextDrop = start;
     std::size_t juggles = 0;
@@ -444,6 +446,22 @@ int main(int argc, char** argv)
                 }
                 else if (std::get_if<Protocol::LevelUpReady>(&message))
                     std::printf("%s: LEVEL UP READY\n", name.c_str());
+                else if (const auto* service = std::get_if<Protocol::ServiceOpen>(&message))
+                {
+                    std::string list;
+                    for (const Protocol::InventoryItem& item : service->mGoods)
+                        list += " " + item.mRecord + " x" + std::to_string(item.mCount) + ",";
+                    std::printf("%s: SERVICE %u from %u, gold %d:%s\n", name.c_str(), service->mService,
+                        service->mActor.mIndex, service->mGold, list.c_str());
+                    if (service->mService == 1)
+                        goods = *service;
+                }
+                else if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
+                {
+                    static const char* const outcomes[] = { "haggled down", "traded", "refused", "stolen goods taken" };
+                    std::printf("%s: TRADE %s; its gold now %d\n", name.c_str(),
+                        traded->mAccepted < 4 ? outcomes[traded->mAccepted] : "?", traded->mGold);
+                }
                 else if (const auto* rested = std::get_if<Protocol::Rested>(&message))
                 {
                     std::printf("%s: RESTED %u hours\n", name.c_str(), rested->mHours);
@@ -544,8 +562,8 @@ int main(int argc, char** argv)
                 {
                     static const char* const statuses[]
                         = { "greets", "answers", "will not talk", "ends the conversation", "starts talking unasked" };
-                    std::printf("%s: speaker %u %s\n", name.c_str(), reply->mActor.mIndex,
-                        reply->mStatus < 5 ? statuses[reply->mStatus] : "?");
+                    std::printf("%s: speaker %u %s (disposition %d, gold %d)\n", name.c_str(), reply->mActor.mIndex,
+                        reply->mStatus < 5 ? statuses[reply->mStatus] : "?", reply->mDisposition, reply->mGold);
                     // --resist says goodbye to an arresting guard
                     if (reply->mStatus == Protocol::DialogueReply::sForced && resist)
                     {
@@ -685,8 +703,11 @@ int main(int argc, char** argv)
                             saidGoodbye = true;
                             std::printf("%s: says goodbye\n", name.c_str());
                         }
-                        pendingAction = next;
-                        pendingAt = Clock::now() + std::chrono::seconds(2);
+                        if (!holdTalk)
+                        {
+                            pendingAction = next;
+                            pendingAt = Clock::now() + std::chrono::seconds(2);
+                        }
                     }
                 }
                 else if (const auto* info = std::get_if<Protocol::AccountInfo>(&message))
@@ -1114,6 +1135,46 @@ int main(int argc, char** argv)
             }
             else if (step == "wait")
             {
+            }
+            else if (step.rfind("service ", 0) == 0)
+            {
+                // "service barter|repair|spells|training|travel", as the dialogue window's buttons
+                static const std::map<std::string, int> services{ { "barter", 1 }, { "repair", 2 }, { "spells", 3 },
+                    { "training", 4 }, { "travel", 5 } };
+                const auto found = services.find(step.substr(8));
+                Protocol::DialogueAction action;
+                action.mKind = Protocol::DialogueAction::sService;
+                action.mChoice = found != services.end() ? found->second : 0;
+                holdTalk = true;
+                pendingAction.reset();
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+            }
+            else if ((step.rfind("buy ", 0) == 0 || step.rfind("sell ", 0) == 0) && goods)
+            {
+                // "buy|sell RECORD COUNT OFFER": OFFER is what the player pays or asks
+                const bool buying = step[0] == 'b';
+                const std::string rest = step.substr(buying ? 4 : 5);
+                const std::size_t offerAt = rest.rfind(' ');
+                const std::size_t countAt = rest.rfind(' ', offerAt - 1);
+                const std::string record = rest.substr(0, countAt);
+                const int count = std::stoi(rest.substr(countAt + 1, offerAt - countAt - 1));
+                const int offer = std::stoi(rest.substr(offerAt + 1));
+                Protocol::Trade trade;
+                trade.mMerchant = goods->mActor;
+                trade.mBalance = buying ? -offer : offer;
+                for (const Protocol::InventoryItem& item : buying ? goods->mGoods : told)
+                {
+                    if (!Misc::StringUtils::ciEqual(item.mRecord, record) || item.mCount < count || item.mSlot >= 0)
+                        continue;
+                    Protocol::InventoryItem line = item;
+                    line.mCount = count;
+                    line.mSlot = -1;
+                    (buying ? trade.mBought : trade.mSold).push_back(line);
+                    break;
+                }
+                std::printf("%s: offers %d to %s %s x%d\n", name.c_str(), trade.mBalance, buying ? "buy" : "sell",
+                    record.c_str(), count);
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(trade)), Net::Delivery::Reliable);
             }
             else if (step.rfind("drop ", 0) == 0)
             {

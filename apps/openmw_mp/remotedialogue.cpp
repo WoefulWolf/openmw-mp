@@ -6,6 +6,9 @@
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwgui/dialogue.hpp"
 #include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwbase/world.hpp"
+#include "../openmw/mwmechanics/npcstats.hpp"
+#include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/cellref.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
@@ -102,11 +105,16 @@ namespace OMWMp
         return found == mTopicFlags.end() ? 0 : found->second;
     }
 
-    bool RemoteDialogueManager::checkServiceRefused(ResponseCallback* callback, ServiceType /*service*/)
+    bool RemoteDialogueManager::checkServiceRefused(ResponseCallback* callback, ServiceType service)
     {
-        // Services need the server; not supported yet
-        if (callback)
-            callback->addResponse({}, "That is not available in multiplayer yet.");
+        // The server decides: a refusal comes as an answer, a service as its window opening
+        if (!mActive)
+            return true;
+        mCallback = callback;
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sService;
+        action.mChoice = static_cast<std::int32_t>(service);
+        mSend(action);
         return true;
     }
 
@@ -137,6 +145,22 @@ namespace OMWMp
         }
         if (reply.mActor.mIndex != mSpeaker.mIndex || reply.mActor.mContentFile != mSpeaker.mContentFile)
             return; // a conversation we already left
+        // The server's disposition and gold for this character, so the bar and the prices match it
+        if (const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(
+                ESM::RefNum{ reply.mActor.mIndex, reply.mActor.mContentFile });
+            !actor.isEmpty() && actor.getClass().isActor())
+        {
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            stats.setGoldPool(reply.mGold);
+            stats.setLastRestockTime(MWBase::Environment::get().getWorld()->getTimeStamp());
+            if (actor.getClass().isNpc())
+            {
+                MWMechanics::NpcStats& npc = actor.getClass().getNpcStats(actor);
+                npc.setBaseDisposition(reply.mDisposition);
+                npc.setCrimeDispositionModifier(reply.mCrimeDisposition);
+                npc.setCrimeId(-1);
+            }
+        }
         if (!mActive && mRequested)
         {
             // Only a greeting opens the window

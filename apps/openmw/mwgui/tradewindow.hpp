@@ -1,6 +1,10 @@
 #ifndef MWGUI_TRADEWINDOW_H
 #define MWGUI_TRADEWINDOW_H
 
+#include <functional>
+#include <vector>
+
+#include "itemmodel.hpp"
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
 
@@ -19,6 +23,12 @@ namespace MWGui
     class ItemView;
     class SortFilterItemModel;
     class TradeItemModel;
+
+    /// An item's trading value, scaled by its condition
+    int getEffectiveValue(MWWorld::Ptr item, int count);
+
+    /// The bargaining roll; raises Mercantile on success
+    bool haggle(const MWWorld::Ptr& player, const MWWorld::Ptr& merchant, int playerOffer, int merchantOffer);
 
     class TradeWindow : public WindowBase, public ReferenceInterface
     {
@@ -45,6 +55,14 @@ namespace MWGui
         EventHandle_TradeDone eventTradeDone;
 
         std::string_view getWindowIdForLua() const override { return "Trade"; }
+
+        /// If it returns true, the offer is answered elsewhere (offerAnswered) instead of traded here
+        using OfferHook = std::function<bool(const MWWorld::Ptr& merchant, int balance,
+            const std::vector<ItemStack>& bought, const std::vector<ItemStack>& sold)>;
+        static void setOfferHook(OfferHook hook);
+        /// The merchant's own inventory holds all its goods; its containers and world items aren't added
+        static void setActorGoodsOnly(bool only);
+        void offerAnswered(bool accepted);
 
         bool onControllerButtonEvent(const SDL_ControllerButtonEvent& arg) override;
         void setActiveControllerWindow(bool active) override;

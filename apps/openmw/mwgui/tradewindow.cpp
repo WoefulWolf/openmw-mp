@@ -34,7 +34,12 @@
 
 namespace
 {
+    MWGui::TradeWindow::OfferHook sOfferHook;
+    bool sActorGoodsOnly = false;
+}
 
+namespace MWGui
+{
     int getEffectiveValue(MWWorld::Ptr item, int count)
     {
         float price = static_cast<float>(item.getClass().getValue(item));
@@ -114,10 +119,30 @@ namespace
 
         return true;
     }
-}
 
-namespace MWGui
-{
+    void TradeWindow::setOfferHook(OfferHook hook)
+    {
+        sOfferHook = std::move(hook);
+    }
+
+    void TradeWindow::setActorGoodsOnly(bool only)
+    {
+        sActorGoodsOnly = only;
+    }
+
+    void TradeWindow::offerAnswered(bool accepted)
+    {
+        if (!accepted)
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage9}");
+            return;
+        }
+        mTradeModel->abort();
+        MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getTradeModel()->abort();
+        eventTradeDone();
+        MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Item Gold Up"));
+        MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Barter);
+    }
     TradeWindow::TradeWindow()
         : WindowBase("openmw_trade_window.layout")
         , mSortModel(nullptr)
@@ -208,10 +233,12 @@ namespace MWGui
         std::vector<MWWorld::Ptr> itemSources;
         // Important: actor goes first, so purchased items come out of the actor's pocket first
         itemSources.push_back(actor);
-        MWBase::Environment::get().getWorld()->getContainersOwnedBy(actor, itemSources);
-
         std::vector<MWWorld::Ptr> worldItems;
-        MWBase::Environment::get().getWorld()->getItemsOwnedBy(actor, worldItems);
+        if (!sActorGoodsOnly)
+        {
+            MWBase::Environment::get().getWorld()->getContainersOwnedBy(actor, itemSources);
+            MWBase::Environment::get().getWorld()->getItemsOwnedBy(actor, worldItems);
+        }
 
         auto tradeModel
             = std::make_unique<TradeItemModel>(std::make_unique<ContainerItemModel>(itemSources, worldItems), mPtr);
@@ -424,6 +451,9 @@ namespace MWGui
             MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog2}");
             return;
         }
+
+        if (sOfferHook && sOfferHook(mPtr, mCurrentBalance, playerBought, merchantBought))
+            return;
 
         // check if the player is attempting to sell back an item stolen from this actor
         for (const ItemStack& itemStack : merchantBought)

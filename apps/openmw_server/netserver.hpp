@@ -232,6 +232,7 @@ namespace OMWServer
             std::vector<std::byte> mSavedCharacter;
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
+            std::optional<ESM::RefNum> mBarterWith; // the merchant whose goods it was sent
             std::optional<ESM::RefNum> mArrestedBy; // guard in an arrest conversation
             std::vector<ESM::RefNum> mHeldAttackers; // held off during the arrest
             int mJailDays = 0; // served once the conversation ends
@@ -462,6 +463,12 @@ namespace OMWServer
         /// The taken copy gets a new refnum so the content's original can respawn
         void freeTakenRefNum(const PendingRemoval& removal);
         void carryLocals(std::uint32_t playerId, const ESM::RefNum& from, const ESM::RefNum& to);
+        /// In the story scope: the merchant's gold for that character, as vanilla resets it
+        void restockGold(const MWWorld::Ptr& merchant);
+        /// In the story scope: opens a service the speaker gives, or says why not
+        void openService(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& speaker,
+            MWBase::DialogueManager::ServiceType service, MWBase::DialogueManager::ResponseCallback& said);
+        void handleTrade(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Trade& trade);
         /// Respawned objects that clients still hide
         void tellRestored(const std::vector<ESM::RefNum>& restored);
         /// Per-cell reset times for door tooltips

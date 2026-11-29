@@ -50,6 +50,7 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwgui/levelupdialog.hpp"
 #include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwgui/tradewindow.hpp"
 #include "../openmw/mwgui/waitdialog.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
@@ -266,6 +267,8 @@ namespace OMWMp
         MWMechanics::setToolHooks({}, {});
         MWGui::WaitDialog::setRestHook({});
         MWGui::LevelupDialog::setLevelUpHook({});
+        MWGui::TradeWindow::setOfferHook({});
+        MWGui::TradeWindow::setActorGoodsOnly(false);
         MWWorld::World::setBoltHook({});
     }
 
@@ -375,15 +378,7 @@ namespace OMWMp
                 if (mEndpoint && !mDisconnected)
                     mEndpoint->send(mConnection, Protocol::encode(message), Net::Delivery::Reliable);
             },
-            [this](const MWWorld::Ptr& actor) {
-                // The content's RefNum, or the server's for a copy we placed
-                const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-                Protocol::RefNum server{ refNum.mIndex, refNum.mContentFile };
-                if (const auto known = mLocalToServer.find(key(server)); known != mLocalToServer.end())
-                    server = { static_cast<std::uint32_t>(known->second & 0xffffffffu),
-                        static_cast<std::int32_t>(known->second >> 32) };
-                return server;
-            });
+            [this](const MWWorld::Ptr& actor) { return serverRef(actor); });
         // The environment is only handed out const; hooks may swap the dialogue manager
         const_cast<MWBase::Environment&>(MWBase::Environment::get()).setDialogueManager(*mDialogue);
 
@@ -446,6 +441,22 @@ namespace OMWMp
                     Protocol::encode(Protocol::ClientMessage(Protocol::Rest{
                         static_cast<std::uint8_t>(std::clamp(hours, 1, 24)), static_cast<std::uint8_t>(sleep ? 1 : 0) })),
                     Net::Delivery::Reliable);
+            return true;
+        });
+        // The server prices and haggles the trade; the merchant's goods are what it sent
+        MWGui::TradeWindow::setActorGoodsOnly(true);
+        MWGui::TradeWindow::setOfferHook([this](const MWWorld::Ptr& merchant, int balance,
+                                             const std::vector<MWGui::ItemStack>& bought,
+                                             const std::vector<MWGui::ItemStack>& sold) {
+            Protocol::Trade trade;
+            trade.mMerchant = serverRef(merchant);
+            trade.mBalance = balance;
+            for (const MWGui::ItemStack& stack : bought)
+                trade.mBought.push_back(wireItem(stack.mBase, static_cast<int>(stack.mCount)));
+            for (const MWGui::ItemStack& stack : sold)
+                trade.mSold.push_back(wireItem(stack.mBase, static_cast<int>(stack.mCount)));
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(trade)), Net::Delivery::Reliable);
             return true;
         });
         MWGui::LevelupDialog::setLevelUpHook([this](const std::vector<ESM::RefId>& attributes) {
@@ -556,6 +567,29 @@ namespace OMWMp
         if (const auto* notice = std::get_if<Protocol::Notice>(&message))
         {
             MWBase::Environment::get().getWindowManager()->messageBox(withOwnKeys(notice->mText));
+            return;
+        }
+        if (const auto* service = std::get_if<Protocol::ServiceOpen>(&message))
+        {
+            openService(*service);
+            return;
+        }
+        if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
+        {
+            if (const MWWorld::Ptr merchant = localObject(traded->mMerchant);
+                !merchant.isEmpty() && merchant.getClass().isActor())
+                merchant.getClass().getCreatureStats(merchant).setGoldPool(traded->mGold);
+            // 0 haggled down, 1 traded, 2 refused (its notice says why), 3 stolen goods taken back
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            if (!windows.containsMode(MWGui::GM_Barter))
+                return;
+            if (traded->mAccepted <= 1)
+                windows.getTradeWindow()->offerAnswered(traded->mAccepted == 1);
+            else if (traded->mAccepted == 3)
+            {
+                windows.removeGuiMode(MWGui::GM_Barter);
+                windows.exitCurrentGuiMode();
+            }
             return;
         }
         if (const auto* restMenu = std::get_if<Protocol::RestMenu>(&message))
@@ -1331,6 +1365,69 @@ namespace OMWMp
         if (!effect.mModel.empty())
             animation->addEffect(effect.mModel, effect.mEffectId, effect.mLoop != 0, effect.mBone, effect.mTexture,
                 effect.mAmbientLight != 0);
+    }
+
+    Protocol::RefNum ClientHook::serverRef(const MWWorld::Ptr& object) const
+    {
+        // The content's RefNum, or the server's for a copy we placed
+        const ESM::RefNum refNum = object.getCellRef().getRefNum();
+        Protocol::RefNum server{ refNum.mIndex, refNum.mContentFile };
+        if (const auto known = mLocalToServer.find(key(server)); known != mLocalToServer.end())
+            server = { static_cast<std::uint32_t>(known->second & 0xffffffffu),
+                static_cast<std::int32_t>(known->second >> 32) };
+        return server;
+    }
+
+    Protocol::InventoryItem ClientHook::wireItem(const MWWorld::Ptr& item, int count)
+    {
+        Protocol::InventoryItem wire;
+        const MWWorld::CellRef& ref = item.getCellRef();
+        wire.mRecord = ref.getRefId().serializeText();
+        wire.mCount = count;
+        if (item.getClass().hasItemHealth(item))
+            wire.mCharge = ref.getCharge();
+        wire.mEnchantCharge = ref.getEnchantmentCharge();
+        if (!ref.getSoul().empty())
+            wire.mSoul = ref.getSoul().serializeText();
+        return wire;
+    }
+
+    void ClientHook::openService(const Protocol::ServiceOpen& service)
+    {
+        const MWWorld::Ptr actor = localObject(service.mActor);
+        if (actor.isEmpty() || !actor.getClass().isActor())
+            return;
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (service.mService == MWBase::DialogueManager::Barter)
+        {
+            // Its goods as the server has them: what it carries unequipped, and its containers'
+            MWWorld::ContainerStore& store = actor.getClass().getContainerStore(actor);
+            MWWorld::InventoryStore* inventory
+                = actor.getClass().hasInventoryStore(actor) ? &actor.getClass().getInventoryStore(actor) : nullptr;
+            std::vector<MWWorld::Ptr> old;
+            for (const MWWorld::Ptr& item : store)
+                if (inventory == nullptr || !inventory->isEquipped(item))
+                    old.push_back(item);
+            for (const MWWorld::Ptr& item : old)
+                store.remove(item, item.getCellRef().getCount());
+            const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+            for (const Protocol::InventoryItem& good : service.mGoods)
+            {
+                const ESM::RefId record = ESM::RefId::deserializeText(good.mRecord);
+                if (records.find(record) == 0)
+                    continue;
+                MWWorld::ManualRef ref(records, record, good.mCount);
+                MWWorld::CellRef& cellRef = ref.getPtr().getCellRef();
+                if (good.mCharge != -1)
+                    cellRef.setCharge(good.mCharge);
+                cellRef.setEnchantmentCharge(good.mEnchantCharge);
+                if (!good.mSoul.empty())
+                    cellRef.setSoul(ESM::RefId::deserializeText(good.mSoul));
+                store.add(ref.getPtr(), good.mCount, false);
+            }
+            actor.getClass().getCreatureStats(actor).setGoldPool(service.mGold);
+            windows.pushGuiMode(MWGui::GM_Barter, actor);
+        }
     }
 
     void ClientHook::playLoop(const Protocol::WorldSound& sound)

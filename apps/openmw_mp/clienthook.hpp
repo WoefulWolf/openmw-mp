@@ -125,6 +125,9 @@ namespace OMWMp
         void applyCharacter(const Multiplayer::Protocol::CharacterStats& character);
         void playSound(const Multiplayer::Protocol::WorldSound& sound);
         void playLoop(const Multiplayer::Protocol::WorldSound& sound);
+        static Multiplayer::Protocol::InventoryItem wireItem(const MWWorld::Ptr& item, int count);
+        Multiplayer::Protocol::RefNum serverRef(const MWWorld::Ptr& object) const;
+        void openService(const Multiplayer::Protocol::ServiceOpen& service);
         /// Loops the server keeps play whenever their object is in the scene
         void updateLoops();
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);

@@ -23,6 +23,7 @@
 #include "../openmw/mwbase/scriptmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
+#include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwscript/interpretercontext.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
 #include "../openmw/mwworld/class.hpp"
@@ -62,6 +63,38 @@ namespace OMWServer
         constexpr std::uint32_t recordCrimes = ESM::fourCC("MPCR");
         // As vanilla saves the player's
         constexpr std::uint32_t recordStolenItems = ESM::fourCC("MPST");
+        // Actor, disposition, crime disposition and id, gold, restock time
+        constexpr std::uint32_t recordAcquaintance = ESM::fourCC("MPAQ");
+
+        Story::Acquaintance acquaintanceOf(const MWWorld::Ptr& actor)
+        {
+            Story::Acquaintance values;
+            const MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            values.mGold = stats.getGoldPool();
+            values.mRestocked = stats.getLastRestockTime();
+            if (actor.getClass().isNpc())
+            {
+                const MWMechanics::NpcStats& npc = actor.getClass().getNpcStats(actor);
+                values.mDisposition = npc.getBaseDisposition();
+                values.mCrimeDisposition = npc.getCrimeDispositionModifier();
+                values.mCrimeId = npc.getCrimeId();
+            }
+            return values;
+        }
+
+        void setAcquaintance(const MWWorld::Ptr& actor, const Story::Acquaintance& values)
+        {
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            stats.setGoldPool(values.mGold);
+            stats.setLastRestockTime(values.mRestocked);
+            if (actor.getClass().isNpc())
+            {
+                MWMechanics::NpcStats& npc = actor.getClass().getNpcStats(actor);
+                npc.setBaseDisposition(values.mDisposition);
+                npc.setCrimeDispositionModifier(values.mCrimeDisposition);
+                npc.setCrimeId(values.mCrimeId);
+            }
+        }
 
         // A nested scope would restore the wrong state
         bool sInScope = false;
@@ -164,6 +197,18 @@ namespace OMWServer
             mStolenItems.write(writer);
             writer.endRecord(recordStolenItems);
         }
+        for (const auto& [refNum, actor] : mAcquaintances)
+        {
+            writer.startRecord(recordAcquaintance);
+            writer.writeFormId(refNum, true, "FRMR");
+            writer.writeHNT("DISP", static_cast<std::int32_t>(actor.mDisposition));
+            writer.writeHNT("CRDI", static_cast<std::int32_t>(actor.mCrimeDisposition));
+            writer.writeHNT("CRID", static_cast<std::int32_t>(actor.mCrimeId));
+            writer.writeHNT("GOLD", static_cast<std::int32_t>(actor.mGold));
+            writer.writeHNT("RSHR", actor.mRestocked.getHour());
+            writer.writeHNT("RSDY", static_cast<std::int32_t>(actor.mRestocked.getDay()));
+            writer.endRecord(recordAcquaintance);
+        }
     }
 
     bool Story::readRecord(ESM::ESMReader& reader, std::uint32_t type)
@@ -242,6 +287,26 @@ namespace OMWServer
             case recordStolenItems:
                 mStolenItems.load(reader);
                 break;
+            case recordAcquaintance:
+            {
+                ESM::RefNum refNum = reader.getFormId(true, "FRMR");
+                std::int32_t disposition = 0;
+                std::int32_t crimeDisposition = 0;
+                std::int32_t crimeId = -1;
+                std::int32_t gold = 0;
+                float hour = 0;
+                std::int32_t day = 0;
+                reader.getHNT(disposition, "DISP");
+                reader.getHNT(crimeDisposition, "CRDI");
+                reader.getHNT(crimeId, "CRID");
+                reader.getHNT(gold, "GOLD");
+                reader.getHNT(hour, "RSHR");
+                reader.getHNT(day, "RSDY");
+                if (reader.applyContentFileMapping(refNum))
+                    mAcquaintances[refNum]
+                        = Acquaintance{ disposition, crimeDisposition, crimeId, gold, MWWorld::TimeStamp(hour, day) };
+                break;
+            }
             case recordQuestCopy:
             {
                 ESM::RefNum refNum = reader.getFormId(true, "FRMR");
@@ -430,6 +495,7 @@ namespace OMWServer
             mechanics.setDeathCount(actor, mechanics.countDeaths(actor) + count);
         mLastGenerated = mEnvironment.getWorldModel()->getLastGeneratedRefNum();
         MWScript::setMemberLocalsHook([this](const MWWorld::Ptr& object) { useLocals(object); });
+        mPhase.mScope = this;
         MWScript::setPhaseHook(&mPhase);
     }
 
@@ -527,11 +593,30 @@ namespace OMWServer
 
     MWWorld::Ptr StoryScope::Phase::resolve(const MWWorld::Ptr& object) const
     {
-        const auto known = mStory.copies().find(object.getCellRef().getRefNum());
-        if (known == mStory.copies().end())
-            return object;
-        const MWWorld::Ptr copy = MWBase::Environment::get().getWorldModel()->getPtr(known->second);
-        return copy.isEmpty() || copy.mRef->isDeleted() ? object : copy;
+        MWWorld::Ptr resolved = object;
+        if (const auto known = mStory.copies().find(object.getCellRef().getRefNum()); known != mStory.copies().end())
+        {
+            const MWWorld::Ptr copy = MWBase::Environment::get().getWorldModel()->getPtr(known->second);
+            if (!copy.isEmpty() && !copy.mRef->isDeleted())
+                resolved = copy;
+        }
+        if (mScope != nullptr)
+            mScope->useActor(resolved);
+        return resolved;
+    }
+
+    void StoryScope::useActor(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty() || !actor.getClass().isActor() || actor.mRef->isDeleted())
+            return;
+        const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+        if (!refNum.isSet()
+            || std::any_of(mActors.begin(), mActors.end(), [&](const auto& used) { return used.first == refNum; }))
+            return;
+        const Story::Acquaintance world = acquaintanceOf(actor);
+        const auto [own, first] = mStory.acquaintances().try_emplace(refNum, world);
+        setAcquaintance(actor, own->second);
+        mActors.emplace_back(refNum, world);
     }
 
     void StoryScope::useLocals(const MWWorld::Ptr& object)
@@ -573,6 +658,15 @@ namespace OMWServer
             const MWWorld::Ptr object = worldModel.getPtr(refNum);
             if (!object.isEmpty() && object.isInCell() && !object.mRef->isDeleted())
                 mStory.phase()[refNum] = object.getRefData().isEnabled();
+        }
+        // The story keeps how actors stand with it; the world's go back
+        for (const auto& [refNum, world] : mActors)
+        {
+            const MWWorld::Ptr actor = worldModel.getPtr(refNum);
+            if (actor.isEmpty())
+                continue;
+            mStory.acquaintances()[refNum] = acquaintanceOf(actor);
+            setAcquaintance(actor, world);
         }
         // By RefNum, as a script may have moved the object
         for (const ESM::RefNum& refNum : mSwapped)

@@ -60,6 +60,8 @@
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/disease.hpp"
+#include "../openmw/mwgui/tradewindow.hpp"
+#include <components/misc/strings/format.hpp>
 #include "../openmw/mwmechanics/npcstats.hpp"
 #include "../openmw/mwmechanics/magiceffects.hpp"
 #include "../openmw/mwworld/inventorystore.hpp"
@@ -986,6 +988,8 @@ namespace OMWServer
         }
         else if (const auto* rest = std::get_if<Protocol::Rest>(&message))
             handleRest(connection, player, *rest);
+        else if (const auto* trade = std::get_if<Protocol::Trade>(&message))
+            handleTrade(connection, player, *trade);
         else if (const auto* levelUp = std::get_if<Protocol::LevelUp>(&message))
             handleLevelUp(player, *levelUp);
         else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
@@ -1919,8 +1923,284 @@ namespace OMWServer
                 }
                 reply.mGoodbye = dialogue.isGoodbye() ? 1 : 0;
             }
+            // The story's own, swapped in
+            if (const MWWorld::Ptr actor = MWBase::Environment::get().getWorldModel()->getPtr(speaker);
+                !actor.isEmpty() && actor.getClass().isActor())
+            {
+                reply.mGold = actor.getClass().getCreatureStats(actor).getGoldPool();
+                if (actor.getClass().isNpc())
+                {
+                    const MWMechanics::NpcStats& stats = actor.getClass().getNpcStats(actor);
+                    reply.mDisposition = stats.getBaseDisposition();
+                    reply.mCrimeDisposition = stats.getCrimeDispositionModifier();
+                }
+            }
             return reply;
         }
+    }
+
+    void NetServer::restockGold(const MWWorld::Ptr& merchant)
+    {
+        // As the vanilla dialogue window: a merchant's gold comes back after fBarterGoldResetDelay hours
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWMechanics::CreatureStats& stats = merchant.getClass().getCreatureStats(merchant);
+        const float delay = world.getStore().get<ESM::GameSetting>().find("fBarterGoldResetDelay")->mValue.getFloat();
+        if (world.getTimeStamp() >= stats.getLastRestockTime() + delay)
+        {
+            stats.setGoldPool(merchant.getClass().getBaseGold(merchant));
+            stats.setLastRestockTime(world.getTimeStamp());
+        }
+    }
+
+    namespace
+    {
+        // What a merchant sells, as the barter window lists it: the merchant first, then the containers it owns
+        std::vector<MWWorld::Ptr> merchantSources(const MWWorld::Ptr& merchant)
+        {
+            std::vector<MWWorld::Ptr> sources{ merchant };
+            MWBase::Environment::get().getWorld()->getContainersOwnedBy(merchant, sources);
+            return sources;
+        }
+
+        bool sellable(const MWWorld::Ptr& merchant, const MWWorld::Ptr& item, int services, bool merchants)
+        {
+            if (item.getCellRef().getRefId() == MWWorld::ContainerStore::sGoldId
+                || !item.getClass().showsInInventory(item) || !item.getClass().canSell(item, services))
+                return false;
+            // The merchant keeps what it wears
+            if (merchants && item.getContainerStore() != nullptr && merchant.getClass().hasInventoryStore(merchant)
+                && item.getContainerStore() == &merchant.getClass().getContainerStore(merchant)
+                && merchant.getClass().getInventoryStore(merchant).isEquipped(item))
+                return false;
+            return true;
+        }
+
+        // The stack as the client saw it
+        bool sameItem(const MWWorld::Ptr& item, const Protocol::InventoryItem& wanted)
+        {
+            const MWWorld::CellRef& ref = item.getCellRef();
+            if (!Misc::StringUtils::ciEqual(ref.getRefId().serializeText(), wanted.mRecord)
+                || ref.getCount() < wanted.mCount)
+                return false;
+            const std::int32_t charge = item.getClass().hasItemHealth(item) ? ref.getCharge() : -1;
+            const std::string soul = ref.getSoul().empty() ? std::string() : ref.getSoul().serializeText();
+            return charge == wanted.mCharge && std::abs(ref.getEnchantmentCharge() - wanted.mEnchantCharge) < 0.5f
+                && soul == wanted.mSoul;
+        }
+
+        // The window's price for a trade, positive when the merchant pays (TradeWindow::updateOffer)
+        int merchantOffer(const MWWorld::Ptr& merchant, const std::vector<std::pair<MWWorld::Ptr, int>>& bought,
+            const std::vector<std::pair<MWWorld::Ptr, int>>& sold)
+        {
+            MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+            int offer = 0;
+            for (const auto& [item, count] : bought)
+            {
+                const int basePrice = MWGui::getEffectiveValue(item, count);
+                const int cap = static_cast<int>(std::max(1.f, 0.75f * basePrice));
+                offer -= std::max(cap, mechanics.getBarterOffer(merchant, basePrice, true));
+            }
+            for (const auto& [item, count] : sold)
+            {
+                const int basePrice = MWGui::getEffectiveValue(item, count);
+                const int cap = static_cast<int>(std::max(1.f, 0.75f * basePrice));
+                const int selling = mechanics.getBarterOffer(merchant, basePrice, false);
+                offer += merchant.getClass().isNpc() ? std::min(cap, selling) : selling;
+            }
+            return offer;
+        }
+    }
+
+    void NetServer::openService(Net::ConnectionId connection, Player& player, const MWWorld::Ptr& speaker,
+        MWBase::DialogueManager::ServiceType service, MWBase::DialogueManager::ResponseCallback& said)
+    {
+        MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
+        if (service != MWBase::DialogueManager::Barter)
+        {
+            said.addResponse({}, "That is not available in multiplayer yet.");
+            return;
+        }
+        const int services = speaker.getClass().getServices(speaker);
+        if ((services & ESM::NPC::AllItems) == 0)
+            return;
+        // The speaker's own refusal ("I don't deal with your kind"), as stock checks it
+        if (dialogue.checkServiceRefused(&said, service))
+        {
+            Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId() << " won't trade with " << player.mName;
+            return;
+        }
+        Protocol::ServiceOpen open;
+        open.mActor = toWireRefNum(speaker.getCellRef().getRefNum());
+        open.mService = static_cast<std::uint8_t>(service);
+        for (const MWWorld::Ptr& source : merchantSources(speaker))
+        {
+            MWWorld::ContainerStore& store = source.getClass().getContainerStore(source);
+            store.resolve();
+            for (const MWWorld::Ptr& item : store)
+            {
+                if (!sellable(speaker, item, services, true) || open.mGoods.size() >= Protocol::maxInventoryItems)
+                    continue;
+                Protocol::InventoryItem good = Containers::itemOf(item);
+                open.mGoods.push_back(std::move(good));
+            }
+        }
+        open.mGold = speaker.getClass().getCreatureStats(speaker).getGoldPool();
+        player.mBarterWith = speaker.getCellRef().getRefNum();
+        Log(Debug::Info) << "Network: " << player.mName << " barters with " << speaker.getCellRef().getRefId() << " ("
+                         << open.mGoods.size() << " goods, " << open.mGold << " gold)";
+        send(connection, open, Net::Delivery::Reliable);
+    }
+
+    void NetServer::handleTrade(Net::ConnectionId connection, Player& player, const Protocol::Trade& trade)
+    {
+        const ESM::RefNum refNum{ trade.mMerchant.mIndex, trade.mMerchant.mContentFile };
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (!player.mStory || body.isEmpty() || player.mBarterWith != refNum || player.mTalkingTo != refNum)
+            return;
+        const MWWorld::Ptr merchant = speakerFor(player, refNum, 2.f);
+        if (merchant.isEmpty())
+            return;
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        scope.useLocals(merchant);
+        scope.useActor(merchant);
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        const MWWorld::Store<ESM::GameSetting>& gmst = world.getStore().get<ESM::GameSetting>();
+        MWMechanics::CreatureStats& merchantStats = merchant.getClass().getCreatureStats(merchant);
+        MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
+        const int services = merchant.getClass().getServices(merchant);
+        Protocol::TradeResult result;
+        result.mMerchant = trade.mMerchant;
+        const auto answer = [&](std::uint8_t accepted) {
+            result.mAccepted = accepted;
+            result.mGold = merchantStats.getGoldPool();
+            send(connection, result, Net::Delivery::Reliable);
+        };
+
+        // The stacks the client means, each used once
+        std::vector<std::pair<MWWorld::Ptr, int>> bought;
+        std::vector<std::pair<MWWorld::Ptr, int>> sold;
+        const auto taken = [](const std::vector<std::pair<MWWorld::Ptr, int>>& lines, const MWWorld::Ptr& item) {
+            return std::any_of(lines.begin(), lines.end(), [&](const auto& line) { return line.first == item; });
+        };
+        const std::vector<MWWorld::Ptr> sources = merchantSources(merchant);
+        for (const Protocol::InventoryItem& wanted : trade.mBought)
+        {
+            MWWorld::Ptr found;
+            for (const MWWorld::Ptr& source : sources)
+            {
+                for (const MWWorld::Ptr& item : source.getClass().getContainerStore(source))
+                    if (sellable(merchant, item, services, true) && sameItem(item, wanted) && !taken(bought, item))
+                    {
+                        found = item;
+                        break;
+                    }
+                if (!found.isEmpty())
+                    break;
+            }
+            if (found.isEmpty())
+            {
+                player.mNotices.push_back("#{sBarterDialog11}");
+                answer(2);
+                return;
+            }
+            bought.emplace_back(found, wanted.mCount);
+        }
+        for (const Protocol::InventoryItem& wanted : trade.mSold)
+        {
+            MWWorld::Ptr found;
+            for (const MWWorld::Ptr& item : bodyStore)
+                if (sellable(merchant, item, services, false) && sameItem(item, wanted) && !taken(sold, item))
+                {
+                    found = item;
+                    break;
+                }
+            if (found.isEmpty())
+            {
+                player.mNotices.push_back("#{sBarterDialog11}");
+                answer(2);
+                return;
+            }
+            sold.emplace_back(found, wanted.mCount);
+        }
+        if (bought.empty() && sold.empty())
+            return;
+
+        const int offer = merchantOffer(merchant, bought, sold);
+        const int balance = trade.mBalance;
+        const int gold = bodyStore.count(MWWorld::ContainerStore::sGoldId);
+        if (balance < 0 && gold < -balance)
+        {
+            player.mNotices.push_back("#{sBarterDialog1}");
+            answer(2);
+            return;
+        }
+        if (balance > 0 && merchantStats.getGoldPool() < balance)
+        {
+            player.mNotices.push_back("#{sBarterDialog2}");
+            answer(2);
+            return;
+        }
+        // Selling back what was stolen from it: confiscated, as stock
+        for (const auto& [item, count] : sold)
+        {
+            if (!mechanics.isItemStolenFrom(item.getCellRef().getRefId(), merchant))
+                continue;
+            player.mNotices.push_back(Misc::StringUtils::format(
+                gmst.find("sNotifyMessage49")->mValue.getString(), item.getClass().getName(item)));
+            mechanics.confiscateStolenItemToOwner(body, item, merchant, count);
+            Log(Debug::Info) << "Network: " << merchant.getCellRef().getRefId() << " takes back what " << player.mName
+                             << " stole from it";
+            answer(3);
+            return;
+        }
+
+        const bool accepted = MWGui::haggle(body, merchant, balance, offer);
+        if (merchant.getClass().isNpc())
+            MWBase::Environment::get().getDialogueManager()->applyBarterDispositionChange(
+                gmst.find(accepted ? "iBarterSuccessDisposition" : "iBarterFailDisposition")->mValue.getInteger());
+        Log(Debug::Info) << "Network: " << player.mName << " offers " << balance << " to "
+                         << merchant.getCellRef().getRefId() << " for " << bought.size() << " bought, " << sold.size()
+                         << " sold (its price " << offer << "): " << (accepted ? "accepted" : "refused");
+        if (!accepted)
+        {
+            answer(0);
+            return;
+        }
+
+        // Bought from the merchant or its containers, sold to the merchant
+        MWWorld::ContainerStore& merchantStore = merchant.getClass().getContainerStore(merchant);
+        std::vector<MWWorld::Ptr> containers;
+        for (const auto& [item, count] : bought)
+        {
+            MWWorld::ContainerStore* from = item.getContainerStore();
+            bodyStore.add(item, count, false);
+            if (from != nullptr)
+            {
+                if (from != &merchantStore && !from->getPtr().isEmpty()
+                    && std::find(containers.begin(), containers.end(), from->getPtr()) == containers.end())
+                    containers.push_back(from->getPtr());
+                from->remove(item, count);
+            }
+        }
+        for (const auto& [item, count] : sold)
+        {
+            merchantStore.add(item, count, false);
+            bodyStore.remove(item, count);
+        }
+        if (balance > 0)
+            bodyStore.add(MWWorld::ContainerStore::sGoldId, balance);
+        else if (balance < 0)
+            bodyStore.remove(MWWorld::ContainerStore::sGoldId, -balance);
+        merchantStats.setGoldPool(merchantStats.getGoldPool() - balance);
+        player.mTouchedCells.insert(merchant.getCell());
+        for (const MWWorld::Ptr& container : containers)
+        {
+            player.mTouchedCells.insert(container.getCell());
+            sendContainerToViewers(container);
+        }
+        answer(1);
     }
 
     MWWorld::Ptr NetServer::speakerFor(const Player& player, const ESM::RefNum& refNum, float reachFactor)
@@ -1976,6 +2256,8 @@ namespace OMWServer
         }
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
         scope.useLocals(speaker);
+        scope.useActor(speaker);
+        restockGold(speaker);
         ConversationStep before = beforeStep(player, speaker, body);
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         if (player.mTalkingTo)
@@ -2006,7 +2288,10 @@ namespace OMWServer
         NoticeCapture notices(player.mNotices, player.mChoices);
         StoryScope scope(mStories.mEnvironment, *player.mStory, body);
         if (!speaker.isEmpty())
+        {
             scope.useLocals(speaker);
+            scope.useActor(speaker);
+        }
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
         DialogueCollector said;
         if (speaker.isEmpty() || action.mKind == Protocol::DialogueAction::sGoodbye)
@@ -2019,7 +2304,14 @@ namespace OMWServer
             return;
         }
         ConversationStep before = beforeStep(player, speaker, body);
-        if (action.mKind == Protocol::DialogueAction::sTopic)
+        if (action.mKind == Protocol::DialogueAction::sService)
+        {
+            if (dialogue.isInChoice() || dialogue.isGoodbye())
+                return;
+            openService(connection, player, speaker,
+                static_cast<MWBase::DialogueManager::ServiceType>(action.mChoice), said);
+        }
+        else if (action.mKind == Protocol::DialogueAction::sTopic)
         {
             // Only topics available here; the window asks by the listed name
             const std::list<std::string> topics = dialogue.getAvailableTopics();
@@ -2622,6 +2914,7 @@ namespace OMWServer
                     NoticeCapture notices(player->mNotices, player->mChoices);
                     StoryScope scope(mStories.mEnvironment, *player->mStory, body);
                     scope.useLocals(current);
+                    scope.useActor(current);
                     MWScript::InterpreterContext context(&current.getRefData().getLocals(), current);
                     scripts.run(scriptId, context);
                 }

@@ -18,6 +18,7 @@
 #include "../openmw/mwscript/locals.hpp"
 #include "../openmw/mwworld/globals.hpp"
 #include "../openmw/mwworld/ptr.hpp"
+#include "../openmw/mwworld/timestamp.hpp"
 
 namespace MWBase
 {
@@ -112,6 +113,17 @@ namespace OMWServer
         std::map<ESM::RefNum, ESM::RefNum>& copies() { return mCopies; }
         const std::map<ESM::RefNum, ESM::RefNum>& copies() const { return mCopies; }
 
+        /// How an actor stands with this character: its disposition, and a merchant's gold for it
+        struct Acquaintance
+        {
+            int mDisposition = 0; // base, as NpcStats keeps it
+            int mCrimeDisposition = 0;
+            int mCrimeId = -1;
+            int mGold = 0;
+            MWWorld::TimeStamp mRestocked;
+        };
+        std::map<ESM::RefNum, Acquaintance>& acquaintances() { return mAcquaintances; }
+
         /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
         std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }
 
@@ -126,6 +138,7 @@ namespace OMWServer
         MWWorld::Globals mGlobals;
         MWScript::GlobalScripts mScripts;
         std::map<ESM::RefNum, ObjectLocals> mObjectLocals;
+        std::map<ESM::RefNum, Acquaintance> mAcquaintances;
         std::map<ESM::RefNum, bool> mPhase;
         std::map<ESM::RefNum, Lock> mLocks;
         std::set<ESM::RefId> mLootedUniques;
@@ -152,6 +165,9 @@ namespace OMWServer
         /// Copied from the world's on first meeting. Scripts reaching objects by name do this.
         void useLocals(const MWWorld::Ptr& object);
 
+        /// The actor's disposition towards this character and its gold for it, from the world's on first meeting
+        void useActor(const MWWorld::Ptr& actor);
+
     private:
         // Enable, Disable, Lock and Unlock on content objects go to the story
         class Phase final : public MWScript::PhaseHook
@@ -168,6 +184,8 @@ namespace OMWServer
             MWWorld::Ptr own(const MWWorld::Ptr& object) override;
             MWWorld::Ptr resolve(const MWWorld::Ptr& object) const override;
 
+            StoryScope* mScope = nullptr; // an actor a script names stands with this character
+
         private:
             Story& mStory;
         };
@@ -178,6 +196,7 @@ namespace OMWServer
         MWBase::Journal* mJournal;
         MWBase::DialogueManager* mDialogue;
         std::vector<ESM::RefNum> mSwapped;
+        std::vector<std::pair<ESM::RefNum, Story::Acquaintance>> mActors; // with the world's, to put back
         ESM::RefNum mLastGenerated; // Objects made after this while the story runs are its own
     };
 }

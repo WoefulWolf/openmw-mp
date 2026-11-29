@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 45;
+    constexpr std::uint16_t protocolVersion = 47;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -122,6 +122,7 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sTopic = 0;
         static constexpr std::uint8_t sChoice = 1;
         static constexpr std::uint8_t sGoodbye = 2;
+        static constexpr std::uint8_t sService = 3; // mChoice: MWBase::DialogueManager::ServiceType
         std::uint8_t mKind = sTopic;
         std::string mTopic; // sTopic: as listed
         std::int32_t mChoice = 0;
@@ -241,6 +242,10 @@ namespace Multiplayer::Protocol
         std::vector<Topic> mTopics;
         std::vector<std::pair<std::string, std::int32_t>> mChoices;
         std::uint8_t mGoodbye = 0; // Only goodbye is left
+        // How the speaker stands with this character: its base and crime disposition, and its gold for trade
+        std::int32_t mDisposition = 0;
+        std::int32_t mCrimeDisposition = 0;
+        std::int32_t mGold = 0;
     };
 
     /// Shown in a message box, as vanilla does
@@ -398,6 +403,16 @@ namespace Multiplayer::Protocol
         std::string mSoul; // Serialized creature id, or empty
     };
 
+    /// The barter window's offer: items as the client saw them, mBalance as the window shows it (negative when the
+    /// player pays). The server prices and haggles it again.
+    struct Trade
+    {
+        RefNum mMerchant;
+        std::int32_t mBalance = 0;
+        std::vector<InventoryItem> mBought;
+        std::vector<InventoryItem> mSold;
+    };
+
     /// Sent whole when the server's copy changes
     struct InventoryState
     {
@@ -511,6 +526,24 @@ namespace Multiplayer::Protocol
     {
     };
 
+    /// A service the speaker gives this character: the client opens its window. For barter, mGoods are what the
+    /// merchant sells (its own and its containers'), and mGold its gold for this character.
+    struct ServiceOpen
+    {
+        RefNum mActor;
+        std::uint8_t mService = 0; // MWBase::DialogueManager::ServiceType
+        std::vector<InventoryItem> mGoods;
+        std::int32_t mGold = 0;
+    };
+
+    /// The answer to a Trade; why not is a Notice
+    struct TradeResult
+    {
+        RefNum mMerchant;
+        std::uint8_t mAccepted = 0; // 0 haggled down, 1 traded, 2 refused (a Notice says why), 3 stolen goods taken
+        std::int32_t mGold = 0; // the merchant's gold for this character after it
+    };
+
     /// A rest the server ran: the screen stays dark a second per hour, as vanilla's progress bar
     struct Rested
     {
@@ -618,12 +651,12 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece, Trade>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

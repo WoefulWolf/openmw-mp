@@ -28,6 +28,7 @@ namespace Multiplayer::Protocol
             Rest = 15,
             LevelUp = 16,
             ClientMapPiece = 17,
+            Trade = 18,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -61,6 +62,8 @@ namespace Multiplayer::Protocol
             CastOutcome = 131,
             ServerMapPiece = 132,
             Rested = 133,
+            ServiceOpen = 134,
+            TradeResult = 135,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -203,6 +206,23 @@ namespace Multiplayer::Protocol
 
             void operator()(const MapPiece& m) const { writeMapPiece(w, Type::ClientMapPiece, m); }
 
+            void operator()(const Trade& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Trade));
+                writeRefNum(w, m.mMerchant);
+                w.write(m.mBalance);
+                for (const std::vector<InventoryItem>* items : { &m.mBought, &m.mSold })
+                {
+                    w.write(static_cast<std::uint16_t>(items->size()));
+                    for (const InventoryItem& item : *items)
+                    {
+                        w.writeString(item.mRecord);
+                        w.write(item.mCount);
+                        writeItemState(w, item);
+                    }
+                }
+            }
+
             void operator()(const LevelUp& m) const
             {
                 w.write(static_cast<std::uint8_t>(Type::LevelUp));
@@ -317,6 +337,9 @@ namespace Multiplayer::Protocol
                     w.write(id);
                 }
                 w.write(m.mGoodbye);
+                w.write(m.mDisposition);
+                w.write(m.mCrimeDisposition);
+                w.write(m.mGold);
             }
 
             void operator()(const Notice& m) const
@@ -348,6 +371,29 @@ namespace Multiplayer::Protocol
             void operator()(const LevelUpReady&) const { w.write(static_cast<std::uint8_t>(Type::LevelUpReady)); }
 
             void operator()(const MapPiece& m) const { writeMapPiece(w, Type::ServerMapPiece, m); }
+
+            void operator()(const ServiceOpen& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ServiceOpen));
+                writeRefNum(w, m.mActor);
+                w.write(m.mService);
+                w.write(static_cast<std::uint16_t>(m.mGoods.size()));
+                for (const InventoryItem& item : m.mGoods)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mCount);
+                    writeItemState(w, item);
+                }
+                w.write(m.mGold);
+            }
+
+            void operator()(const TradeResult& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::TradeResult));
+                writeRefNum(w, m.mMerchant);
+                w.write(m.mAccepted);
+                w.write(m.mGold);
+            }
 
             void operator()(const Rested& m) const
             {
@@ -839,6 +885,26 @@ namespace Multiplayer::Protocol
             case Type::ClientMapPiece:
                 result = readMapPiece(r);
                 break;
+            case Type::Trade:
+            {
+                Trade m;
+                m.mMerchant = readRefNum(r);
+                m.mBalance = r.read<std::int32_t>();
+                for (std::vector<InventoryItem>* items : { &m.mBought, &m.mSold })
+                {
+                    items->resize(r.readCount(maxInventoryItems));
+                    for (InventoryItem& item : *items)
+                    {
+                        item.mRecord = r.readString(maxRecordIdLength);
+                        item.mCount = r.read<std::int32_t>();
+                        readItemState(r, item);
+                        if (item.mCount <= 0)
+                            throw DecodeError("traded count out of range");
+                    }
+                }
+                result = std::move(m);
+                break;
+            }
             case Type::LevelUp:
             {
                 LevelUp m;
@@ -854,7 +920,7 @@ namespace Multiplayer::Protocol
             {
                 DialogueAction m;
                 m.mKind = r.read<std::uint8_t>();
-                if (m.mKind > DialogueAction::sGoodbye)
+                if (m.mKind > DialogueAction::sService)
                     throw DecodeError("unknown dialogue action");
                 m.mTopic = r.readString(maxTopicLength);
                 m.mChoice = r.read<std::int32_t>();
@@ -974,6 +1040,9 @@ namespace Multiplayer::Protocol
                     m.mChoices.emplace_back(std::move(text), id);
                 }
                 m.mGoodbye = r.read<std::uint8_t>();
+                m.mDisposition = r.read<std::int32_t>();
+                m.mCrimeDisposition = r.read<std::int32_t>();
+                m.mGold = r.read<std::int32_t>();
                 result = std::move(m);
                 break;
             }
@@ -989,6 +1058,33 @@ namespace Multiplayer::Protocol
             case Type::ServerMapPiece:
                 result = readMapPiece(r);
                 break;
+            case Type::ServiceOpen:
+            {
+                ServiceOpen m;
+                m.mActor = readRefNum(r);
+                m.mService = r.read<std::uint8_t>();
+                m.mGoods.resize(r.readCount(maxInventoryItems));
+                for (InventoryItem& item : m.mGoods)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = r.read<std::int32_t>();
+                    readItemState(r, item);
+                    if (item.mCount <= 0)
+                        throw DecodeError("goods count out of range");
+                }
+                m.mGold = r.read<std::int32_t>();
+                result = std::move(m);
+                break;
+            }
+            case Type::TradeResult:
+            {
+                TradeResult m;
+                m.mMerchant = readRefNum(r);
+                m.mAccepted = r.read<std::uint8_t>();
+                m.mGold = r.read<std::int32_t>();
+                result = m;
+                break;
+            }
             case Type::Rested:
             {
                 Rested m;
