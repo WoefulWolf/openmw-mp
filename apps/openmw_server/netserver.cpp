@@ -2865,9 +2865,12 @@ namespace OMWServer
             static constexpr int bribes[] = { 0, 0, 0, 10, 100, 1000 };
             if (body.getClass().getContainerStore(body).count(MWWorld::ContainerStore::sGoldId) < bribes[action.mChoice])
                 return;
-            Log(Debug::Info) << "Network: " << player.mName << " persuades " << speaker.getCellRef().getRefId() << " ("
-                             << action.mChoice << ")";
             dialogue.persuade(action.mChoice, &said);
+            const MWMechanics::NpcStats& stats = speaker.getClass().getNpcStats(speaker);
+            Log(Debug::Info) << "Network: " << player.mName << " persuades " << speaker.getCellRef().getRefId() << " ("
+                             << action.mChoice << "); its disposition "
+                             << MWBase::Environment::get().getMechanicsManager()->getDerivedDisposition(speaker)
+                             << ", Fight " << stats.getAiSetting(MWMechanics::AiSetting::Fight).getBase();
         }
         else if (action.mKind == Protocol::DialogueAction::sTopic)
         {

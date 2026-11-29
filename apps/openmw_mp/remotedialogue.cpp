@@ -107,7 +107,10 @@ namespace OMWMp
 
     bool RemoteDialogueManager::checkServiceRefused(ResponseCallback* callback, ServiceType service)
     {
-        // The server decides: a refusal comes as an answer, a service as its window opening
+        // The server decides: a refusal comes as an answer, a service as its window opening. The window's first,
+        // general check (Any) passes, so it goes on to ask for the service picked.
+        if (service == Any)
+            return false;
         if (!mActive)
             return true;
         mCallback = callback;
