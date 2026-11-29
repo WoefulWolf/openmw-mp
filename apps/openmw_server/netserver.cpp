@@ -59,7 +59,9 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/creaturestats.hpp"
 #include "../openmw/mwmechanics/activespells.hpp"
+#include "../openmw/mwmechanics/combat.hpp"
 #include "../openmw/mwmechanics/disease.hpp"
+#include "../openmw/mwmechanics/spellutil.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
 #include <components/misc/strings/format.hpp>
 #include "../openmw/mwmechanics/npcstats.hpp"
@@ -429,6 +431,7 @@ namespace OMWServer
         MWWorld::World::setAdjustHook({});
         MWMechanics::setToolHooks({}, {});
         MWMechanics::setActorMessageHook({});
+        MWMechanics::setFightTermHook({});
         MWLua::LuaManager::setPlayerBodies({}, {});
     }
 
@@ -530,6 +533,12 @@ namespace OMWServer
                     return ptr.getType() == ESM::NPC::sRecordId && mBodies.isBodyRecord(ptr.getCellRef().getRefId());
                 },
                 { "scripts/omw/skillhandlers.lua", "scripts/omw/playerskillhandlers.lua" });
+            // Whether an actor attacks a player is reckoned by how it stands with that character
+            MWMechanics::setFightTermHook(
+                [this](const MWWorld::Ptr& actor, const MWWorld::Ptr& target, int& disposition, int& fight) {
+                    if (const Player* player = playerWithBody(target); player != nullptr && player->mStory)
+                        player->mStory->relation(actor, target, disposition, fight);
+                });
             // Messages the engine shows the player go to the player whose body they are for
             MWMechanics::setActorMessageHook([this](const MWWorld::Ptr& actor, std::string_view message) {
                 Player* player = playerWithBody(actor);
@@ -990,6 +999,8 @@ namespace OMWServer
             handleRest(connection, player, *rest);
         else if (const auto* trade = std::get_if<Protocol::Trade>(&message))
             handleTrade(connection, player, *trade);
+        else if (const auto* use = std::get_if<Protocol::ServiceUse>(&message))
+            handleServiceUse(connection, player, *use);
         else if (const auto* levelUp = std::get_if<Protocol::LevelUp>(&message))
             handleLevelUp(player, *levelUp);
         else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
@@ -2015,23 +2026,54 @@ namespace OMWServer
         MWBase::DialogueManager::ServiceType service, MWBase::DialogueManager::ResponseCallback& said)
     {
         MWBase::DialogueManager& dialogue = *MWBase::Environment::get().getDialogueManager();
-        if (service != MWBase::DialogueManager::Barter)
-        {
-            said.addResponse({}, "That is not available in multiplayer yet.");
-            return;
-        }
+        using Dialogue = MWBase::DialogueManager;
         const int services = speaker.getClass().getServices(speaker);
-        if ((services & ESM::NPC::AllItems) == 0)
+        bool given = false;
+        switch (service)
+        {
+            case Dialogue::Barter:
+                given = (services & ESM::NPC::AllItems) != 0;
+                break;
+            case Dialogue::Spells:
+                given = (services & ESM::NPC::Spells) != 0;
+                break;
+            case Dialogue::Training:
+                given = (services & ESM::NPC::Training) != 0;
+                break;
+            case Dialogue::Repair:
+                given = (services & ESM::NPC::Repair) != 0;
+                break;
+            case Dialogue::Travel:
+                given = !destinationsOf(speaker).empty();
+                break;
+            case Dialogue::Spellmaking:
+            case Dialogue::Enchanting:
+                said.addResponse({}, "That is not available in multiplayer yet.");
+                return;
+            default:
+                return;
+        }
+        if (!given)
             return;
         // The speaker's own refusal ("I don't deal with your kind"), as stock checks it
         if (dialogue.checkServiceRefused(&said, service))
         {
-            Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId() << " won't trade with " << player.mName;
+            Log(Debug::Info) << "Network: " << speaker.getCellRef().getRefId() << " refuses " << player.mName
+                             << " service " << service;
             return;
         }
         Protocol::ServiceOpen open;
         open.mActor = toWireRefNum(speaker.getCellRef().getRefNum());
         open.mService = static_cast<std::uint8_t>(service);
+        open.mGold = speaker.getClass().getCreatureStats(speaker).getGoldPool();
+        player.mServiceWith = speaker.getCellRef().getRefNum();
+        if (service != Dialogue::Barter)
+        {
+            Log(Debug::Info) << "Network: " << player.mName << " opens service " << service << " with "
+                             << speaker.getCellRef().getRefId();
+            send(connection, open, Net::Delivery::Reliable);
+            return;
+        }
         for (const MWWorld::Ptr& source : merchantSources(speaker))
         {
             MWWorld::ContainerStore& store = source.getClass().getContainerStore(source);
@@ -2049,6 +2091,202 @@ namespace OMWServer
         Log(Debug::Info) << "Network: " << player.mName << " barters with " << speaker.getCellRef().getRefId() << " ("
                          << open.mGoods.size() << " goods, " << open.mGold << " gold)";
         send(connection, open, Net::Delivery::Reliable);
+    }
+
+    std::vector<std::pair<std::string, ESM::Position>> NetServer::destinationsOf(const MWWorld::Ptr& actor)
+    {
+        // As the travel window lists them, by the cell name it shows
+        std::vector<ESM::Transport::Dest> transport;
+        if (actor.getClass().isNpc())
+            transport = actor.get<ESM::NPC>()->mBase->getTransport();
+        else if (actor.getType() == ESM::Creature::sRecordId)
+            transport = actor.get<ESM::Creature>()->mBase->getTransport();
+        std::vector<std::pair<std::string, ESM::Position>> destinations;
+        MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+        for (const ESM::Transport::Dest& dest : transport)
+        {
+            std::string name = dest.mCellName;
+            if (name.empty())
+                name = std::string(MWBase::Environment::get().getWorld()->getCellName(&worldModel.getExterior(
+                    ESM::positionToExteriorCellLocation(dest.mPos.pos[0], dest.mPos.pos[1]))));
+            else if (worldModel.findCell(name, false) == nullptr)
+                continue;
+            destinations.emplace_back(std::move(name), dest.mPos);
+        }
+        return destinations;
+    }
+
+    void NetServer::handleServiceUse(Net::ConnectionId connection, Player& player, const Protocol::ServiceUse& use)
+    {
+        using Dialogue = MWBase::DialogueManager;
+        const ESM::RefNum refNum{ use.mActor.mIndex, use.mActor.mContentFile };
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (!player.mStory || body.isEmpty() || player.mServiceWith != refNum || player.mTalkingTo != refNum)
+            return;
+        const MWWorld::Ptr actor = speakerFor(player, refNum, 2.f);
+        if (actor.isEmpty())
+            return;
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        scope.useLocals(actor);
+        scope.useActor(actor);
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        const MWWorld::Store<ESM::GameSetting>& gmst = world.getStore().get<ESM::GameSetting>();
+        MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
+        MWMechanics::CreatureStats& actorStats = actor.getClass().getCreatureStats(actor);
+        const int services = actor.getClass().getServices(actor);
+        const int gold = bodyStore.count(MWWorld::ContainerStore::sGoldId);
+        Protocol::ServiceDone done;
+        done.mActor = use.mActor;
+        done.mService = use.mService;
+        done.mId = use.mId;
+        // Paid as the windows do: the player's gold goes to the actor's gold for this character
+        const auto pay = [&](int price) {
+            bodyStore.remove(MWWorld::ContainerStore::sGoldId, price);
+            actorStats.setGoldPool(actorStats.getGoldPool() + price);
+        };
+        const auto finish = [&](bool ok, std::string_view what) {
+            done.mDone = ok ? 1 : 0;
+            Log(Debug::Info) << "Network: " << player.mName << (ok ? " gets " : " is refused ") << what << " from "
+                             << actor.getCellRef().getRefId();
+            send(connection, done, Net::Delivery::Reliable);
+        };
+
+        switch (use.mService)
+        {
+            case Dialogue::Training:
+            {
+                // TrainingWindow: the trainer's three best skills, for the player's base skill times iTrainingMod
+                const ESM::Skill* skill = world.getStore().get<ESM::Skill>().search(ESM::RefId::deserializeText(use.mId));
+                if ((services & ESM::NPC::Training) == 0 || skill == nullptr || !actor.getClass().isNpc())
+                    return;
+                const MWMechanics::NpcStats& trainer = actor.getClass().getNpcStats(actor);
+                std::vector<std::pair<float, ESM::RefId>> best;
+                for (const ESM::Skill& each : world.getStore().get<ESM::Skill>())
+                    best.emplace_back(trainer.getSkill(each.mId).getModified(), each.mId);
+                std::stable_sort(best.begin(), best.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                best.resize(std::min<std::size_t>(best.size(), 3));
+                if (std::none_of(best.begin(), best.end(), [&](const auto& each) { return each.second == skill->mId; }))
+                    return;
+                MWMechanics::NpcStats& stats = body.getClass().getNpcStats(body);
+                const float base = stats.getSkill(skill->mId).getBase();
+                int price = std::max(1, static_cast<int>(base * gmst.find("iTrainingMod")->mValue.getInteger()));
+                price = mechanics.getBarterOffer(actor, price, true);
+                if (price > gold)
+                    return finish(false, "training (not enough gold)");
+                const float trainerSkill = ::Settings::game().mTrainersTrainingSkillsBasedOnBaseSkill
+                    ? trainer.getSkill(skill->mId).getBase()
+                    : trainer.getSkill(skill->mId).getModified();
+                if (trainerSkill <= base)
+                {
+                    player.mNotices.push_back("#{sServiceTrainingWords}");
+                    return finish(false, "training (knows no more)");
+                }
+                if (base >= stats.getAttribute(skill->mData.mAttribute).getModified())
+                {
+                    player.mNotices.push_back("#{sNotifyMessage17}");
+                    return finish(false, "training (above its attribute)");
+                }
+                MWBase::Environment::get().getLuaManager()->skillLevelUp(body, skill->mId, "trainer");
+                pay(price);
+                return finish(true, "training in " + skill->mId.toDebugString() + " for " + std::to_string(price));
+            }
+            case Dialogue::Spells:
+            {
+                // SpellBuyingWindow: a spell it knows and the player doesn't
+                const ESM::Spell* spell = world.getStore().get<ESM::Spell>().search(ESM::RefId::deserializeText(use.mId));
+                MWMechanics::Spells& spells = body.getClass().getCreatureStats(body).getSpells();
+                if ((services & ESM::NPC::Spells) == 0 || spell == nullptr || spell->mData.mType != ESM::Spell::ST_Spell
+                    || !actorStats.getSpells().hasSpell(spell) || spells.hasSpell(spell))
+                    return;
+                int price = std::max(1,
+                    static_cast<int>(MWMechanics::calcSpellCost(*spell) * gmst.find("fSpellValueMult")->mValue.getFloat()));
+                price = mechanics.getBarterOffer(actor, price, true);
+                if (price > gold)
+                    return finish(false, "a spell (not enough gold)");
+                spells.add(spell);
+                pay(price);
+                return finish(true, "the spell " + spell->mId.toDebugString() + " for " + std::to_string(price));
+            }
+            case Dialogue::Repair:
+            {
+                // MerchantRepair: a worn weapon or armour it carries
+                if ((services & ESM::NPC::Repair) == 0)
+                    return;
+                MWWorld::Ptr item;
+                for (const MWWorld::Ptr& each : bodyStore)
+                    if ((each.getType() == ESM::Weapon::sRecordId || each.getType() == ESM::Armor::sRecordId)
+                        && each.getClass().hasItemHealth(each) && sameItem(each, use.mItem))
+                    {
+                        item = each;
+                        break;
+                    }
+                if (item.isEmpty())
+                    return;
+                const int maxDurability = item.getClass().getItemMaxHealth(item);
+                const int durability = item.getClass().getItemHealth(item);
+                if (maxDurability <= durability || maxDurability == 0)
+                    return;
+                const float p = static_cast<float>(std::max(1, item.getClass().getValue(item)));
+                const float r = static_cast<float>(std::max(1, static_cast<int>(maxDurability / p)));
+                int x = static_cast<int>((maxDurability - durability) / r);
+                x = std::max(1, static_cast<int>(gmst.find("fRepairMult")->mValue.getFloat() * x));
+                const int price = mechanics.getBarterOffer(actor, x, true);
+                if (price > gold)
+                    return finish(false, "a repair (not enough gold)");
+                item.getCellRef().setCharge(maxDurability);
+                bodyStore.restack(item);
+                pay(price);
+                return finish(true, "a repair for " + std::to_string(price));
+            }
+            case Dialogue::Travel:
+            {
+                // TravelWindow: the price by distance (a guild guide's fixed), times those who come along
+                const std::vector<std::pair<std::string, ESM::Position>> destinations = destinationsOf(actor);
+                const auto dest = std::find_if(destinations.begin(), destinations.end(),
+                    [&](const auto& each) { return Misc::StringUtils::ciEqual(each.first, use.mId); });
+                if (dest == destinations.end())
+                    return;
+                const ESM::Position& pos = dest->second;
+                const bool interior = !use.mId.empty()
+                    && MWBase::Environment::get().getWorldModel()->findCell(dest->first, false) != nullptr
+                    && !MWBase::Environment::get().getWorldModel()->findCell(dest->first, false)->isExterior();
+                const ESM::Position from = body.getRefData().getPosition();
+                int price = 0;
+                if (!actor.getCell()->isExterior())
+                    price = gmst.find("fMagesGuildTravel")->mValue.getInteger();
+                else
+                {
+                    const double d = std::sqrt(std::pow(pos.pos[0] - from.pos[0], 2) + std::pow(pos.pos[1] - from.pos[1], 2)
+                        + std::pow(pos.pos[2] - from.pos[2], 2));
+                    const float fTravelMult = gmst.find("fTravelMult")->mValue.getFloat();
+                    price = static_cast<int>(fTravelMult != 0 ? d / fTravelMult : d);
+                }
+                std::set<MWWorld::Ptr> followers;
+                MWWorld::ActionTeleport::getFollowers(body, followers, !interior);
+                price *= 1 + static_cast<int>(followers.size());
+                price = mechanics.getBarterOffer(actor, std::max(1, price), true);
+                if (price > gold)
+                    return finish(false, "travel (not enough gold)");
+                pay(price);
+                // The journey's hours heal as a sleep would; world time is shared and doesn't move
+                if (actor.getCell()->isExterior())
+                {
+                    const float d = (osg::Vec2f(pos.pos[0], pos.pos[1]) - osg::Vec2f(from.pos[0], from.pos[1])).length();
+                    const int hours = static_cast<int>(d / gmst.find("fTravelTimeMult")->mValue.getFloat());
+                    for (int hour = 0; hour < hours; ++hour)
+                        mechanics.restoreDynamicStats(body, 1, true);
+                }
+                const ESM::ExteriorCellLocation posCell = ESM::positionToExteriorCellLocation(pos.pos[0], pos.pos[1]);
+                const ESM::RefId cellId = ESM::Cell::generateIdForCell(!interior, dest->first, posCell.mX, posCell.mY);
+                finish(true, "travel to " + dest->first + " for " + std::to_string(price));
+                MWWorld::ActionTeleport(cellId, pos, true).execute(body);
+                return;
+            }
+            default:
+                return;
+        }
     }
 
     void NetServer::handleTrade(Net::ConnectionId connection, Player& player, const Protocol::Trade& trade)
@@ -2310,6 +2548,19 @@ namespace OMWServer
                 return;
             openService(connection, player, speaker,
                 static_cast<MWBase::DialogueManager::ServiceType>(action.mChoice), said);
+        }
+        else if (action.mKind == Protocol::DialogueAction::sPersuade)
+        {
+            if (dialogue.isInChoice() || dialogue.isGoodbye() || !speaker.getClass().isNpc() || action.mChoice < 0
+                || action.mChoice > MWBase::MechanicsManager::PT_Bribe1000)
+                return;
+            // A bribe the window wouldn't offer: not enough gold
+            static constexpr int bribes[] = { 0, 0, 0, 10, 100, 1000 };
+            if (body.getClass().getContainerStore(body).count(MWWorld::ContainerStore::sGoldId) < bribes[action.mChoice])
+                return;
+            Log(Debug::Info) << "Network: " << player.mName << " persuades " << speaker.getCellRef().getRefId() << " ("
+                             << action.mChoice << ")";
+            dialogue.persuade(action.mChoice, &said);
         }
         else if (action.mKind == Protocol::DialogueAction::sTopic)
         {

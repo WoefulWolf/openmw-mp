@@ -233,6 +233,7 @@ namespace OMWServer
             std::shared_ptr<Story> mStory; // shared because Player is copied
             std::optional<ESM::RefNum> mTalkingTo; // current conversation's speaker
             std::optional<ESM::RefNum> mBarterWith; // the merchant whose goods it was sent
+            std::optional<ESM::RefNum> mServiceWith; // the actor whose service window it opened
             std::optional<ESM::RefNum> mArrestedBy; // guard in an arrest conversation
             std::vector<ESM::RefNum> mHeldAttackers; // held off during the arrest
             int mJailDays = 0; // served once the conversation ends
@@ -469,6 +470,10 @@ namespace OMWServer
         void openService(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& speaker,
             MWBase::DialogueManager::ServiceType service, MWBase::DialogueManager::ResponseCallback& said);
         void handleTrade(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Trade& trade);
+        void handleServiceUse(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ServiceUse& use);
+        /// A travel actor's destinations, by the cell name its window shows
+        static std::vector<std::pair<std::string, ESM::Position>> destinationsOf(const MWWorld::Ptr& actor);
         /// Respawned objects that clients still hide
         void tellRestored(const std::vector<ESM::RefNum>& restored);
         /// Per-cell reset times for door tooltips

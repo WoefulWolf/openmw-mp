@@ -121,8 +121,12 @@ namespace OMWServer
             int mCrimeId = -1;
             int mGold = 0;
             MWWorld::TimeStamp mRestocked;
+            int mFight = 0; // base, as taunts and intimidation move it; getFightTerm reads it per target
         };
         std::map<ESM::RefNum, Acquaintance>& acquaintances() { return mAcquaintances; }
+
+        /// The actor's disposition towards this character's body and its Fight against it, for getFightTerm
+        void relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight) const;
 
         /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
         std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }

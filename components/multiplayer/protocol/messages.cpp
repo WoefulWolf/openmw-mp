@@ -29,6 +29,7 @@ namespace Multiplayer::Protocol
             LevelUp = 16,
             ClientMapPiece = 17,
             Trade = 18,
+            ServiceUse = 19,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -64,6 +65,7 @@ namespace Multiplayer::Protocol
             Rested = 133,
             ServiceOpen = 134,
             TradeResult = 135,
+            ServiceDone = 136,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -221,6 +223,17 @@ namespace Multiplayer::Protocol
                         writeItemState(w, item);
                     }
                 }
+            }
+
+            void operator()(const ServiceUse& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ServiceUse));
+                writeRefNum(w, m.mActor);
+                w.write(m.mService);
+                w.writeString(m.mId);
+                w.writeString(m.mItem.mRecord);
+                w.write(m.mItem.mCount);
+                writeItemState(w, m.mItem);
             }
 
             void operator()(const LevelUp& m) const
@@ -385,6 +398,15 @@ namespace Multiplayer::Protocol
                     writeItemState(w, item);
                 }
                 w.write(m.mGold);
+            }
+
+            void operator()(const ServiceDone& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ServiceDone));
+                writeRefNum(w, m.mActor);
+                w.write(m.mService);
+                w.write(m.mDone);
+                w.writeString(m.mId);
             }
 
             void operator()(const TradeResult& m) const
@@ -905,6 +927,18 @@ namespace Multiplayer::Protocol
                 result = std::move(m);
                 break;
             }
+            case Type::ServiceUse:
+            {
+                ServiceUse m;
+                m.mActor = readRefNum(r);
+                m.mService = r.read<std::uint8_t>();
+                m.mId = r.readString(maxCellIdLength);
+                m.mItem.mRecord = r.readString(maxRecordIdLength);
+                m.mItem.mCount = r.read<std::int32_t>();
+                readItemState(r, m.mItem);
+                result = std::move(m);
+                break;
+            }
             case Type::LevelUp:
             {
                 LevelUp m;
@@ -920,7 +954,7 @@ namespace Multiplayer::Protocol
             {
                 DialogueAction m;
                 m.mKind = r.read<std::uint8_t>();
-                if (m.mKind > DialogueAction::sService)
+                if (m.mKind > DialogueAction::sPersuade)
                     throw DecodeError("unknown dialogue action");
                 m.mTopic = r.readString(maxTopicLength);
                 m.mChoice = r.read<std::int32_t>();
@@ -1073,6 +1107,16 @@ namespace Multiplayer::Protocol
                         throw DecodeError("goods count out of range");
                 }
                 m.mGold = r.read<std::int32_t>();
+                result = std::move(m);
+                break;
+            }
+            case Type::ServiceDone:
+            {
+                ServiceDone m;
+                m.mActor = readRefNum(r);
+                m.mService = r.read<std::uint8_t>();
+                m.mDone = r.read<std::uint8_t>();
+                m.mId = r.readString(maxCellIdLength);
                 result = std::move(m);
                 break;
             }

@@ -1,5 +1,7 @@
 #include "spellbuyingwindow.hpp"
 
+#include "servicehook.hpp"
+
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ScrollView.h>
@@ -8,6 +10,7 @@
 #include <components/esm3/loadrace.hpp>
 #include <components/settings/values.hpp>
 
+#include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -184,6 +187,9 @@ namespace MWGui
         MWMechanics::Spells& spells = stats.getSpells();
         auto spell = mSpellsWidgetMap.find(sender);
         assert(spell != mSpellsWidgetMap.end());
+
+        if (serviceHook() && serviceHook()(mPtr, ServiceUse{ MWBase::DialogueManager::Spells, spell->second }))
+            return;
 
         spells.add(spell->second);
         player.getClass().getContainerStore(player).remove(MWWorld::ContainerStore::sGoldId, price);

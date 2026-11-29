@@ -72,6 +72,7 @@ namespace OMWServer
             const MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
             values.mGold = stats.getGoldPool();
             values.mRestocked = stats.getLastRestockTime();
+            values.mFight = stats.getAiSetting(MWMechanics::AiSetting::Fight).getBase();
             if (actor.getClass().isNpc())
             {
                 const MWMechanics::NpcStats& npc = actor.getClass().getNpcStats(actor);
@@ -87,6 +88,7 @@ namespace OMWServer
             MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
             stats.setGoldPool(values.mGold);
             stats.setLastRestockTime(values.mRestocked);
+            stats.setAiSetting(MWMechanics::AiSetting::Fight, values.mFight);
             if (actor.getClass().isNpc())
             {
                 MWMechanics::NpcStats& npc = actor.getClass().getNpcStats(actor);
@@ -207,6 +209,7 @@ namespace OMWServer
             writer.writeHNT("GOLD", static_cast<std::int32_t>(actor.mGold));
             writer.writeHNT("RSHR", actor.mRestocked.getHour());
             writer.writeHNT("RSDY", static_cast<std::int32_t>(actor.mRestocked.getDay()));
+            writer.writeHNT("FGHT", static_cast<std::int32_t>(actor.mFight));
             writer.endRecord(recordAcquaintance);
         }
     }
@@ -300,11 +303,13 @@ namespace OMWServer
                 reader.getHNT(crimeDisposition, "CRDI");
                 reader.getHNT(crimeId, "CRID");
                 reader.getHNT(gold, "GOLD");
+                std::int32_t fight = 0;
                 reader.getHNT(hour, "RSHR");
                 reader.getHNT(day, "RSDY");
+                reader.getHNT(fight, "FGHT");
                 if (reader.applyContentFileMapping(refNum))
-                    mAcquaintances[refNum]
-                        = Acquaintance{ disposition, crimeDisposition, crimeId, gold, MWWorld::TimeStamp(hour, day) };
+                    mAcquaintances[refNum] = Acquaintance{ disposition, crimeDisposition, crimeId, gold,
+                        MWWorld::TimeStamp(hour, day), fight };
                 break;
             }
             case recordQuestCopy:
@@ -603,6 +608,26 @@ namespace OMWServer
         if (mScope != nullptr)
             mScope->useActor(resolved);
         return resolved;
+    }
+
+    void Story::relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight) const
+    {
+        const auto known = mAcquaintances.find(actor.getCellRef().getRefNum());
+        const Story::Acquaintance world = acquaintanceOf(actor);
+        // Its Fight against this character, with the world's modifiers (Frenzy, Calm) kept
+        if (known != mAcquaintances.end())
+            fight += known->second.mFight - world.mFight;
+        if (!actor.getClass().isNpc())
+            return;
+        // Its disposition as getDerivedDisposition reckons it for this character (race, personality, bounty)
+        if (known != mAcquaintances.end())
+            setAcquaintance(actor, known->second);
+        {
+            const MWMechanics::RemotePlayerScope character(body);
+            disposition = MWBase::Environment::get().getMechanicsManager()->getDerivedDisposition(actor);
+        }
+        if (known != mAcquaintances.end())
+            setAcquaintance(actor, world);
     }
 
     void StoryScope::useActor(const MWWorld::Ptr& actor)

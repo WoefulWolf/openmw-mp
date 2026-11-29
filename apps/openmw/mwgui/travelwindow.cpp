@@ -1,5 +1,7 @@
 #include "travelwindow.hpp"
 
+#include "servicehook.hpp"
+
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ScrollView.h>
@@ -10,6 +12,7 @@
 #include <components/misc/strings/conversion.hpp>
 #include <components/settings/values.hpp>
 
+#include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -180,6 +183,12 @@ namespace MWGui
         int playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
 
         if (playerGold < price)
+            return;
+
+        if (serviceHook()
+            && serviceHook()(mPtr,
+                ServiceUse{ MWBase::DialogueManager::Travel,
+                    ESM::RefId::stringRefId(sender->getUserString("Destination")) }))
             return;
 
         // Set "traveling" flag, so GetPCTraveling can detect teleportation.

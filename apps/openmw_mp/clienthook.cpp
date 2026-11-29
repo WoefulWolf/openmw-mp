@@ -50,6 +50,7 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwgui/levelupdialog.hpp"
 #include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwgui/servicehook.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
 #include "../openmw/mwgui/waitdialog.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
@@ -269,6 +270,7 @@ namespace OMWMp
         MWGui::LevelupDialog::setLevelUpHook({});
         MWGui::TradeWindow::setOfferHook({});
         MWGui::TradeWindow::setActorGoodsOnly(false);
+        MWGui::serviceHook() = {};
         MWWorld::World::setBoltHook({});
     }
 
@@ -459,6 +461,19 @@ namespace OMWMp
                 mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(trade)), Net::Delivery::Reliable);
             return true;
         });
+        // Training, spells, repair and travel: the server does them
+        MWGui::serviceHook() = [this](const MWWorld::Ptr& actor, const MWGui::ServiceUse& use) {
+            Protocol::ServiceUse wire;
+            wire.mActor = serverRef(actor);
+            wire.mService = static_cast<std::uint8_t>(use.mService);
+            wire.mId = use.mService == MWBase::DialogueManager::Travel ? use.mId.getRefIdString()
+                                                                       : use.mId.serializeText();
+            if (!use.mItem.isEmpty())
+                wire.mItem = wireItem(use.mItem, use.mItem.getCellRef().getCount());
+            if (mEndpoint && !mDisconnected)
+                mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(wire)), Net::Delivery::Reliable);
+            return true;
+        };
         MWGui::LevelupDialog::setLevelUpHook([this](const std::vector<ESM::RefId>& attributes) {
             Protocol::LevelUp levelUp;
             for (const ESM::RefId& attribute : attributes)
@@ -574,6 +589,11 @@ namespace OMWMp
             openService(*service);
             return;
         }
+        if (const auto* done = std::get_if<Protocol::ServiceDone>(&message))
+        {
+            serviceDone(*done);
+            return;
+        }
         if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
         {
             if (const MWWorld::Ptr merchant = localObject(traded->mMerchant);
@@ -687,9 +707,19 @@ namespace OMWMp
         }
         else if (const auto* inventory = std::get_if<Protocol::InventoryState>(&message))
         {
-            // Rebuilding the inventory under a dragged item would drop it
-            if (MWBase::Environment::get().getWindowManager()->isDraggingItem())
+            // Rebuilding the inventory under a dragged item would drop it, and under the barter window lose
+            // the offer; the repair window lists the items themselves, so it opens again over the new ones
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            if (windows.isDraggingItem() || windows.containsMode(MWGui::GM_Barter))
                 mDeferredInventory = *inventory;
+            else if (windows.containsMode(MWGui::GM_MerchantRepair))
+            {
+                const MWWorld::Ptr repairer = mReopenRepair ? localObject(*mReopenRepair) : MWWorld::Ptr();
+                windows.removeGuiMode(MWGui::GM_MerchantRepair);
+                applyInventory(*inventory);
+                if (!repairer.isEmpty())
+                    windows.pushGuiMode(MWGui::GM_MerchantRepair, repairer);
+            }
             else
                 applyInventory(*inventory);
         }
@@ -876,7 +906,8 @@ namespace OMWMp
         // As in vanilla, an item dragged out of a container is taken at once; server updates
         // wait for the drop so the drag goes on.
         reportContainerMoves();
-        if (!MWBase::Environment::get().getWindowManager()->isDraggingItem())
+        if (!MWBase::Environment::get().getWindowManager()->isDraggingItem()
+            && !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Barter))
             applyDeferredItems();
         mark();
         reportSelectedMagic();
@@ -1427,6 +1458,67 @@ namespace OMWMp
             }
             actor.getClass().getCreatureStats(actor).setGoldPool(service.mGold);
             windows.pushGuiMode(MWGui::GM_Barter, actor);
+            return;
+        }
+        actor.getClass().getCreatureStats(actor).setGoldPool(service.mGold);
+        if (service.mService == MWBase::DialogueManager::Repair)
+            mReopenRepair = service.mActor;
+        switch (service.mService)
+        {
+            case MWBase::DialogueManager::Spells:
+                windows.pushGuiMode(MWGui::GM_SpellBuying, actor);
+                break;
+            case MWBase::DialogueManager::Training:
+                windows.pushGuiMode(MWGui::GM_Training, actor);
+                break;
+            case MWBase::DialogueManager::Repair:
+                windows.pushGuiMode(MWGui::GM_MerchantRepair, actor);
+                break;
+            case MWBase::DialogueManager::Travel:
+                windows.pushGuiMode(MWGui::GM_Travel, actor);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void ClientHook::serviceDone(const Protocol::ServiceDone& done)
+    {
+        // As each window finishes; the server's inventory, stats and position follow
+        if (!done.mDone)
+            return; // its notice says why
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        const MWWorld::Ptr actor = localObject(done.mActor);
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        switch (done.mService)
+        {
+            case MWBase::DialogueManager::Training:
+                windows.fadeScreenOut(0.2f);
+                windows.fadeScreenIn(0.2f, false, 0.2f);
+                windows.removeGuiMode(MWGui::GM_Training);
+                windows.exitCurrentGuiMode();
+                break;
+            case MWBase::DialogueManager::Spells:
+                // Known here now too, so the list drops it as the stock window does
+                player.getClass().getCreatureStats(player).getSpells().add(ESM::RefId::deserializeText(done.mId));
+                windows.playSound(ESM::RefId::stringRefId("Item Gold Up"));
+                if (!actor.isEmpty() && windows.containsMode(MWGui::GM_SpellBuying))
+                {
+                    windows.removeGuiMode(MWGui::GM_SpellBuying);
+                    windows.pushGuiMode(MWGui::GM_SpellBuying, actor);
+                }
+                break;
+            case MWBase::DialogueManager::Repair:
+                windows.playSound(ESM::RefId::stringRefId("Repair"));
+                break;
+            case MWBase::DialogueManager::Travel:
+                windows.removeGuiMode(MWGui::GM_Travel);
+                windows.exitCurrentGuiMode();
+                windows.fadeScreenOut(1.f);
+                windows.fadeScreenIn(1.f, false, 1.f);
+                break;
+            default:
+                break;
         }
     }
 

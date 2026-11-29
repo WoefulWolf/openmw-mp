@@ -306,6 +306,7 @@ int main(int argc, char** argv)
     std::vector<Protocol::InventoryItem> told; // the inventory as the server last told it
     std::optional<Protocol::ServiceOpen> goods; // the last barter's goods
     bool holdTalk = false; // a service step keeps the conversation open, as its window does
+    std::optional<Protocol::RefNum> serviceActor; // whose service window is open
     std::optional<Clock::time_point> dropSent; // --juggle: waiting for the server to answer a drop
     Clock::time_point nextDrop = start;
     std::size_t juggles = 0;
@@ -455,7 +456,11 @@ int main(int argc, char** argv)
                         service->mActor.mIndex, service->mGold, list.c_str());
                     if (service->mService == 1)
                         goods = *service;
+                    serviceActor = service->mActor;
                 }
+                else if (const auto* done = std::get_if<Protocol::ServiceDone>(&message))
+                    std::printf("%s: SERVICE %u %s %s\n", name.c_str(), done->mService, done->mId.c_str(),
+                        done->mDone ? "done" : "refused");
                 else if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
                 {
                     static const char* const outcomes[] = { "haggled down", "traded", "refused", "stolen goods taken" };
@@ -1148,6 +1153,40 @@ int main(int argc, char** argv)
                 holdTalk = true;
                 pendingAction.reset();
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+            }
+            else if (step.rfind("persuade ", 0) == 0)
+            {
+                // "persuade N": admire, intimidate, taunt, bribe 10, 100, 1000 (0..5)
+                Protocol::DialogueAction action;
+                action.mKind = Protocol::DialogueAction::sPersuade;
+                action.mChoice = std::stoi(step.substr(9));
+                holdTalk = true;
+                pendingAction.reset();
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+            }
+            else if (step.rfind("serve ", 0) == 0 && serviceActor)
+            {
+                // "serve training SKILL|spells SPELL|travel CELL|repair RECORD", as each window's buttons
+                static const std::map<std::string, int> services{ { "repair", 2 }, { "spells", 3 }, { "training", 4 },
+                    { "travel", 5 } };
+                const std::size_t gap = step.find(' ', 6);
+                const auto found = services.find(step.substr(6, gap - 6));
+                Protocol::ServiceUse use;
+                use.mActor = *serviceActor;
+                use.mService = static_cast<std::uint8_t>(found != services.end() ? found->second : 0);
+                const std::string what = gap == std::string::npos ? std::string() : step.substr(gap + 1);
+                if (use.mService == 2)
+                {
+                    for (const Protocol::InventoryItem& item : told)
+                        if (Misc::StringUtils::ciEqual(item.mRecord, what) && item.mCharge != -1)
+                        {
+                            use.mItem = item;
+                            break;
+                        }
+                }
+                else
+                    use.mId = what;
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
             }
             else if ((step.rfind("buy ", 0) == 0 || step.rfind("sell ", 0) == 0) && goods)
             {

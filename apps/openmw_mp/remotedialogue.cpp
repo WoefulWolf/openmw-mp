@@ -118,10 +118,16 @@ namespace OMWMp
         return true;
     }
 
-    void RemoteDialogueManager::persuade(int /*type*/, ResponseCallback* callback)
+    void RemoteDialogueManager::persuade(int type, ResponseCallback* callback)
     {
-        if (callback)
-            callback->addResponse({}, "Persuasion is not available in multiplayer yet.");
+        // The server rolls it, pays a bribe and moves the disposition; its answer comes as the reply
+        if (!mActive)
+            return;
+        mCallback = callback;
+        Protocol::DialogueAction action;
+        action.mKind = Protocol::DialogueAction::sPersuade;
+        action.mChoice = type;
+        mSend(action);
     }
 
     void RemoteDialogueManager::apply(const Protocol::DialogueReply& reply)

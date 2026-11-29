@@ -4,6 +4,7 @@
 #include <MyGUI_Gui.h>
 #include <MyGUI_TextIterator.h>
 
+#include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -20,6 +21,7 @@
 #include <components/esm3/loadclas.hpp>
 #include <components/settings/values.hpp>
 
+#include "servicehook.hpp"
 #include "tooltips.hpp"
 
 namespace MWGui
@@ -174,6 +176,9 @@ namespace MWGui
         price = MWBase::Environment::get().getMechanicsManager()->getBarterOffer(mPtr, price, true);
 
         if (price > player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId))
+            return;
+
+        if (serviceHook() && serviceHook()(mPtr, ServiceUse{ MWBase::DialogueManager::Training, skill->mId }))
             return;
 
         if (getSkillForTraining(mPtr.getClass().getNpcStats(mPtr), skill->mId)

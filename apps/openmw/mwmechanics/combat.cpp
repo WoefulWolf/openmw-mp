@@ -553,11 +553,24 @@ namespace MWMechanics
         }
     }
 
+    namespace
+    {
+        FightTermHook sFightTermHook;
+    }
+
+    void setFightTermHook(FightTermHook hook)
+    {
+        sFightTermHook = std::move(hook);
+    }
+
     int getFightTerm(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
     {
         const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
         int disposition = actor.getClass().isNpc() ? mechanicsManager->getDerivedDisposition(actor) : 50;
-        int fight = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight).getModified()
+        int fightRating = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight).getModified();
+        if (sFightTermHook)
+            sFightTermHook(actor, target, disposition, fightRating);
+        int fight = fightRating
             + static_cast<int>(
                 getFightDistanceBias(actor, target) + getFightDispositionBias(static_cast<float>(disposition)));
 

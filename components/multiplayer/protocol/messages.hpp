@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 47;
+    constexpr std::uint16_t protocolVersion = 48;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -123,6 +123,7 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sChoice = 1;
         static constexpr std::uint8_t sGoodbye = 2;
         static constexpr std::uint8_t sService = 3; // mChoice: MWBase::DialogueManager::ServiceType
+        static constexpr std::uint8_t sPersuade = 4; // mChoice: MWBase::MechanicsManager::PersuasionType
         std::uint8_t mKind = sTopic;
         std::string mTopic; // sTopic: as listed
         std::int32_t mChoice = 0;
@@ -413,6 +414,15 @@ namespace Multiplayer::Protocol
         std::vector<InventoryItem> mSold;
     };
 
+    /// A service picked in its window: a skill to train, a spell to buy, a destination (mId), or an item to repair
+    struct ServiceUse
+    {
+        RefNum mActor;
+        std::uint8_t mService = 0; // MWBase::DialogueManager::ServiceType
+        std::string mId;
+        InventoryItem mItem;
+    };
+
     /// Sent whole when the server's copy changes
     struct InventoryState
     {
@@ -536,6 +546,15 @@ namespace Multiplayer::Protocol
         std::int32_t mGold = 0;
     };
 
+    /// The answer to a ServiceUse; why not is a Notice
+    struct ServiceDone
+    {
+        RefNum mActor;
+        std::uint8_t mService = 0;
+        std::uint8_t mDone = 0;
+        std::string mId;
+    };
+
     /// The answer to a Trade; why not is a Notice
     struct TradeResult
     {
@@ -651,12 +670,12 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece, Trade>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece, Trade, ServiceUse>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

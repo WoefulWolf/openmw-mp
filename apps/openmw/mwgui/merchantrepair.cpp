@@ -1,5 +1,7 @@
 #include "merchantrepair.hpp"
 
+#include "servicehook.hpp"
+
 #include <components/esm3/loadgmst.hpp>
 #include <components/settings/values.hpp>
 
@@ -7,6 +9,7 @@
 #include <MyGUI_Gui.h>
 #include <MyGUI_ScrollView.h>
 
+#include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -154,6 +157,8 @@ namespace MWGui
 
         // repair
         MWWorld::Ptr item = *sender->getUserData<MWWorld::Ptr>();
+        if (serviceHook() && serviceHook()(mActor, ServiceUse{ MWBase::DialogueManager::Repair, {}, item }))
+            return;
         item.getCellRef().setCharge(item.getClass().getItemMaxHealth(item));
 
         player.getClass().getContainerStore(player).restack(item);

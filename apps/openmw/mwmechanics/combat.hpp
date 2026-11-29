@@ -1,6 +1,7 @@
 #ifndef OPENMW_MECHANICS_COMBAT_H
 #define OPENMW_MECHANICS_COMBAT_H
 
+#include <functional>
 #include <utility>
 
 namespace osg
@@ -58,6 +59,11 @@ namespace MWMechanics
     void applyFatigueLoss(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, float attackStrength);
 
     int getFightTerm(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+
+    /// May replace the disposition and Fight that getFightTerm uses towards a target (stock sets none)
+    using FightTermHook
+        = std::function<void(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, int& disposition, int& fight)>;
+    void setFightTermHook(FightTermHook hook);
     float getFightDispositionBias(float disposition);
     float getFightDistanceBias(const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2);
     float getAggroDistance(const MWWorld::Ptr& actor, const osg::Vec3f& lhs, const osg::Vec3f& rhs);

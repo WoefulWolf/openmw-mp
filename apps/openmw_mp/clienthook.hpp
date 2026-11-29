@@ -128,6 +128,7 @@ namespace OMWMp
         static Multiplayer::Protocol::InventoryItem wireItem(const MWWorld::Ptr& item, int count);
         Multiplayer::Protocol::RefNum serverRef(const MWWorld::Ptr& object) const;
         void openService(const Multiplayer::Protocol::ServiceOpen& service);
+        void serviceDone(const Multiplayer::Protocol::ServiceDone& done);
         /// Loops the server keeps play whenever their object is in the scene
         void updateLoops();
         void applyActorEffect(const Multiplayer::Protocol::ActorEffect& effect);
@@ -249,6 +250,7 @@ namespace OMWMp
         std::map<std::pair<std::uint64_t, std::string>, Multiplayer::Protocol::WorldSound> mLoops;
         std::chrono::steady_clock::time_point mNextLoopCheck;
         std::optional<std::chrono::steady_clock::time_point> mLevelUpAt; // after a rest's dark screen
+        std::optional<Multiplayer::Protocol::RefNum> mReopenRepair; // once the repaired item's state arrives
         std::vector<Multiplayer::Net::Event> mEvents;
     };
 }
