@@ -762,8 +762,11 @@ namespace OMWMp
             // Rebuilding the inventory under a dragged item would drop it, and under the barter window lose
             // the offer; the repair window lists the items themselves, so it opens again over the new ones
             MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
-            if (windows.isDraggingItem() || windows.containsMode(MWGui::GM_Barter)
-                || windows.containsMode(MWGui::GM_Enchanting))
+            const bool wait = windows.isDraggingItem() || windows.containsMode(MWGui::GM_Barter)
+                || windows.containsMode(MWGui::GM_Enchanting);
+            // One held back is older than this: applied later, it would bring back what this changed
+            mDeferredInventory.reset();
+            if (wait)
                 mDeferredInventory = *inventory;
             else if (windows.containsMode(MWGui::GM_Alchemy))
             {
@@ -885,6 +888,10 @@ namespace OMWMp
             applyPlaced(*placed);
         else if (const auto* contents = std::get_if<Protocol::ContainerContents>(&message))
         {
+            // Only the latest of a container's contents counts
+            std::erase_if(mDeferredContainers, [&](const Protocol::ContainerContents& held) {
+                return key(held.mContainer) == key(contents->mContainer);
+            });
             if (MWBase::Environment::get().getWindowManager()->isDraggingItem())
                 mDeferredContainers.push_back(*contents);
             else
