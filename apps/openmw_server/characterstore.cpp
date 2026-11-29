@@ -4,8 +4,11 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/fourcc.hpp>
+#include <components/esm3/loadspel.hpp>
 
 #include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwmechanics/creaturestats.hpp"
+#include "../openmw/mwmechanics/spells.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/livecellref.hpp"
 
@@ -27,6 +30,12 @@ namespace OMWServer
         character.mState = std::make_shared<ESM::NpcState>();
         character.mState->blank();
         body.getClass().writeAdditionalState(body, *character.mState);
+        // Every spell it knows: stock leaves out those of the base record, and an autocalculated record (a start
+        // class) keeps learned spells in that list, which it builds again without them
+        std::vector<ESM::RefId>& spells = character.mState->mCreatureStats.mSpells.mSpells;
+        spells.clear();
+        for (const ESM::Spell* spell : body.getClass().getCreatureStats(body).getSpells())
+            spells.push_back(spell->mId);
         character.mState->mRef.mRefID = character.mRecord.mId;
         character.mState->mPosition = body.getRefData().getPosition();
         if (!body.getCell()->isExterior())
