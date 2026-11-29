@@ -3,6 +3,8 @@
 #include "../mwbase/dialoguemanager.hpp"
 #include "servicehook.hpp"
 
+#include <algorithm>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_ComboBox.h>
 #include <MyGUI_ControllerManager.h>
@@ -25,6 +27,7 @@
 #include "../mwmechanics/magiceffects.hpp"
 
 #include "../mwworld/class.hpp"
+#include "../mwworld/containerstore.hpp"
 #include "../mwworld/esmstore.hpp"
 
 #include <MyGUI_Macros.h>
@@ -316,13 +319,49 @@ namespace MWGui
             }
         }
 
+        const bool kept = mKeptIngredients.has_value();
+        if (kept)
+        {
+            // The same ingredients again, from the new inventory; one used up is gone, as stock's slot empties
+            std::vector<MWWorld::Ptr> picked;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            for (const ESM::RefId& id : *mKeptIngredients)
+                for (const MWWorld::Ptr& item : player.getClass().getContainerStore(player))
+                    if (item.getType() == ESM::Ingredient::sRecordId && item.getCellRef().getRefId() == id
+                        && std::find(picked.begin(), picked.end(), item) == picked.end())
+                    {
+                        picked.push_back(item);
+                        mAlchemy->addIngredient(item);
+                        break;
+                    }
+            mKeptIngredients.reset();
+        }
+
         update();
         initFilter();
+
+        if (kept)
+        {
+            mNameEdit->setCaption(mKeptName);
+            mBrewCountEdit->setValue(mKeptCount);
+        }
 
         MWBase::Environment::get().getWindowManager()->setKeyFocusWidget(mNameEdit);
 
         if (Settings::gui().mControllerMenus)
             mItemView->setActiveControllerWindow(true);
+    }
+
+    void AlchemyWindow::onClose()
+    {
+        if (!alchemyReopening())
+            return;
+        mKeptIngredients.emplace();
+        for (auto it = mAlchemy->beginIngredients(); it != mAlchemy->endIngredients(); ++it)
+            if (!it->isEmpty())
+                mKeptIngredients->push_back(it->getCellRef().getRefId());
+        mKeptName = mNameEdit->getCaption();
+        mKeptCount = mBrewCountEdit->getValue();
     }
 
     void AlchemyWindow::onIngredientSelected(MyGUI::Widget* sender)

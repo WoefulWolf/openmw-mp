@@ -44,6 +44,13 @@ namespace MWGui
         static ServiceHook hook;
         return hook;
     }
+
+    /// Set while the alchemy window closes to open again over a rebuilt inventory: it keeps what was picked
+    inline bool& alchemyReopening()
+    {
+        static bool reopening = false;
+        return reopening;
+    }
 }
 
 #endif

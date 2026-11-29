@@ -767,8 +767,10 @@ namespace OMWMp
                 mDeferredInventory = *inventory;
             else if (windows.containsMode(MWGui::GM_Alchemy))
             {
-                // It lists the ingredients themselves: opened again over the new ones
+                // It lists the ingredients themselves: opened again over the new ones, with the same picked
+                MWGui::alchemyReopening() = true;
                 windows.removeGuiMode(MWGui::GM_Alchemy);
+                MWGui::alchemyReopening() = false;
                 applyInventory(*inventory);
                 windows.pushGuiMode(MWGui::GM_Alchemy);
             }

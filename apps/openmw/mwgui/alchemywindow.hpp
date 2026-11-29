@@ -2,6 +2,8 @@
 #define MWGUI_ALCHEMY_H
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include <MyGUI_ComboBox.h>
@@ -28,6 +30,8 @@ namespace MWGui
         AlchemyWindow();
 
         void onOpen() override;
+
+        void onClose() override;
 
         void onResChange(int, int) override { center(); }
 
@@ -96,6 +100,11 @@ namespace MWGui
         void update();
 
         std::unique_ptr<MWMechanics::Alchemy> mAlchemy;
+
+        // Picked when it closed to open again (alchemyReopening)
+        std::optional<std::vector<ESM::RefId>> mKeptIngredients;
+        std::string mKeptName;
+        int mKeptCount = 1;
 
         std::vector<ItemWidget*> mApparatus;
         std::vector<ItemWidget*> mIngredients;
