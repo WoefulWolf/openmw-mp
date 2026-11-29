@@ -995,7 +995,7 @@ namespace Multiplayer::Protocol
                     readItemState(r, item);
                 }
                 m.mCount = r.read<std::int32_t>();
-                if (m.mCount < 1 || m.mCount > 1000)
+                if (m.mCount < 0 || m.mCount > 1000) // 0: nothing to brew yet, stock still says why
                     throw DecodeError("brew count out of range");
                 result = std::move(m);
                 break;
