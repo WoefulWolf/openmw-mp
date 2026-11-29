@@ -569,8 +569,9 @@ int main(int argc, char** argv)
                 {
                     static const char* const statuses[]
                         = { "greets", "answers", "will not talk", "ends the conversation", "starts talking unasked" };
-                    std::printf("%s: speaker %u %s (disposition %d, gold %d)\n", name.c_str(), reply->mActor.mIndex,
-                        reply->mStatus < 5 ? statuses[reply->mStatus] : "?", reply->mDisposition, reply->mGold);
+                    std::printf("%s: speaker %u %s (disposition %d, crime %d, gold %d)\n", name.c_str(),
+                        reply->mActor.mIndex, reply->mStatus < 5 ? statuses[reply->mStatus] : "?", reply->mDisposition,
+                        reply->mCrimeDisposition, reply->mGold);
                     // --resist says goodbye to an arresting guard
                     if (reply->mStatus == Protocol::DialogueReply::sForced && resist)
                     {

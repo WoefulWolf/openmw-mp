@@ -391,6 +391,7 @@ namespace OMWServer
         // Original enabled state of story-toggled objects; saved with the world
         std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mPhaseBaseline;
         std::vector<std::vector<std::byte>> mCreatedRecords; // as stored, sent to each arrival
+        std::vector<std::unique_ptr<ActorSwap>> mCrimeSwaps; // while a crime's witnesses react
         // Body and object pairs kept apart by phase, as last given to the engine
         std::set<std::pair<ESM::RefNum, ESM::RefNum>> mApart;
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
@@ -509,7 +510,8 @@ namespace OMWServer
         void moveToPrisons();
         /// Nearest dry, level wilderness spot out of hostiles' reach and guards' sight, else the farthest.
         /// nearestGuard: distance to the nearest guard; nearestHostile: which hostile and how far (empty: none).
-        std::optional<ESM::Position> spotOutsideTown(const Player::RespawnOutside& respawn, const osg::Vec3f& around,
+        std::optional<ESM::Position> spotOutsideTown(const Player& player, const MWWorld::Ptr& body,
+            const Player::RespawnOutside& respawn, const osg::Vec3f& around,
             float& nearestGuard, std::string& nearestHostile) const;
         /// From content data only, since the cells there may not be loaded
         std::optional<osg::Vec3f> aimOutsideTown(const Player::RespawnOutside& respawn) const;
@@ -525,7 +527,8 @@ namespace OMWServer
         std::map<ESM::RefNum, Returning> mReturning;
         std::vector<osg::Vec3f> activeGuards() const;
         /// Non-guard, non-player actors that would attack a character, with their aggro radius
-        std::vector<std::pair<osg::Vec2f, float>> activeHostiles() const;
+        /// Where actors would attack the body, and how far they reach, by how they stand with its character
+        std::vector<std::pair<osg::Vec2f, float>> activeHostiles(const MWWorld::Ptr& body, Story* story) const;
         /// Crimes and stolen goods go into the story to save and back onto each new body
         void keepCrimes(Player& player, const MWWorld::Ptr& body);
         void restoreCrimes(Player& player, const MWWorld::Ptr& body);

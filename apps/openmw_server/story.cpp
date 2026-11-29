@@ -29,6 +29,7 @@
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/containerstore.hpp"
 #include "../openmw/mwworld/esmstore.hpp"
+#include "../openmw/mwworld/player.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 
 #include "savefile.hpp"
@@ -81,6 +82,20 @@ namespace OMWServer
                 values.mCrimeId = npc.getCrimeId();
             }
             return values;
+        }
+
+        // Actors swapped in by a scope or a swap now; one swap at a time each
+        std::set<ESM::RefNum> sSwappedActors;
+
+        // A crime this character has paid for no longer weighs with its witness (Actors::update's reset)
+        void freshen(const MWWorld::Ptr& actor, Story::Acquaintance& values)
+        {
+            if (values.mCrimeId == -1
+                || !MWBase::Environment::get().getWorld()->getPlayer().isCrimePaid(values.mCrimeId))
+                return;
+            values.mCrimeDisposition = 0;
+            values.mCrimeId = -1;
+            values.mFight = actor.getClass().getBaseFightRating(actor);
         }
 
         void setAcquaintance(const MWWorld::Ptr& actor, const Story::Acquaintance& values)
@@ -610,9 +625,13 @@ namespace OMWServer
         return resolved;
     }
 
-    void Story::relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight) const
+    void Story::relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight)
     {
+        if (sSwappedActors.contains(actor.getCellRef().getRefNum()))
+            return; // a story's own already
         const auto known = mAcquaintances.find(actor.getCellRef().getRefNum());
+        if (known != mAcquaintances.end())
+            freshen(actor, known->second);
         const Story::Acquaintance world = acquaintanceOf(actor);
         // Its Fight against this character, with the world's modifiers (Frenzy, Calm) kept
         if (known != mAcquaintances.end())
@@ -630,18 +649,53 @@ namespace OMWServer
             setAcquaintance(actor, world);
     }
 
+    namespace
+    {
+        void swapIn(Story& story, const MWWorld::Ptr& actor,
+            std::vector<std::pair<ESM::RefNum, Story::Acquaintance>>& world)
+        {
+            if (actor.isEmpty() || !actor.getClass().isActor() || actor.mRef->isDeleted())
+                return;
+            const ESM::RefNum refNum = actor.getCellRef().getRefNum();
+            if (!refNum.isSet() || MWBase::Environment::get().getWorld()->isRemotePlayer(actor)
+                || !sSwappedActors.insert(refNum).second)
+                return;
+            const Story::Acquaintance values = acquaintanceOf(actor);
+            const auto [own, first] = story.acquaintances().try_emplace(refNum, values);
+            freshen(actor, own->second);
+            setAcquaintance(actor, own->second);
+            world.emplace_back(refNum, values);
+        }
+
+        void swapOut(Story& story, std::vector<std::pair<ESM::RefNum, Story::Acquaintance>>& world)
+        {
+            MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+            for (const auto& [refNum, values] : world)
+            {
+                sSwappedActors.erase(refNum);
+                const MWWorld::Ptr actor = worldModel.getPtr(refNum);
+                if (actor.isEmpty())
+                    continue;
+                story.acquaintances()[refNum] = acquaintanceOf(actor);
+                setAcquaintance(actor, values);
+            }
+            world.clear();
+        }
+    }
+
+    void ActorSwap::use(const MWWorld::Ptr& actor)
+    {
+        swapIn(mStory, actor, mWorld);
+    }
+
+    ActorSwap::~ActorSwap()
+    {
+        swapOut(mStory, mWorld);
+    }
+
     void StoryScope::useActor(const MWWorld::Ptr& actor)
     {
-        if (actor.isEmpty() || !actor.getClass().isActor() || actor.mRef->isDeleted())
-            return;
-        const ESM::RefNum refNum = actor.getCellRef().getRefNum();
-        if (!refNum.isSet()
-            || std::any_of(mActors.begin(), mActors.end(), [&](const auto& used) { return used.first == refNum; }))
-            return;
-        const Story::Acquaintance world = acquaintanceOf(actor);
-        const auto [own, first] = mStory.acquaintances().try_emplace(refNum, world);
-        setAcquaintance(actor, own->second);
-        mActors.emplace_back(refNum, world);
+        swapIn(mStory, actor, mActors);
     }
 
     void StoryScope::useLocals(const MWWorld::Ptr& object)
@@ -685,14 +739,7 @@ namespace OMWServer
                 mStory.phase()[refNum] = object.getRefData().isEnabled();
         }
         // The story keeps how actors stand with it; the world's go back
-        for (const auto& [refNum, world] : mActors)
-        {
-            const MWWorld::Ptr actor = worldModel.getPtr(refNum);
-            if (actor.isEmpty())
-                continue;
-            mStory.acquaintances()[refNum] = acquaintanceOf(actor);
-            setAcquaintance(actor, world);
-        }
+        swapOut(mStory, mActors);
         // By RefNum, as a script may have moved the object
         for (const ESM::RefNum& refNum : mSwapped)
         {

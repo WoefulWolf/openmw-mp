@@ -1317,6 +1317,25 @@ namespace MWMechanics
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
             neighbors.push_back(victim);
 
+        // Multiplayer: how the witnesses stand with the offender is the offender's own while they react
+        struct Witnesses
+        {
+            const MWWorld::Ptr& mOffender;
+            const std::vector<MWWorld::Ptr>& mWitnesses;
+            Witnesses(const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses)
+                : mOffender(offender)
+                , mWitnesses(witnesses)
+            {
+                if (crimeWitnessesHook())
+                    crimeWitnessesHook()(mOffender, mWitnesses, true);
+            }
+            ~Witnesses()
+            {
+                if (crimeWitnessesHook())
+                    crimeWitnessesHook()(mOffender, mWitnesses, false);
+            }
+        } witnesses(player, neighbors);
+
         int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId(player);
 
         // What amount of provocation did this crime generate?

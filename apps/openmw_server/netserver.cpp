@@ -435,6 +435,7 @@ namespace OMWServer
         MWMechanics::setToolHooks({}, {});
         MWMechanics::setActorMessageHook({});
         MWMechanics::setFightTermHook({});
+        MWMechanics::setCrimeWitnessesHook({});
         MWLua::LuaManager::setPlayerBodies({}, {});
     }
 
@@ -553,10 +554,28 @@ namespace OMWServer
                     return ptr.getType() == ESM::NPC::sRecordId && mBodies.isBodyRecord(ptr.getCellRef().getRefId());
                 },
                 { "scripts/omw/skillhandlers.lua", "scripts/omw/playerskillhandlers.lua" });
+            // A crime's witnesses react with how they stand with the offender: their disposition and Fight change
+            // for that character only
+            MWMechanics::setCrimeWitnessesHook(
+                [this](const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses, bool begin) {
+                    if (!begin)
+                    {
+                        if (!mCrimeSwaps.empty())
+                            mCrimeSwaps.pop_back();
+                        return;
+                    }
+                    Player* player = playerWithBody(offender);
+                    mCrimeSwaps.push_back(player != nullptr && player->mStory
+                            ? std::make_unique<ActorSwap>(*player->mStory)
+                            : nullptr);
+                    if (mCrimeSwaps.back())
+                        for (const MWWorld::Ptr& witness : witnesses)
+                            mCrimeSwaps.back()->use(witness);
+                });
             // Whether an actor attacks a player is reckoned by how it stands with that character
             MWMechanics::setFightTermHook(
                 [this](const MWWorld::Ptr& actor, const MWWorld::Ptr& target, int& disposition, int& fight) {
-                    if (const Player* player = playerWithBody(target); player != nullptr && player->mStory)
+                    if (Player* player = playerWithBody(target); player != nullptr && player->mStory)
                         player->mStory->relation(actor, target, disposition, fight);
                 });
             // Messages the engine shows the player go to the player whose body they are for
@@ -5147,7 +5166,7 @@ namespace OMWServer
         if (body.getClass().getNpcStats(body).getBounty() < wantedBounty)
         {
             const osg::Vec3f at = best.getRefData().getPosition().asVec3();
-            for (const auto& [where, reach] : activeHostiles())
+            for (const auto& [where, reach] : activeHostiles(body, player.mStory.get()))
                 if ((where - osg::Vec2f(at.x(), at.y())).length() < reach - respawnHostileMargin)
                     wake.mHostileNear = true;
         }
@@ -5253,7 +5272,7 @@ namespace OMWServer
                 float nearestGuard = 0.f;
                 std::string nearestHostile;
                 const std::optional<ESM::Position> spot
-                    = spotOutsideTown(outside, around, nearestGuard, nearestHostile);
+                    = spotOutsideTown(player, body, outside, around, nearestGuard, nearestHostile);
                 const std::string town = outside.mTown;
                 const osg::Vec3f marker = outside.mMarker;
                 player.mRespawnOutside.reset();
@@ -5523,7 +5542,7 @@ namespace OMWServer
         }
     }
 
-    std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles() const
+    std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles(const MWWorld::Ptr& body, Story* story) const
     {
         // As vanilla isAggressive: Fight plus iFightDistanceBase minus fFightDistanceMultiplier per unit
         // reaches 100 (NPC disposition taken as neutral). Nothing beyond the processing range.
@@ -5540,8 +5559,15 @@ namespace OMWServer
                 || actor.getClass().getCreatureStats(actor).isDead()
                 || (actor.getClass().isNpc() && actor.getClass().isClass(actor, "Guard")))
                 return true;
-            const float fight = static_cast<float>(
-                actor.getClass().getCreatureStats(actor).getAiSetting(MWMechanics::AiSetting::Fight).getModified());
+            int fightRating
+                = actor.getClass().getCreatureStats(actor).getAiSetting(MWMechanics::AiSetting::Fight).getModified();
+            // The character's own: a crime's witnesses hold it against this one alone
+            if (story != nullptr && !body.isEmpty())
+            {
+                int disposition = 50;
+                story->relation(actor, body, disposition, fightRating);
+            }
+            const float fight = static_cast<float>(fightRating);
             const float reach = distanceMult > 0.f ? (fight + distanceBase - 100.f) / distanceMult : processingRange;
             if (reach <= 0.f)
                 return true;
@@ -5594,7 +5620,7 @@ namespace OMWServer
             MWBase::Environment::get().getWorld()->getTerrainHeightAt(flat, worldspace) + 64.f);
     }
 
-    std::optional<ESM::Position> NetServer::spotOutsideTown(
+    std::optional<ESM::Position> NetServer::spotOutsideTown(const Player& player, const MWWorld::Ptr& body,
         const Player::RespawnOutside& respawn, const osg::Vec3f& around, float& nearestGuard,
         std::string& nearestHostile) const
     {
@@ -5632,7 +5658,7 @@ namespace OMWServer
         const std::vector<osg::Vec3f> here = activeGuards();
         guards.insert(guards.end(), here.begin(), here.end());
         // Nor on top of anything that would attack.
-        const std::vector<std::pair<osg::Vec2f, float>> hostiles = activeHostiles();
+        const std::vector<std::pair<osg::Vec2f, float>> hostiles = activeHostiles(body, player.mStory.get());
 
         const MWPhysics::RayCastingInterface& rays = *MWBase::Environment::get().getWorld()->getRayCasting();
         const int solid

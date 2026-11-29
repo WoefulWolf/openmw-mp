@@ -212,6 +212,25 @@ namespace MWMechanics
         actorMessageHook() = std::move(hook);
     }
 
+    namespace
+    {
+        CrimeWitnesses& crimeWitnesses()
+        {
+            static CrimeWitnesses hook;
+            return hook;
+        }
+    }
+
+    void setCrimeWitnessesHook(CrimeWitnesses hook)
+    {
+        crimeWitnesses() = std::move(hook);
+    }
+
+    const CrimeWitnesses& crimeWitnessesHook()
+    {
+        return crimeWitnesses();
+    }
+
     bool messageFor(const MWWorld::Ptr& actor, std::string_view message)
     {
         if (actor.isEmpty() || message.empty())

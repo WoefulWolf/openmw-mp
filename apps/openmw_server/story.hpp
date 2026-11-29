@@ -126,7 +126,7 @@ namespace OMWServer
         std::map<ESM::RefNum, Acquaintance>& acquaintances() { return mAcquaintances; }
 
         /// The actor's disposition towards this character's body and its Fight against it, for getFightTerm
-        void relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight) const;
+        void relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight);
 
         /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
         std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }
@@ -153,6 +153,25 @@ namespace OMWServer
         std::set<int> mCrimes;
         ESM::StolenItems mStolenItems;
         bool mRead = false;
+    };
+
+    /// How actors stand with a character, swapped in while it lives outside a story scope (a crime's witnesses react)
+    class ActorSwap
+    {
+    public:
+        explicit ActorSwap(Story& story)
+            : mStory(story)
+        {
+        }
+        ~ActorSwap();
+        ActorSwap(const ActorSwap&) = delete;
+        ActorSwap& operator=(const ActorSwap&) = delete;
+
+        void use(const MWWorld::Ptr& actor);
+
+    private:
+        Story& mStory;
+        std::vector<std::pair<ESM::RefNum, Story::Acquaintance>> mWorld;
     };
 
     /// Swaps the character's story into the engine while it lives, so scripts and dialogue act

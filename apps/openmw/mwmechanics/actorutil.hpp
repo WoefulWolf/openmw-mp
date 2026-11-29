@@ -77,6 +77,12 @@ namespace MWMechanics
     /// Multiplayer: a message for a non-player actor goes to the hook (true: it took it)
     using ActorMessage = std::function<bool(const MWWorld::Ptr& actor, std::string_view message)>;
     void setActorMessageHook(ActorMessage hook);
+
+    /// Multiplayer: told before and after a crime's witnesses react, so how they stand with the offender is its own
+    using CrimeWitnesses
+        = std::function<void(const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses, bool begin)>;
+    void setCrimeWitnessesHook(CrimeWitnesses hook);
+    const CrimeWitnesses& crimeWitnessesHook();
     bool messageFor(const MWWorld::Ptr& actor, std::string_view message);
     MWWorld::Ptr toolTarget(const MWWorld::Ptr& actor);
     void toolResult(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message);
