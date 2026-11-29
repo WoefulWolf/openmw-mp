@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 49;
+    constexpr std::uint16_t protocolVersion = 50;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -576,6 +576,15 @@ namespace Multiplayer::Protocol
         std::vector<std::vector<std::byte>> mRecords;
     };
 
+    /// What a sneaking character sees to steal from an NPC (its unequipped stacks it noticed), as a pickpocket opens
+    /// and after each take; closed when it is caught. Takes and the close are ContainerMove and ContainerClose
+    struct PickpocketState
+    {
+        RefNum mActor;
+        std::uint8_t mOpen = 1;
+        std::vector<InventoryItem> mItems;
+    };
+
     /// The answer to a ServiceUse; why not is a Notice
     struct ServiceDone
     {
@@ -706,7 +715,7 @@ namespace Multiplayer::Protocol
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
         RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone,
-        Records>;
+        Records, PickpocketState>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

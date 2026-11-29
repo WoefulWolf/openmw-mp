@@ -51,6 +51,7 @@
 #include "../openmw/mwgui/levelupdialog.hpp"
 #include "../openmw/mwgui/mode.hpp"
 #include "../openmw/mwmechanics/alchemy.hpp"
+#include "../openmw/mwgui/pickpocketitemmodel.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
 #include "../openmw_server/createdrecords.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
@@ -273,6 +274,7 @@ namespace OMWMp
         MWGui::TradeWindow::setOfferHook({});
         MWGui::TradeWindow::setActorGoodsOnly(false);
         MWGui::serviceHook() = {};
+        MWGui::PickpocketItemModel::setHooks({}, {});
         MWWorld::World::setBoltHook({});
     }
 
@@ -468,6 +470,23 @@ namespace OMWMp
             return true;
         });
         // Training, spells, repair and travel: the server does them
+        // The server rolls each take and the last look; the window shows what it noticed
+        MWGui::PickpocketItemModel::setHooks(
+            [this](const MWWorld::Ptr&, const MWWorld::Ptr& item, int count) {
+                if (mPickpocketVictim && mEndpoint && !mDisconnected)
+                    mEndpoint->send(mConnection,
+                        Protocol::encode(Protocol::ClientMessage(Protocol::ContainerMove{
+                            *mPickpocketVictim, item.getCellRef().getRefId().serializeText(), count, 1 })),
+                        Net::Delivery::Reliable);
+                return false;
+            },
+            [this](const MWWorld::Ptr&) {
+                if (mPickpocketVictim && mEndpoint && !mDisconnected)
+                    mEndpoint->send(mConnection,
+                        Protocol::encode(Protocol::ClientMessage(Protocol::ContainerClose{ *mPickpocketVictim })),
+                        Net::Delivery::Reliable);
+                mPickpocketVictim.reset();
+            });
         MWGui::serviceHook() = [this](const MWWorld::Ptr& actor, const MWGui::ServiceUse& use) {
             Protocol::ServiceUse wire;
             // Brewing and enchanting with one's own soul gem name nobody
@@ -626,6 +645,11 @@ namespace OMWMp
         if (const auto* done = std::get_if<Protocol::ServiceDone>(&message))
         {
             serviceDone(*done);
+            return;
+        }
+        if (const auto* pickpocket = std::get_if<Protocol::PickpocketState>(&message))
+        {
+            applyPickpocket(*pickpocket);
             return;
         }
         if (const auto* records = std::get_if<Protocol::Records>(&message))
@@ -1521,6 +1545,42 @@ namespace OMWMp
         if (!ref.getSoul().empty())
             wire.mSoul = ref.getSoul().serializeText();
         return wire;
+    }
+
+    void ClientHook::applyPickpocket(const Protocol::PickpocketState& state)
+    {
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        const MWWorld::Ptr victim = localObject(state.mActor);
+        if (!state.mOpen)
+        {
+            // Caught: the window closes without a last look
+            if (mPickpocketVictim && key(*mPickpocketVictim) == key(state.mActor))
+            {
+                mPickpocketVictim.reset();
+                windows.removeGuiMode(MWGui::GM_Container);
+            }
+            return;
+        }
+        if (victim.isEmpty() || !victim.getClass().isNpc())
+            return;
+        // Its unequipped items here become the ones the server says it noticed
+        MWWorld::InventoryStore& inventory = victim.getClass().getInventoryStore(victim);
+        std::vector<MWWorld::Ptr> old;
+        for (const MWWorld::Ptr& item : inventory)
+            if (!inventory.isEquipped(item))
+                old.push_back(item);
+        for (const MWWorld::Ptr& item : old)
+            inventory.remove(item, item.getCellRef().getCount());
+        const MWWorld::ESMStore& records = *MWBase::Environment::get().getESMStore();
+        for (const Protocol::InventoryItem& item : state.mItems)
+            if (records.find(ESM::RefId::deserializeText(item.mRecord)) != 0)
+                addItem(static_cast<MWWorld::ContainerStore&>(inventory), item, item.mCount);
+        windows.inventoryUpdated(victim);
+        const bool open = mPickpocketVictim && key(*mPickpocketVictim) == key(state.mActor)
+            && windows.containsMode(MWGui::GM_Container);
+        mPickpocketVictim = state.mActor;
+        if (!open)
+            windows.pushGuiMode(MWGui::GM_Container, victim);
     }
 
     MWWorld::Ptr ClientHook::ownTool(const Protocol::InventoryItem& wanted)

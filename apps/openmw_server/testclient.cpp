@@ -112,6 +112,7 @@ int main(int argc, char** argv)
     std::map<std::uint32_t, std::vector<std::string>> seenContents; // by container index, as last sent
     std::map<std::string, Protocol::RefNum> placedByRecord; // the last placed of each record, lower case
     bool holdWeapon = false; // "ready": what it has equipped held out
+    bool sneaking = false; // "sneak" / "unsneak"
     bool holdMagic = false; // "ready magic": its spell ready
     float aimPitch = 0.f; // "aim": where it looks up or down (radians, positive down)
     long long lastTapCycle = -1;
@@ -840,6 +841,14 @@ int main(int argc, char** argv)
                     if (++effectsSeen <= 6)
                         std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
+                else if (const auto* pp = std::get_if<Protocol::PickpocketState>(&message))
+                {
+                    std::string items;
+                    for (const Protocol::InventoryItem& item : pp->mItems)
+                        items += " " + item.mRecord + " x" + std::to_string(item.mCount) + ",";
+                    std::printf("%s: PICKPOCKET %u:%d %s:%s\n", name.c_str(), pp->mActor.mIndex, pp->mActor.mContentFile,
+                        pp->mOpen ? "open" : "caught", items.empty() ? " nothing" : items.c_str());
+                }
                 else if (const auto* as = std::get_if<Protocol::PlayerActiveSpells>(&message))
                 {
                     std::string list;
@@ -1334,6 +1343,8 @@ int main(int argc, char** argv)
                 drop.mLocalObject = { static_cast<std::uint32_t>(++juggles), -1 };
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(drop)), Net::Delivery::Reliable);
             }
+            else if (step == "sneak" || step == "unsneak")
+                sneaking = step == "sneak"; // from now on
             else if (step == "ready")
                 holdWeapon = true; // what it holds out, from now on
             else if (step == "ready magic")
@@ -1427,6 +1438,10 @@ int main(int argc, char** argv)
                 else if (verb == "talk")
                     endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::Talk{ object })),
                         Net::Delivery::Reliable);
+                else if (verb == "close") // the container or pickpocket window
+                    endpoint->send(connection,
+                        Protocol::encode(Protocol::ClientMessage(Protocol::ContainerClose{ object })),
+                        Net::Delivery::Reliable);
                 else if (verb == "take" || verb == "put")
                     endpoint->send(connection,
                         Protocol::encode(Protocol::ClientMessage(Protocol::ContainerMove{
@@ -1511,7 +1526,7 @@ int main(int argc, char** argv)
             input.mYaw = yaw;
             // A reporting walker sends no movement input; only its reports move it
             input.mForward = (dropper || picker || observer || reportSpeed > 0.f) ? 0.f : 1.f;
-            input.mFlags = Protocol::Input::sRun;
+            input.mFlags = sneaking ? Protocol::Input::sSneak : Protocol::Input::sRun;
             if (jumpEvery > 0 && now >= nextJump && !jumpStarted)
             {
                 ++jumps;

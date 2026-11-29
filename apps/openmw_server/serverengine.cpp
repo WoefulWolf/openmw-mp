@@ -409,6 +409,7 @@ namespace OMWServer
                         mNetServer->noticeRespawns();
                         mNetServer->applyInputs();
                 mNetServer->respawnDead();
+                        mNetServer->updateSneaking(dt);
                         mNetServer->limitChases();
                         mNetServer->expireLingering();
                     }

@@ -97,6 +97,8 @@ namespace OMWServer
 
         /// Dead players come back at the nearest temple or Imperial Cult shrine with their items
         void respawnDead();
+        /// Sneaking unnoticed by someone who could see raises Sneak, as Actors::updateSneaking does for the player
+        void updateSneaking(float dt);
 
         /// Actors chasing farther than chaseLimit from home give up and walk back (AiInternalTravel),
         /// ignoring everyone until home.
@@ -248,6 +250,15 @@ namespace OMWServer
             bool mQuietSkills = false; // skill changes came from jail or the console
             // What the client aimed the last lockpick or probe at; used once
             std::optional<ESM::RefNum> mToolTarget;
+            float mSneakSkillTimer = 0.f; // unnoticed this long while sneaking
+            // An NPC it is pickpocketing: the stacks it noticed, and whether the NPC is down (no rolls)
+            struct Pickpocket
+            {
+                ESM::RefNum mVictim;
+                std::set<ESM::RefId> mSeen;
+                bool mFree = false;
+            };
+            std::optional<Pickpocket> mPickpocket;
             std::optional<Story::Lock> mToolWorldLock; // world lock while the story's is swapped in
             // Bed whose rest window the story last opened; sleeping there is allowed
             std::optional<std::pair<ESM::RefNum, std::chrono::steady_clock::time_point>> mRestBed;
@@ -291,7 +302,14 @@ namespace OMWServer
         void openContainer(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& container);
         // As this character sees it: its own copies of quest items, uniques it looted gone
         std::vector<Multiplayer::Protocol::InventoryItem> contentsFor(const Player& player, const MWWorld::Ptr& container) const;
-        void handleContainerMove(Player& player, const Multiplayer::Protocol::ContainerMove& move);
+        void handleContainerMove(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ContainerMove& move);
+        void openPickpocket(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
+            const MWWorld::Ptr& victim);
+        void sendPickpocket(Multiplayer::Net::ConnectionId connection, const Player& player, const MWWorld::Ptr& victim);
+        void pickpocketTake(
+            Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ContainerMove& move);
+        void closePickpocket(Player& player);
         void sendContainerToViewers(const MWWorld::Ptr& container);
         void syncCharacters();
         void syncStories();

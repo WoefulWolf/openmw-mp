@@ -67,6 +67,7 @@ namespace Multiplayer::Protocol
             TradeResult = 135,
             ServiceDone = 136,
             Records = 137,
+            PickpocketState = 138,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -433,6 +434,20 @@ namespace Multiplayer::Protocol
                 w.write(m.mService);
                 w.write(m.mDone);
                 w.writeString(m.mId);
+            }
+
+            void operator()(const PickpocketState& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PickpocketState));
+                writeRefNum(w, m.mActor);
+                w.write(m.mOpen);
+                w.write(static_cast<std::uint16_t>(m.mItems.size()));
+                for (const InventoryItem& item : m.mItems)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mCount);
+                    writeItemState(w, item);
+                }
             }
 
             void operator()(const Records& m) const
@@ -1178,6 +1193,23 @@ namespace Multiplayer::Protocol
                 m.mService = r.read<std::uint8_t>();
                 m.mDone = r.read<std::uint8_t>();
                 m.mId = r.readString(maxCellIdLength);
+                result = std::move(m);
+                break;
+            }
+            case Type::PickpocketState:
+            {
+                PickpocketState m;
+                m.mActor = readRefNum(r);
+                m.mOpen = r.read<std::uint8_t>();
+                m.mItems.resize(r.readCount(maxInventoryItems));
+                for (InventoryItem& item : m.mItems)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = r.read<std::int32_t>();
+                    readItemState(r, item);
+                    if (item.mCount <= 0)
+                        throw DecodeError("pickpocket count out of range");
+                }
                 result = std::move(m);
                 break;
             }

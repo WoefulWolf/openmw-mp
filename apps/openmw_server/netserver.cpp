@@ -64,6 +64,7 @@
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwmechanics/enchanting.hpp"
 #include "../openmw/mwmechanics/recharge.hpp"
+#include "../openmw/mwmechanics/pickpocket.hpp"
 #include "../openmw/mwmechanics/repair.hpp"
 #include "../openmw/mwmechanics/spellutil.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
@@ -1077,10 +1078,16 @@ namespace OMWServer
         else if (const auto* move = std::get_if<Protocol::ContainerMove>(&message))
         {
             if (player.mWelcomed)
-                handleContainerMove(player, *move);
+                handleContainerMove(connection, player, *move);
         }
-        else if (std::get_if<Protocol::ContainerClose>(&message))
-            player.mOpenContainer.reset();
+        else if (const auto* close = std::get_if<Protocol::ContainerClose>(&message))
+        {
+            const ESM::RefNum closed{ close->mContainer.mIndex, close->mContainer.mContentFile };
+            if (player.mPickpocket && player.mPickpocket->mVictim == closed)
+                closePickpocket(player);
+            else
+                player.mOpenContainer.reset();
+        }
         else if (const auto* tool = std::get_if<Protocol::UseTool>(&message))
         {
             // Checked in the tool hook when the swing lands: in reach, seen, tool in hand
@@ -1490,6 +1497,7 @@ namespace OMWServer
             player.mServiceWith.reset();
             player.mToolTarget.reset();
             player.mRestBed.reset();
+            player.mPickpocket.reset();
             player.mThisTick.clear();
             player.mHeld.clear();
             player.mReturning = true;
@@ -1932,9 +1940,15 @@ namespace OMWServer
         }
     }
 
-    void NetServer::handleContainerMove(Player& player, const Protocol::ContainerMove& move)
+    void NetServer::handleContainerMove(
+        Net::ConnectionId connection, Player& player, const Protocol::ContainerMove& move)
     {
         const ESM::RefNum refNum{ move.mContainer.mIndex, move.mContainer.mContentFile };
+        if (player.mPickpocket && player.mPickpocket->mVictim == refNum)
+        {
+            pickpocketTake(connection, player, move);
+            return;
+        }
         if (player.mOpenContainer != refNum)
             return; // only the container the player opened
         const MWWorld::Ptr body = mBodies.find(player.mBody);
@@ -2959,6 +2973,15 @@ namespace OMWServer
             return;
         }
         NoticeCapture notices(player.mNotices, player.mChoices);
+        // As Npc::activate: a sneaking character, or anyone with an NPC that's down, steals instead, unless they fight
+        const MWMechanics::CreatureStats& speakerStats = speaker.getClass().getCreatureStats(speaker);
+        if (!body.isEmpty() && speaker.getClass().isNpc() && !speakerStats.getAiSequence().isInCombat(body)
+            && (speakerStats.getKnockedDown()
+                || MWBase::Environment::get().getMechanicsManager()->isSneaking(body)))
+        {
+            openPickpocket(connection, player, body, speaker);
+            return;
+        }
         // As vanilla: nobody talks while fighting
         if (speaker.getClass().getCreatureStats(speaker).getAiSequence().isInCombat())
         {
@@ -2990,6 +3013,163 @@ namespace OMWServer
         send(connection,
             dialogueReply(refNum, started ? Protocol::DialogueReply::sStarted : Protocol::DialogueReply::sRefused, said),
             Net::Delivery::Reliable);
+    }
+
+    void NetServer::openPickpocket(
+        Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body, const MWWorld::Ptr& victim)
+    {
+        // PickpocketItemModel: each stack is noticed if a roll is within Sneak; all of them if the NPC is down
+        Player::Pickpocket pickpocket;
+        pickpocket.mVictim = victim.getCellRef().getRefNum();
+        pickpocket.mFree = victim.getClass().getCreatureStats(victim).getKnockedDown();
+        const float sneak = static_cast<float>(body.getClass().getSkill(body, ESM::Skill::Sneak));
+        auto& prng = MWBase::Environment::get().getWorld()->getPrng();
+        MWWorld::ContainerStore& store = victim.getClass().getContainerStore(victim);
+        store.resolve();
+        for (const MWWorld::Ptr& item : store)
+            if (pickpocket.mFree || Misc::Rng::roll0to99(prng) <= sneak)
+                pickpocket.mSeen.insert(item.getCellRef().getRefId());
+        player.mPickpocket = std::move(pickpocket);
+        if (player.mTalkingTo)
+            MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
+        player.mTalkingTo.reset();
+        Log(Debug::Info) << "Network: " << player.mName << " pickpockets " << victim.getCellRef().getRefId()
+                         << (player.mPickpocket->mFree ? " (down)" : "") << "; notices "
+                         << player.mPickpocket->mSeen.size() << " kinds of item";
+        sendPickpocket(connection, player, victim);
+    }
+
+    void NetServer::sendPickpocket(Net::ConnectionId connection, const Player& player, const MWWorld::Ptr& victim)
+    {
+        // What it noticed, unequipped and not bound
+        Protocol::PickpocketState state;
+        state.mActor = toWireRefNum(victim.getCellRef().getRefNum());
+        MWWorld::InventoryStore& inventory = victim.getClass().getInventoryStore(victim);
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        for (const MWWorld::Ptr& item : inventory)
+        {
+            if (inventory.isEquipped(item) || mechanics.isBoundItem(item)
+                || !player.mPickpocket->mSeen.contains(item.getCellRef().getRefId())
+                || state.mItems.size() >= Protocol::maxInventoryItems)
+                continue;
+            state.mItems.push_back(Containers::itemOf(item));
+        }
+        send(connection, state, Net::Delivery::Reliable);
+    }
+
+    void NetServer::pickpocketTake(Net::ConnectionId connection, Player& player, const Protocol::ContainerMove& move)
+    {
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr victim = MWBase::Environment::get().getWorldModel()->getPtr(player.mPickpocket->mVictim);
+        const float reach = MWBase::Environment::get().getWorld()->getMaxActivationDistance() + activationSlack;
+        if (!move.mTake || move.mCount <= 0 || body.isEmpty() || victim.isEmpty() || !victim.isInCell()
+            || victim.getClass().getCreatureStats(victim).isDead()
+            || (victim.getRefData().getPosition().asVec3() - body.getRefData().getPosition().asVec3()).length() > reach)
+            return;
+        const ESM::RefId record = ESM::RefId::deserializeText(move.mRecord);
+        MWWorld::InventoryStore& inventory = victim.getClass().getInventoryStore(victim);
+        MWWorld::Ptr item;
+        for (const MWWorld::Ptr& each : inventory)
+            if (each.getCellRef().getRefId() == record && !inventory.isEquipped(each))
+            {
+                item = each;
+                break;
+            }
+        if (item.isEmpty() || !player.mPickpocket->mSeen.contains(record))
+            return;
+        const int count = std::min(move.mCount, item.getCellRef().getCount());
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        // PickpocketItemModel::stealItem: a roll for each take; caught, the window closes and it's a crime
+        if (!player.mPickpocket->mFree && MWMechanics::Pickpocket(body, victim).pick(item, count))
+        {
+            Log(Debug::Info) << "Network: " << player.mName << " is caught pickpocketing "
+                             << victim.getCellRef().getRefId() << " (" << record << ")";
+            player.mPickpocket.reset();
+            send(connection, Protocol::PickpocketState{ toWireRefNum(victim.getCellRef().getRefNum()), 0, {} },
+                Net::Delivery::Reliable);
+            mechanics.commitCrime(body, victim, MWBase::MechanicsManager::OT_Pickpocket, ESM::RefId(), 0, true);
+            return;
+        }
+        if (!player.mPickpocket->mFree)
+            body.getClass().skillUsageSucceeded(body, ESM::Skill::Sneak, ESM::Skill::Sneak_PickPocket);
+        MWWorld::ContainerStore& bodyStore = body.getClass().getContainerStore(body);
+        const MWWorld::Ptr taken = *bodyStore.add(item, count, false);
+        inventory.remove(item, count);
+        if (!player.mPickpocket->mFree)
+            mechanics.itemTaken(body, taken, victim, count, false); // stolen, unseen
+        Log(Debug::Info) << "Network: " << player.mName << " pickpockets " << count << " " << record << " from "
+                         << victim.getCellRef().getRefId();
+        sendPickpocket(connection, player, victim);
+    }
+
+    void NetServer::closePickpocket(Player& player)
+    {
+        // PickpocketItemModel::onClose: a last roll as it walks away
+        const Player::Pickpocket pickpocket = *player.mPickpocket;
+        player.mPickpocket.reset();
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        const MWWorld::Ptr victim = MWBase::Environment::get().getWorldModel()->getPtr(pickpocket.mVictim);
+        if (pickpocket.mFree || body.isEmpty() || victim.isEmpty() || !victim.isInCell()
+            || victim.getClass().getCreatureStats(victim).isDead())
+            return;
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        const bool caught = MWMechanics::Pickpocket(body, victim).finish();
+        Log(Debug::Info) << "Network: " << player.mName << " stops pickpocketing " << victim.getCellRef().getRefId()
+                         << (caught ? ", caught" : "");
+        if (caught)
+            MWBase::Environment::get().getMechanicsManager()->commitCrime(
+                body, victim, MWBase::MechanicsManager::OT_Pickpocket, ESM::RefId(), 0, true);
+    }
+
+    void NetServer::updateSneaking(float dt)
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+        const MWWorld::Store<ESM::GameSetting>& gmst = world.getStore().get<ESM::GameSetting>();
+        static const float useDistance = gmst.find("fSneakUseDist")->mValue.getFloat();
+        static const float useDelay = gmst.find("fSneakUseDelay")->mValue.getFloat();
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed)
+                continue;
+            const MWWorld::Ptr body = mBodies.find(player.mBody);
+            if (body.isEmpty() || body.getClass().getCreatureStats(body).isDead() || !mechanics.isSneaking(body))
+            {
+                player.mSneakSkillTimer = 0.f;
+                continue;
+            }
+            // Someone in sight who didn't notice it, and nobody who did
+            std::vector<MWWorld::Ptr> observers;
+            mechanics.getActorsInRange(body.getRefData().getPosition().asVec3(),
+                std::min(useDistance, static_cast<float>(::Settings::game().mActorsProcessingRange)), observers);
+            std::set<MWWorld::Ptr> siding;
+            mechanics.getActorsSidingWith(body, siding);
+            bool avoidedNotice = false;
+            bool detected = false;
+            for (const MWWorld::Ptr& observer : observers)
+            {
+                if (observer == body || world.isRemotePlayer(observer)
+                    || observer.getClass().getCreatureStats(observer).isDead() || siding.contains(observer)
+                    || !world.getLOS(body, observer))
+                    continue;
+                if (mechanics.awarenessCheck(body, observer))
+                {
+                    detected = true;
+                    avoidedNotice = false;
+                    break;
+                }
+                avoidedNotice = true;
+            }
+            player.mSneakSkillTimer = detected ? 0.f : player.mSneakSkillTimer + dt;
+            if (avoidedNotice && player.mSneakSkillTimer > useDelay)
+            {
+                player.mSneakSkillTimer -= useDelay;
+                body.getClass().skillUsageSucceeded(body, ESM::Skill::Sneak, ESM::Skill::Sneak_AvoidNotice);
+                Log(Debug::Verbose) << "Sneak: " << player.mName << " goes unnoticed; progress "
+                                    << body.getClass().getNpcStats(body).getSkill(ESM::Skill::Sneak).getProgress();
+            }
+        }
     }
 
     void NetServer::handleDialogue(Net::ConnectionId connection, Player& player, const Protocol::DialogueAction& action)

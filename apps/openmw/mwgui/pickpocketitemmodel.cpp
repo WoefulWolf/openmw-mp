@@ -16,6 +16,17 @@
 
 namespace MWGui
 {
+    namespace
+    {
+        PickpocketItemModel::TakeHook sTakeHook;
+        PickpocketItemModel::CloseHook sCloseHook;
+    }
+
+    void PickpocketItemModel::setHooks(TakeHook take, CloseHook close)
+    {
+        sTakeHook = std::move(take);
+        sCloseHook = std::move(close);
+    }
 
     PickpocketItemModel::PickpocketItemModel(
         const MWWorld::Ptr& actor, std::unique_ptr<ItemModel> sourceModel, bool hideItems)
@@ -28,7 +39,7 @@ namespace MWGui
 
         mSourceModel->update();
         // build list of items that player is unable to find when attempts to pickpocket.
-        if (hideItems)
+        if (hideItems && !sTakeHook)
         {
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
             for (size_t i = 0; i < mSourceModel->getItemCount(); ++i)
@@ -90,6 +101,12 @@ namespace MWGui
             || mPickpocketDetected)
             return;
 
+        if (sCloseHook)
+        {
+            sCloseHook(mActor);
+            return;
+        }
+
         MWWorld::Ptr player = MWMechanics::getPlayer();
         MWMechanics::Pickpocket pickpocket(player, mActor);
         if (pickpocket.finish())
@@ -103,6 +120,9 @@ namespace MWGui
 
     bool PickpocketItemModel::onTakeItem(const MWWorld::Ptr& item, int count)
     {
+        if (sTakeHook)
+            return sTakeHook(mActor, item, count);
+
         if (mActor.getClass().getCreatureStats(mActor).getKnockedDown())
             return mSourceModel->onTakeItem(item, count);
 

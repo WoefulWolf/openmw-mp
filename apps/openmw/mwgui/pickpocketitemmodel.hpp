@@ -1,6 +1,8 @@
 #ifndef MWGUI_PICKPOCKET_ITEM_MODEL_H
 #define MWGUI_PICKPOCKET_ITEM_MODEL_H
 
+#include <functional>
+
 #include "itemmodel.hpp"
 
 namespace MWGui
@@ -20,6 +22,12 @@ namespace MWGui
         void onClose() override;
         bool onDropItem(const MWWorld::Ptr& item, int count) override;
         bool onTakeItem(const MWWorld::Ptr& item, int count) override;
+
+        /// Multiplayer: the stacks shown were chosen elsewhere, which also decides each take (true: taken here) and
+        /// what closing brings; empty functions restore stock
+        using TakeHook = std::function<bool(const MWWorld::Ptr& victim, const MWWorld::Ptr& item, int count)>;
+        using CloseHook = std::function<void(const MWWorld::Ptr& victim)>;
+        static void setHooks(TakeHook take, CloseHook close);
 
     protected:
         MWWorld::Ptr mActor;
