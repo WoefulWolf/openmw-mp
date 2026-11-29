@@ -13,6 +13,7 @@ set(OPENMW_SERVER_SOURCES
     serverconsole.cpp
     characterstore.cpp
     savefile.cpp
+    createdrecords.cpp
     worldstore.cpp
     containers.cpp
     lootrules.cpp
@@ -37,6 +38,7 @@ set(OPENMW_SERVER_HEADERS
     serverconsole.hpp
     characterstore.hpp
     savefile.hpp
+    createdrecords.hpp
     worldstore.hpp
     containers.hpp
     presentation.hpp

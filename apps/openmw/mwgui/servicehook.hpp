@@ -2,21 +2,33 @@
 #define MWGUI_SERVICEHOOK_H
 
 #include <functional>
+#include <string>
+#include <vector>
 
 #include <components/esm/refid.hpp>
+#include <components/esm3/effectlist.hpp>
 
 #include "../mwworld/ptr.hpp"
 
 namespace MWGui
 {
-    /// A service the player picked in its window: a skill to train, a spell to buy, an item to repair, or a
-    /// destination (its index in the actor's list)
+    /// Brewing, which isn't a dialogue service
+    constexpr int sAlchemy = 100;
+
+    /// A service the player picked in its window: a skill to train, a spell to buy, an item to repair, a
+    /// destination, a spell made, an item enchanted, or potions brewed
     struct ServiceUse
     {
-        int mService = 0; // MWBase::DialogueManager::ServiceType
+        int mService = 0; // MWBase::DialogueManager::ServiceType, or sAlchemy
         ESM::RefId mId;
-        MWWorld::Ptr mItem;
+        MWWorld::Ptr mItem; // repaired or enchanted
         int mIndex = -1;
+        std::string mName; // of the spell, item or potion made
+        ESM::EffectList mEffects;
+        MWWorld::Ptr mGem;
+        int mCastStyle = 0;
+        std::vector<MWWorld::Ptr> mIngredients;
+        int mCount = 1;
     };
 
     /// If it returns true, the service is done elsewhere instead of here

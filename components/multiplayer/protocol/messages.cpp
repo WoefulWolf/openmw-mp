@@ -66,6 +66,7 @@ namespace Multiplayer::Protocol
             ServiceOpen = 134,
             TradeResult = 135,
             ServiceDone = 136,
+            Records = 137,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -234,6 +235,31 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mItem.mRecord);
                 w.write(m.mItem.mCount);
                 writeItemState(w, m.mItem);
+                w.writeString(m.mName);
+                w.write(static_cast<std::uint16_t>(m.mEffects.size()));
+                for (const MagicEffect& effect : m.mEffects)
+                {
+                    w.writeString(effect.mEffect);
+                    w.writeString(effect.mSkill);
+                    w.writeString(effect.mAttribute);
+                    w.write(effect.mRange);
+                    w.write(effect.mArea);
+                    w.write(effect.mDuration);
+                    w.write(effect.mMagnitudeMin);
+                    w.write(effect.mMagnitudeMax);
+                }
+                w.writeString(m.mGem.mRecord);
+                w.write(m.mGem.mCount);
+                writeItemState(w, m.mGem);
+                w.write(m.mCastStyle);
+                w.write(static_cast<std::uint16_t>(m.mIngredients.size()));
+                for (const InventoryItem& item : m.mIngredients)
+                {
+                    w.writeString(item.mRecord);
+                    w.write(item.mCount);
+                    writeItemState(w, item);
+                }
+                w.write(m.mCount);
             }
 
             void operator()(const LevelUp& m) const
@@ -407,6 +433,14 @@ namespace Multiplayer::Protocol
                 w.write(m.mService);
                 w.write(m.mDone);
                 w.writeString(m.mId);
+            }
+
+            void operator()(const Records& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::Records));
+                w.write(static_cast<std::uint16_t>(m.mRecords.size()));
+                for (const std::vector<std::byte>& record : m.mRecords)
+                    w.writeBlob(record);
             }
 
             void operator()(const TradeResult& m) const
@@ -936,6 +970,33 @@ namespace Multiplayer::Protocol
                 m.mItem.mRecord = r.readString(maxRecordIdLength);
                 m.mItem.mCount = r.read<std::int32_t>();
                 readItemState(r, m.mItem);
+                m.mName = r.readString(maxTopicLength);
+                m.mEffects.resize(r.readCount(maxMagicEffects));
+                for (MagicEffect& effect : m.mEffects)
+                {
+                    effect.mEffect = r.readString(maxRecordIdLength);
+                    effect.mSkill = r.readString(maxRecordIdLength);
+                    effect.mAttribute = r.readString(maxRecordIdLength);
+                    effect.mRange = r.read<std::int32_t>();
+                    effect.mArea = r.read<std::int32_t>();
+                    effect.mDuration = r.read<std::int32_t>();
+                    effect.mMagnitudeMin = r.read<std::int32_t>();
+                    effect.mMagnitudeMax = r.read<std::int32_t>();
+                }
+                m.mGem.mRecord = r.readString(maxRecordIdLength);
+                m.mGem.mCount = r.read<std::int32_t>();
+                readItemState(r, m.mGem);
+                m.mCastStyle = r.read<std::int32_t>();
+                m.mIngredients.resize(r.readCount(4));
+                for (InventoryItem& item : m.mIngredients)
+                {
+                    item.mRecord = r.readString(maxRecordIdLength);
+                    item.mCount = r.read<std::int32_t>();
+                    readItemState(r, item);
+                }
+                m.mCount = r.read<std::int32_t>();
+                if (m.mCount < 1 || m.mCount > 1000)
+                    throw DecodeError("brew count out of range");
                 result = std::move(m);
                 break;
             }
@@ -1117,6 +1178,15 @@ namespace Multiplayer::Protocol
                 m.mService = r.read<std::uint8_t>();
                 m.mDone = r.read<std::uint8_t>();
                 m.mId = r.readString(maxCellIdLength);
+                result = std::move(m);
+                break;
+            }
+            case Type::Records:
+            {
+                Records m;
+                m.mRecords.resize(r.readCount(maxRecordsPerMessage));
+                for (std::vector<std::byte>& record : m.mRecords)
+                    record = r.readBlob(maxPackedRecord);
                 result = std::move(m);
                 break;
             }

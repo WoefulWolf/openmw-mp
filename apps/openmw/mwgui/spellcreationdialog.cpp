@@ -1,5 +1,8 @@
 #include "spellcreationdialog.hpp"
 
+#include "../mwbase/dialoguemanager.hpp"
+#include "servicehook.hpp"
+
 #include <format>
 
 #include <MyGUI_Button.h>
@@ -650,6 +653,15 @@ namespace MWGui
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage18}");
             return;
+        }
+
+        if (serviceHook())
+        {
+            ServiceUse use{ MWBase::DialogueManager::Spellmaking };
+            use.mName = mNameEdit->getCaption();
+            use.mEffects = mSpell.mEffects;
+            if (serviceHook()(mPtr, use))
+                return;
         }
 
         mSpell.mName = mNameEdit->getCaption();

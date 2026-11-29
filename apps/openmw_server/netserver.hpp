@@ -25,6 +25,7 @@
 #include "accounts.hpp"
 #include "headless/nullwindowmanager.hpp"
 #include "characterstore.hpp"
+#include "createdrecords.hpp"
 #include "lootrules.hpp"
 #include "presentation.hpp"
 #include "remoteplayers.hpp"
@@ -258,6 +259,7 @@ namespace OMWServer
             std::map<std::pair<std::uint64_t, std::string>, Multiplayer::Protocol::WorldSound> mLoops;
             bool mWelcomed = false; // the body is placed and the client knows it
             bool mMapLoading = false; // its explored map is being read; sent before Welcome
+            bool mRecordsSent = false; // the created records, before Welcome
             std::optional<std::vector<std::byte>> mStoredMap;
             std::size_t mStoredMapSent = 0; // bytes of it sent
             std::vector<std::byte> mIncomingMap; // pieces so far
@@ -388,6 +390,7 @@ namespace OMWServer
         std::vector<Closing> mClosing;
         // Original enabled state of story-toggled objects; saved with the world
         std::map<std::uint64_t, std::pair<ESM::RefNum, bool>> mPhaseBaseline;
+        std::vector<std::vector<std::byte>> mCreatedRecords; // as stored, sent to each arrival
         // Body and object pairs kept apart by phase, as last given to the engine
         std::set<std::pair<ESM::RefNum, ESM::RefNum>> mApart;
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
@@ -464,6 +467,9 @@ namespace OMWServer
         /// The taken copy gets a new refnum so the content's original can respawn
         void freeTakenRefNum(const PendingRemoval& removal);
         void carryLocals(std::uint32_t playerId, const ESM::RefNum& from, const ESM::RefNum& to);
+        void sendRecords(Multiplayer::Net::ConnectionId connection);
+        /// Stores the records made since made.begin() and sends them to everyone
+        void publishCreated(CreatedRecords& made);
         /// In the story scope: the merchant's gold for that character, as vanilla resets it
         void restockGold(const MWWorld::Ptr& merchant);
         /// In the story scope: opens a service the speaker gives, or says why not
@@ -472,6 +478,11 @@ namespace OMWServer
         void handleTrade(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Trade& trade);
         void handleServiceUse(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ServiceUse& use);
+        /// Brewing, and enchanting with a soul gem of one's own
+        void craftAlone(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
+            const Multiplayer::Protocol::ServiceUse& use);
+        void enchant(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
+            const MWWorld::Ptr& enchanter, const Multiplayer::Protocol::ServiceUse& use);
         /// A travel actor's destinations, by the cell name its window shows
         static std::vector<std::pair<std::string, ESM::Position>> destinationsOf(const MWWorld::Ptr& actor);
         /// Respawned objects that clients still hide

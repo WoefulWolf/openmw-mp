@@ -1,5 +1,8 @@
 #include "alchemywindow.hpp"
 
+#include "../mwbase/dialoguemanager.hpp"
+#include "servicehook.hpp"
+
 #include <MyGUI_Button.h>
 #include <MyGUI_ComboBox.h>
 #include <MyGUI_ControllerManager.h>
@@ -127,6 +130,17 @@ namespace MWGui
 
     void AlchemyWindow::createPotions(int count)
     {
+        if (serviceHook())
+        {
+            ServiceUse use{ sAlchemy };
+            use.mName = mNameEdit->getCaption();
+            use.mCount = count;
+            for (auto it = mAlchemy->beginIngredients(); it != mAlchemy->endIngredients(); ++it)
+                if (!it->isEmpty())
+                    use.mIngredients.push_back(*it);
+            if (serviceHook()(MWMechanics::getPlayer(), use))
+                return;
+        }
         MWMechanics::Alchemy::Result result = mAlchemy->create(mNameEdit->getCaption(), count);
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
 

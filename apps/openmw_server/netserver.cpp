@@ -61,7 +61,10 @@
 #include "../openmw/mwmechanics/activespells.hpp"
 #include "../openmw/mwmechanics/combat.hpp"
 #include "../openmw/mwmechanics/disease.hpp"
+#include "../openmw/mwmechanics/alchemy.hpp"
+#include "../openmw/mwmechanics/enchanting.hpp"
 #include "../openmw/mwmechanics/spellutil.hpp"
+#include "../openmw/mwgui/servicehook.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
 #include <components/misc/strings/format.hpp>
 #include "../openmw/mwmechanics/npcstats.hpp"
@@ -438,6 +441,23 @@ namespace OMWServer
     void NetServer::restoreWorld()
     {
         const std::vector<std::string>& contentFiles = MWBase::Environment::get().getWorld()->getContentFiles();
+        // Made spells, enchanted items and potions before anything that holds them; the counter last
+        for (auto& [key, data] : mStorage.loadAllNow("record"))
+        {
+            try
+            {
+                CreatedRecords::apply(data);
+                if (key != "counter")
+                    mCreatedRecords.push_back(std::move(data));
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Storage: cannot read the made record " << key << ": " << e.what();
+            }
+        }
+        MWBase::Environment::get().getWorld()->getStore().rebuildIdsIndex();
+        if (!mCreatedRecords.empty())
+            Log(Debug::Info) << "Storage: " << mCreatedRecords.size() << " made records restored";
         if (const auto time = mStorage.loadNow("world", "time"))
             OMWServer::restoreWorld(*time, contentFiles);
         if (const auto baseline = mStorage.loadNow("world", "phase baseline"))
@@ -1505,7 +1525,12 @@ namespace OMWServer
             const MWWorld::Ptr body = mBodies.find(player.mBody);
             if (body.isEmpty())
                 continue;
-            // Its explored map first, so the client has it as the game starts
+            // The made records, then its explored map, so the client has them as the game starts
+            if (!player.mRecordsSent)
+            {
+                sendRecords(connection);
+                player.mRecordsSent = true;
+            }
             if (!sendMap(connection, player))
                 continue;
             if (player.mRestoreState)
@@ -1950,6 +1975,51 @@ namespace OMWServer
         }
     }
 
+    void NetServer::sendRecords(Net::ConnectionId connection)
+    {
+        // Always sent, even empty: the client starts its own generated ids clear of the server's
+        Protocol::Records message;
+        std::size_t bytes = 0;
+        for (const std::vector<std::byte>& record : mCreatedRecords)
+        {
+            if (message.mRecords.size() >= Protocol::maxRecordsPerMessage || bytes + record.size() > 256 * 1024)
+            {
+                send(connection, message, Net::Delivery::Reliable);
+                message.mRecords.clear();
+                bytes = 0;
+            }
+            message.mRecords.push_back(record);
+            bytes += record.size();
+        }
+        send(connection, message, Net::Delivery::Reliable);
+    }
+
+    void NetServer::publishCreated(CreatedRecords& made)
+    {
+        std::vector<std::pair<std::string, std::vector<std::byte>>> records = made.takeNew();
+        if (records.empty())
+            return;
+        std::vector<Storage::Write> writes;
+        Protocol::Records message;
+        for (auto& [key, data] : records)
+        {
+            if (data.size() > Protocol::maxPackedRecord)
+            {
+                Log(Debug::Error) << "Storage: the made record " << key << " is too large (" << data.size() << ")";
+                continue;
+            }
+            writes.push_back(Storage::Write{ "record", key, data });
+            message.mRecords.push_back(data);
+            mCreatedRecords.push_back(std::move(data));
+        }
+        writes.push_back(Storage::Write{ "record", "counter", CreatedRecords::counter() });
+        mStorage.commit(std::move(writes));
+        Log(Debug::Info) << "Storage: " << message.mRecords.size() << " records made";
+        for (auto& [connection, player] : mPlayers)
+            if (player.mRecordsSent)
+                send(connection, message, Net::Delivery::Reliable);
+    }
+
     void NetServer::restockGold(const MWWorld::Ptr& merchant)
     {
         // As the vanilla dialogue window: a merchant's gold comes back after fBarterGoldResetDelay hours
@@ -2047,9 +2117,11 @@ namespace OMWServer
                 given = !destinationsOf(speaker).empty();
                 break;
             case Dialogue::Spellmaking:
+                given = (services & ESM::NPC::Spellmaking) != 0;
+                break;
             case Dialogue::Enchanting:
-                said.addResponse({}, "That is not available in multiplayer yet.");
-                return;
+                given = (services & ESM::NPC::Enchanting) != 0;
+                break;
             default:
                 return;
         }
@@ -2116,12 +2188,75 @@ namespace OMWServer
         return destinations;
     }
 
+    namespace
+    {
+        // The effects a character may put in a spell or an enchantment: those of the spells it knows
+        // (EffectEditorBase::startEditing), with the editor's bounds
+        bool effectsAllowed(const MWWorld::Ptr& body, const ESM::EffectList& effects, int requiredFlag, bool constant)
+        {
+            if (effects.mList.empty() || effects.mList.size() > 8)
+                return false;
+            const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+            std::set<ESM::RefId> known;
+            for (const ESM::Spell* spell : body.getClass().getCreatureStats(body).getSpells())
+                if (spell->mData.mType == ESM::Spell::ST_Spell)
+                    for (const ESM::IndexedENAMstruct& effect : spell->mEffects.mList)
+                        known.insert(effect.mData.mEffectID);
+            for (const ESM::IndexedENAMstruct& indexed : effects.mList)
+            {
+                const ESM::ENAMstruct& effect = indexed.mData;
+                const ESM::MagicEffect* magic = store.get<ESM::MagicEffect>().search(effect.mEffectID);
+                if (magic == nullptr || (magic->mData.mFlags & requiredFlag) == 0 || !known.contains(effect.mEffectID))
+                    return false;
+                const int rangeFlags[] = { ESM::MagicEffect::CastSelf, ESM::MagicEffect::CastTouch,
+                    ESM::MagicEffect::CastTarget };
+                if (effect.mRange < 0 || effect.mRange > 2 || (magic->mData.mFlags & rangeFlags[effect.mRange]) == 0)
+                    return false;
+                if (effect.mMagnMin < 0 || effect.mMagnMax > 100 || effect.mMagnMin > effect.mMagnMax
+                    || effect.mArea < 0 || effect.mArea > 50 || effect.mDuration < 0
+                    || (!constant && effect.mDuration > 1440))
+                    return false;
+            }
+            return true;
+        }
+
+        ESM::EffectList effectListOf(const std::vector<Protocol::MagicEffect>& wire)
+        {
+            std::vector<ESM::ENAMstruct> effects;
+            for (const Protocol::MagicEffect& each : wire)
+            {
+                ESM::ENAMstruct effect;
+                effect.mEffectID = ESM::RefId::deserializeText(each.mEffect);
+                effect.mSkill = each.mSkill.empty() ? ESM::RefId() : ESM::RefId::deserializeText(each.mSkill);
+                effect.mAttribute
+                    = each.mAttribute.empty() ? ESM::RefId() : ESM::RefId::deserializeText(each.mAttribute);
+                effect.mRange = each.mRange;
+                effect.mArea = each.mArea;
+                effect.mDuration = each.mDuration;
+                effect.mMagnMin = each.mMagnitudeMin;
+                effect.mMagnMax = each.mMagnitudeMax;
+                effects.push_back(effect);
+            }
+            ESM::EffectList list;
+            list.populate(effects);
+            return list;
+        }
+    }
+
     void NetServer::handleServiceUse(Net::ConnectionId connection, Player& player, const Protocol::ServiceUse& use)
     {
         using Dialogue = MWBase::DialogueManager;
         const ESM::RefNum refNum{ use.mActor.mIndex, use.mActor.mContentFile };
         const MWWorld::Ptr body = mBodies.find(player.mBody);
-        if (!player.mStory || body.isEmpty() || player.mServiceWith != refNum || player.mTalkingTo != refNum)
+        if (!player.mStory || body.isEmpty() || body.getClass().getCreatureStats(body).isDead())
+            return;
+        // Brewing and enchanting with a soul gem of one's own need nobody
+        if (!refNum.isSet() && (use.mService == MWGui::sAlchemy || use.mService == Dialogue::Enchanting))
+        {
+            craftAlone(connection, player, body, use);
+            return;
+        }
+        if (player.mServiceWith != refNum || player.mTalkingTo != refNum)
             return;
         const MWWorld::Ptr actor = speakerFor(player, refNum, 2.f);
         if (actor.isEmpty())
@@ -2240,6 +2375,51 @@ namespace OMWServer
                 pay(price);
                 return finish(true, "a repair for " + std::to_string(price));
             }
+            case Dialogue::Spellmaking:
+            {
+                // SpellCreationDialog: the spell's cost and its price, from the effects the character knows
+                if ((services & ESM::NPC::Spellmaking) == 0 || use.mName.empty())
+                    return;
+                ESM::Spell spell;
+                spell.mName = use.mName;
+                spell.mEffects = effectListOf(use.mEffects);
+                if (!effectsAllowed(body, spell.mEffects, ESM::MagicEffect::AllowSpellmaking, false))
+                    return finish(false, "a spell made (effects it doesn't know)");
+                float y = 0;
+                for (const ESM::IndexedENAMstruct& effect : spell.mEffects.mList)
+                {
+                    y += std::max(1.f,
+                        MWMechanics::calcEffectCost(effect.mData, nullptr, MWMechanics::EffectCostMethod::PlayerSpell));
+                    if (effect.mData.mRange == ESM::RT_Target)
+                        y *= 1.5;
+                }
+                spell.mData.mCost = static_cast<int>(y);
+                spell.mData.mType = ESM::Spell::ST_Spell;
+                spell.mData.mFlags = 0;
+                if (spell.mData.mCost <= 0)
+                    return;
+                int price = std::max(1, static_cast<int>(y * gmst.find("fSpellMakingValueMult")->mValue.getFloat()));
+                price = mechanics.getBarterOffer(actor, price, true);
+                if (price > gold)
+                {
+                    player.mNotices.push_back("#{sNotifyMessage18}");
+                    return finish(false, "a spell made (not enough gold)");
+                }
+                CreatedRecords made;
+                made.begin();
+                const ESM::Spell* record = world.getStore().insert(spell);
+                body.getClass().getCreatureStats(body).getSpells().add(record->mId);
+                publishCreated(made);
+                pay(price);
+                done.mId = record->mId.serializeText();
+                return finish(true, "the spell \"" + spell.mName + "\" made for " + std::to_string(price));
+            }
+            case Dialogue::Enchanting:
+            {
+                if ((services & ESM::NPC::Enchanting) == 0)
+                    return;
+                return enchant(connection, player, body, actor, use);
+            }
             case Dialogue::Travel:
             {
                 // TravelWindow: the price by distance (a guild guide's fixed), times those who come along
@@ -2287,6 +2467,114 @@ namespace OMWServer
             default:
                 return;
         }
+    }
+
+    void NetServer::craftAlone(
+        Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body, const Protocol::ServiceUse& use)
+    {
+        NoticeCapture notices(player.mNotices, player.mChoices);
+        StoryScope scope(mStories.mEnvironment, *player.mStory, body);
+        if (use.mService == MWBase::DialogueManager::Enchanting)
+        {
+            enchant(connection, player, body, body, use);
+            return;
+        }
+        // AlchemyWindow::createPotions: the ingredients picked, the character's own apparatus
+        MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+        MWMechanics::Alchemy alchemy;
+        alchemy.setAlchemist(body);
+        for (const Protocol::InventoryItem& wanted : use.mIngredients)
+            for (const MWWorld::Ptr& item : store)
+                if (item.getType() == ESM::Ingredient::sRecordId
+                    && Misc::StringUtils::ciEqual(item.getCellRef().getRefId().serializeText(), wanted.mRecord))
+                {
+                    alchemy.addIngredient(item);
+                    break;
+                }
+        alchemy.setPotionName(use.mName);
+        int count = std::min(use.mCount, alchemy.countPotionsToBrew());
+        CreatedRecords made;
+        made.begin();
+        const MWMechanics::Alchemy::Result result = alchemy.create(use.mName, count);
+        publishCreated(made);
+        Protocol::ServiceDone done;
+        done.mService = static_cast<std::uint8_t>(use.mService);
+        done.mDone = static_cast<std::uint8_t>(result);
+        done.mId = std::to_string(count);
+        Log(Debug::Info) << "Network: " << player.mName << " brews " << count << " \"" << use.mName << "\" ("
+                         << static_cast<int>(result) << ")";
+        send(connection, done, Net::Delivery::Reliable);
+    }
+
+    void NetServer::enchant(Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
+        const MWWorld::Ptr& enchanter, const Protocol::ServiceUse& use)
+    {
+        // EnchantingDialog::onBuyButtonClicked, with stock's Enchanting doing the work
+        const bool self = enchanter == body;
+        MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+        MWWorld::Ptr item;
+        MWWorld::Ptr gem;
+        for (const MWWorld::Ptr& each : store)
+        {
+            if (item.isEmpty() && sameItem(each, use.mItem) && each.getClass().getEnchantment(each).empty())
+                item = each;
+            else if (gem.isEmpty() && each.getClass().isSoulGem(each) && sameItem(each, use.mGem))
+                gem = each;
+        }
+        Protocol::ServiceDone done;
+        done.mActor = self ? Protocol::RefNum{} : toWireRefNum(enchanter.getCellRef().getRefNum());
+        done.mService = static_cast<std::uint8_t>(MWBase::DialogueManager::Enchanting);
+        const auto finish = [&](std::uint8_t outcome, std::string_view what) {
+            done.mDone = outcome;
+            Log(Debug::Info) << "Network: " << player.mName << " enchants: " << what;
+            send(connection, done, Net::Delivery::Reliable);
+        };
+        if (item.isEmpty() || gem.isEmpty() || gem.getCellRef().getSoul().empty() || use.mName.empty())
+            return finish(0, "nothing to enchant");
+        MWMechanics::Enchanting enchanting;
+        enchanting.setSelfEnchanting(self);
+        enchanting.setEnchanter(enchanter);
+        enchanting.setOldItem(item);
+        enchanting.setSoulGem(gem);
+        for (int i = 0; i < 4 && enchanting.getCastStyle() != use.mCastStyle; ++i)
+            enchanting.nextCastStyle();
+        const ESM::EffectList effects = effectListOf(use.mEffects);
+        if (enchanting.getCastStyle() != use.mCastStyle
+            || !effectsAllowed(body, effects, ESM::MagicEffect::AllowEnchanting,
+                use.mCastStyle == ESM::Enchantment::ConstantEffect))
+            return finish(0, "effects it doesn't know or can't put there");
+        enchanting.setNewItemName(use.mName);
+        enchanting.setEffect(effects);
+        if (static_cast<int>(enchanting.getEnchantPoints(false)) > enchanting.getMaxEnchantValue())
+        {
+            player.mNotices.push_back("#{sNotifyMessage29}");
+            return finish(0, "too much for the item");
+        }
+        if (!self)
+        {
+            if (enchanting.getEnchantPrice() > store.count(MWWorld::ContainerStore::sGoldId))
+            {
+                player.mNotices.push_back("#{sNotifyMessage18}");
+                return finish(0, "not enough gold");
+            }
+            // Stolen from the enchanter: taken back, as stock
+            MWBase::MechanicsManager& mechanics = *MWBase::Environment::get().getMechanicsManager();
+            for (const MWWorld::Ptr& each : { item, gem })
+                if (mechanics.isItemStolenFrom(each.getCellRef().getRefId(), enchanter))
+                {
+                    player.mNotices.push_back(Misc::StringUtils::format(
+                        MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>().find("sNotifyMessage49")
+                            ->mValue.getString(),
+                        each.getClass().getName(each)));
+                    mechanics.confiscateStolenItemToOwner(body, each, enchanter, 1);
+                    return finish(3, "stolen goods taken back");
+                }
+        }
+        CreatedRecords made;
+        made.begin();
+        const bool created = enchanting.create();
+        publishCreated(made);
+        finish(created ? 1 : 2, created ? "\"" + use.mName + "\" made" : "the enchantment failed");
     }
 
     void NetServer::handleTrade(Net::ConnectionId connection, Player& player, const Protocol::Trade& trade)

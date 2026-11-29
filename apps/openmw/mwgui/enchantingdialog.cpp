@@ -1,5 +1,8 @@
 #include "enchantingdialog.hpp"
 
+#include "../mwbase/dialoguemanager.hpp"
+#include "servicehook.hpp"
+
 #include <iomanip>
 
 #include <MyGUI_Button.h>
@@ -342,6 +345,18 @@ namespace MWGui
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage18}");
             return;
+        }
+
+        if (serviceHook())
+        {
+            ServiceUse use{ MWBase::DialogueManager::Enchanting };
+            use.mItem = mEnchanting.getOldItem();
+            use.mGem = mEnchanting.getGem();
+            use.mName = mName->getCaption();
+            use.mEffects = mEffectList;
+            use.mCastStyle = mEnchanting.getCastStyle();
+            if (serviceHook()(mPtr, use))
+                return;
         }
 
         // check if the player is attempting to use a soulstone or item that was stolen from this actor

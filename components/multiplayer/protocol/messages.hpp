@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 48;
+    constexpr std::uint16_t protocolVersion = 49;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -26,6 +26,9 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxJournalBytes = 4 * 1024 * 1024;
     constexpr std::size_t maxMapBytes = 64 * 1024 * 1024;
     constexpr std::size_t maxMapPiece = 64 * 1024;
+    constexpr std::size_t maxPackedRecord = 64 * 1024; // one created record as a small save
+    constexpr std::size_t maxRecordsPerMessage = 256;
+    constexpr std::size_t maxMagicEffects = 32;
     constexpr std::size_t mapBacklog = 128 * 1024; // the next piece waits until less is unacknowledged
     constexpr std::size_t maxPhaseObjects = 65535;
 
@@ -414,13 +417,33 @@ namespace Multiplayer::Protocol
         std::vector<InventoryItem> mSold;
     };
 
-    /// A service picked in its window: a skill to train, a spell to buy, a destination (mId), or an item to repair
+    /// One effect of a spell made or an enchantment, as ESM::ENAMstruct (ids serialized)
+    struct MagicEffect
+    {
+        std::string mEffect;
+        std::string mSkill;
+        std::string mAttribute;
+        std::int32_t mRange = 0;
+        std::int32_t mArea = 0;
+        std::int32_t mDuration = 0;
+        std::int32_t mMagnitudeMin = 0;
+        std::int32_t mMagnitudeMax = 0;
+    };
+
+    /// A service picked in its window: a skill to train, a spell to buy, a destination (mId), an item to repair or
+    /// enchant (mItem), a spell made or an enchantment (mName, mEffects), or potions brewed (mService 100)
     struct ServiceUse
     {
         RefNum mActor;
         std::uint8_t mService = 0; // MWBase::DialogueManager::ServiceType
         std::string mId;
         InventoryItem mItem;
+        std::string mName;
+        std::vector<MagicEffect> mEffects;
+        InventoryItem mGem;
+        std::int32_t mCastStyle = 0;
+        std::vector<InventoryItem> mIngredients;
+        std::int32_t mCount = 1;
     };
 
     /// Sent whole when the server's copy changes
@@ -544,6 +567,13 @@ namespace Multiplayer::Protocol
         std::uint8_t mService = 0; // MWBase::DialogueManager::ServiceType
         std::vector<InventoryItem> mGoods;
         std::int32_t mGold = 0;
+    };
+
+    /// Records the game made (spells, enchanted items, potions), each a small save; all of them before Welcome,
+    /// then each as it is made
+    struct Records
+    {
+        std::vector<std::vector<std::byte>> mRecords;
     };
 
     /// The answer to a ServiceUse; why not is a Notice
@@ -675,7 +705,8 @@ namespace Multiplayer::Protocol
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
-        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone>;
+        RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone,
+        Records>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

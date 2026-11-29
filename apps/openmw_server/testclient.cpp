@@ -459,8 +459,10 @@ int main(int argc, char** argv)
                     serviceActor = service->mActor;
                 }
                 else if (const auto* done = std::get_if<Protocol::ServiceDone>(&message))
-                    std::printf("%s: SERVICE %u %s %s\n", name.c_str(), done->mService, done->mId.c_str(),
-                        done->mDone ? "done" : "refused");
+                    std::printf("%s: SERVICE %u %s outcome %u\n", name.c_str(), done->mService, done->mId.c_str(),
+                        done->mDone);
+                else if (const auto* records = std::get_if<Protocol::Records>(&message))
+                    std::printf("%s: RECORDS %zu\n", name.c_str(), records->mRecords.size());
                 else if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
                 {
                     static const char* const outcomes[] = { "haggled down", "traded", "refused", "stolen goods taken" };
@@ -1145,7 +1147,7 @@ int main(int argc, char** argv)
             {
                 // "service barter|repair|spells|training|travel", as the dialogue window's buttons
                 static const std::map<std::string, int> services{ { "barter", 1 }, { "repair", 2 }, { "spells", 3 },
-                    { "training", 4 }, { "travel", 5 } };
+                    { "training", 4 }, { "travel", 5 }, { "spellmaking", 6 }, { "enchanting", 7 } };
                 const auto found = services.find(step.substr(8));
                 Protocol::DialogueAction action;
                 action.mKind = Protocol::DialogueAction::sService;
@@ -1153,6 +1155,73 @@ int main(int argc, char** argv)
                 holdTalk = true;
                 pendingAction.reset();
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+            }
+            else if (step.rfind("make-spell ", 0) == 0 || step.rfind("enchant ", 0) == 0 || step.rfind("brew ", 0) == 0)
+            {
+                // "make-spell NAME,EFFECT,RANGE,MIN,MAX,DURATION" from the open spellmaking window;
+                // "enchant ITEM,STYLE,NAME,EFFECT,RANGE,MIN,MAX,DURATION" with a filled soul gem, from the open
+                // enchanting window or (no window) one's own; "brew NAME,COUNT,INGREDIENT,..."
+                const std::size_t space = step.find(' ');
+                const std::string verb = step.substr(0, space);
+                std::vector<std::string> parts;
+                std::string rest = step.substr(space + 1);
+                for (std::size_t at = 0; at <= rest.size();)
+                {
+                    const std::size_t comma = rest.find(',', at);
+                    parts.push_back(rest.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+                    if (comma == std::string::npos)
+                        break;
+                    at = comma + 1;
+                }
+                Protocol::ServiceUse use;
+                const auto effectAt = [&](std::size_t i) {
+                    Protocol::MagicEffect effect;
+                    effect.mEffect = parts.at(i);
+                    effect.mRange = std::stoi(parts.at(i + 1));
+                    effect.mMagnitudeMin = std::stoi(parts.at(i + 2));
+                    effect.mMagnitudeMax = std::stoi(parts.at(i + 3));
+                    effect.mDuration = std::stoi(parts.at(i + 4));
+                    use.mEffects.push_back(effect);
+                };
+                if (verb == "make-spell" && serviceActor)
+                {
+                    use.mActor = *serviceActor;
+                    use.mService = 6;
+                    use.mName = parts.at(0);
+                    effectAt(1);
+                }
+                else if (verb == "enchant")
+                {
+                    if (serviceActor)
+                        use.mActor = *serviceActor;
+                    use.mService = 7;
+                    use.mCastStyle = std::stoi(parts.at(1));
+                    use.mName = parts.at(2);
+                    effectAt(3);
+                    for (const Protocol::InventoryItem& item : told)
+                    {
+                        if (Misc::StringUtils::ciEqual(item.mRecord, parts.at(0)) && use.mItem.mRecord.empty())
+                            use.mItem = item;
+                        if (!item.mSoul.empty() && use.mGem.mRecord.empty())
+                            use.mGem = item;
+                    }
+                    use.mItem.mCount = 1;
+                    use.mGem.mCount = 1;
+                }
+                else if (verb == "brew")
+                {
+                    use.mService = 100;
+                    use.mName = parts.at(0);
+                    use.mCount = std::stoi(parts.at(1));
+                    for (std::size_t i = 2; i < parts.size(); ++i)
+                        for (const Protocol::InventoryItem& item : told)
+                            if (Misc::StringUtils::ciEqual(item.mRecord, parts[i]))
+                            {
+                                use.mIngredients.push_back(item);
+                                break;
+                            }
+                }
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
             }
             else if (step.rfind("persuade ", 0) == 0)
             {

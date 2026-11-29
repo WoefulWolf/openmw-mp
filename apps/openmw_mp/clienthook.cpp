@@ -50,7 +50,9 @@
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwgui/levelupdialog.hpp"
 #include "../openmw/mwgui/mode.hpp"
+#include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
+#include "../openmw_server/createdrecords.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
 #include "../openmw/mwgui/waitdialog.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
@@ -464,12 +466,38 @@ namespace OMWMp
         // Training, spells, repair and travel: the server does them
         MWGui::serviceHook() = [this](const MWWorld::Ptr& actor, const MWGui::ServiceUse& use) {
             Protocol::ServiceUse wire;
-            wire.mActor = serverRef(actor);
+            // Brewing and enchanting with one's own soul gem name nobody
+            if (actor != MWBase::Environment::get().getWorld()->getPlayerPtr())
+                wire.mActor = serverRef(actor);
             wire.mService = static_cast<std::uint8_t>(use.mService);
-            wire.mId = use.mService == MWBase::DialogueManager::Travel ? use.mId.getRefIdString()
-                                                                       : use.mId.serializeText();
+            if (!use.mId.empty())
+                wire.mId = use.mService == MWBase::DialogueManager::Travel ? use.mId.getRefIdString()
+                                                                           : use.mId.serializeText();
             if (!use.mItem.isEmpty())
                 wire.mItem = wireItem(use.mItem, use.mItem.getCellRef().getCount());
+            if (!use.mGem.isEmpty())
+                wire.mGem = wireItem(use.mGem, 1);
+            wire.mName = use.mName;
+            wire.mCastStyle = use.mCastStyle;
+            wire.mCount = use.mCount;
+            for (const ESM::IndexedENAMstruct& indexed : use.mEffects.mList)
+            {
+                const ESM::ENAMstruct& effect = indexed.mData;
+                Protocol::MagicEffect each;
+                each.mEffect = effect.mEffectID.serializeText();
+                if (!effect.mSkill.empty())
+                    each.mSkill = effect.mSkill.serializeText();
+                if (!effect.mAttribute.empty())
+                    each.mAttribute = effect.mAttribute.serializeText();
+                each.mRange = effect.mRange;
+                each.mArea = effect.mArea;
+                each.mDuration = effect.mDuration;
+                each.mMagnitudeMin = effect.mMagnMin;
+                each.mMagnitudeMax = effect.mMagnMax;
+                wire.mEffects.push_back(std::move(each));
+            }
+            for (const MWWorld::Ptr& ingredient : use.mIngredients)
+                wire.mIngredients.push_back(wireItem(ingredient, ingredient.getCellRef().getCount()));
             if (mEndpoint && !mDisconnected)
                 mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(wire)), Net::Delivery::Reliable);
             return true;
@@ -594,6 +622,24 @@ namespace OMWMp
             serviceDone(*done);
             return;
         }
+        if (const auto* records = std::get_if<Protocol::Records>(&message))
+        {
+            // The server's generated ids are its own; the ones made here (other players' bodies) start far above
+            OMWServer::CreatedRecords::raiseCounter(std::uint64_t(1) << 40);
+            for (const std::vector<std::byte>& record : records->mRecords)
+            {
+                try
+                {
+                    OMWServer::CreatedRecords::apply(record);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Error) << "Multiplayer: cannot read a made record: " << e.what();
+                }
+            }
+            MWBase::Environment::get().getWorld()->getStore().rebuildIdsIndex();
+            return;
+        }
         if (const auto* traded = std::get_if<Protocol::TradeResult>(&message))
         {
             if (const MWWorld::Ptr merchant = localObject(traded->mMerchant);
@@ -710,8 +756,16 @@ namespace OMWMp
             // Rebuilding the inventory under a dragged item would drop it, and under the barter window lose
             // the offer; the repair window lists the items themselves, so it opens again over the new ones
             MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
-            if (windows.isDraggingItem() || windows.containsMode(MWGui::GM_Barter))
+            if (windows.isDraggingItem() || windows.containsMode(MWGui::GM_Barter)
+                || windows.containsMode(MWGui::GM_Enchanting))
                 mDeferredInventory = *inventory;
+            else if (windows.containsMode(MWGui::GM_Alchemy))
+            {
+                // It lists the ingredients themselves: opened again over the new ones
+                windows.removeGuiMode(MWGui::GM_Alchemy);
+                applyInventory(*inventory);
+                windows.pushGuiMode(MWGui::GM_Alchemy);
+            }
             else if (windows.containsMode(MWGui::GM_MerchantRepair))
             {
                 const MWWorld::Ptr repairer = mReopenRepair ? localObject(*mReopenRepair) : MWWorld::Ptr();
@@ -907,7 +961,8 @@ namespace OMWMp
         // wait for the drop so the drag goes on.
         reportContainerMoves();
         if (!MWBase::Environment::get().getWindowManager()->isDraggingItem()
-            && !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Barter))
+            && !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Barter)
+            && !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Enchanting))
             applyDeferredItems();
         mark();
         reportSelectedMagic();
@@ -1468,6 +1523,12 @@ namespace OMWMp
             case MWBase::DialogueManager::Spells:
                 windows.pushGuiMode(MWGui::GM_SpellBuying, actor);
                 break;
+            case MWBase::DialogueManager::Spellmaking:
+                windows.pushGuiMode(MWGui::GM_SpellCreation, actor);
+                break;
+            case MWBase::DialogueManager::Enchanting:
+                windows.pushGuiMode(MWGui::GM_Enchanting, actor);
+                break;
             case MWBase::DialogueManager::Training:
                 windows.pushGuiMode(MWGui::GM_Training, actor);
                 break;
@@ -1484,10 +1545,57 @@ namespace OMWMp
 
     void ClientHook::serviceDone(const Protocol::ServiceDone& done)
     {
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        // Brewing: the result code, as AlchemyWindow::createPotions shows it
+        if (done.mService == MWGui::sAlchemy)
+        {
+            switch (static_cast<MWMechanics::Alchemy::Result>(done.mDone))
+            {
+                case MWMechanics::Alchemy::Result_NoName:
+                    windows.messageBox("#{sNotifyMessage37}");
+                    break;
+                case MWMechanics::Alchemy::Result_NoMortarAndPestle:
+                    windows.messageBox("#{sNotifyMessage45}");
+                    break;
+                case MWMechanics::Alchemy::Result_LessThanTwoIngredients:
+                    windows.messageBox("#{sNotifyMessage6a}");
+                    break;
+                case MWMechanics::Alchemy::Result_Success:
+                    windows.playSound(ESM::RefId::stringRefId("potion success"));
+                    windows.messageBox(done.mId == "1" ? "#{sPotionSuccess}" : "#{sPotionSuccess} (" + done.mId + ")");
+                    break;
+                default:
+                    windows.messageBox("#{sNotifyMessage8}");
+                    windows.playSound(ESM::RefId::stringRefId("potion fail"));
+                    break;
+            }
+            return;
+        }
+        // Enchanting: 1 made, 2 the roll failed (the soul is spent), 3 stolen goods taken back
+        if (done.mService == MWBase::DialogueManager::Enchanting)
+        {
+            if (done.mDone == 1)
+            {
+                windows.playSound(ESM::RefId::stringRefId("enchant success"));
+                windows.messageBox("#{sEnchantmentMenu12}");
+                windows.removeGuiMode(MWGui::GM_Enchanting);
+            }
+            else if (done.mDone == 2)
+            {
+                windows.playSound(ESM::RefId::stringRefId("enchant fail"));
+                windows.messageBox("#{sNotifyMessage34}");
+                windows.removeGuiMode(MWGui::GM_Enchanting);
+            }
+            else if (done.mDone == 3)
+            {
+                windows.removeGuiMode(MWGui::GM_Enchanting);
+                windows.exitCurrentGuiMode();
+            }
+            return;
+        }
         // As each window finishes; the server's inventory, stats and position follow
         if (!done.mDone)
             return; // its notice says why
-        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
         const MWWorld::Ptr actor = localObject(done.mActor);
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         switch (done.mService)
@@ -1516,6 +1624,14 @@ namespace OMWMp
                 windows.exitCurrentGuiMode();
                 windows.fadeScreenOut(1.f);
                 windows.fadeScreenIn(1.f, false, 1.f);
+                break;
+            case MWBase::DialogueManager::Spellmaking:
+                // The spell's record came first
+                if (MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(
+                        ESM::RefId::deserializeText(done.mId)))
+                    player.getClass().getCreatureStats(player).getSpells().add(ESM::RefId::deserializeText(done.mId));
+                windows.playSound(ESM::RefId::stringRefId("Mysticism Hit"));
+                windows.removeGuiMode(MWGui::GM_SpellCreation);
                 break;
             default:
                 break;
