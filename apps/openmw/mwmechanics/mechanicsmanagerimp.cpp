@@ -108,6 +108,28 @@ namespace
 
 namespace MWMechanics
 {
+    namespace
+    {
+        // Multiplayer: how actors stand with an offender is the offender's own while a crime is reckoned
+        struct CrimeWitnessScope
+        {
+            const MWWorld::Ptr& mOffender;
+            const std::vector<MWWorld::Ptr>& mWitnesses;
+            CrimeWitnessScope(const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses)
+                : mOffender(offender)
+                , mWitnesses(witnesses)
+            {
+                if (crimeWitnessesHook())
+                    crimeWitnessesHook()(mOffender, mWitnesses, true);
+            }
+            ~CrimeWitnessScope()
+            {
+                if (crimeWitnessesHook())
+                    crimeWitnessesHook()(mOffender, mWitnesses, false);
+            }
+        };
+    }
+
     void MechanicsManager::buildPlayer()
     {
         MWWorld::Ptr ptr = getPlayer();
@@ -1318,23 +1340,7 @@ namespace MWMechanics
             neighbors.push_back(victim);
 
         // Multiplayer: how the witnesses stand with the offender is the offender's own while they react
-        struct Witnesses
-        {
-            const MWWorld::Ptr& mOffender;
-            const std::vector<MWWorld::Ptr>& mWitnesses;
-            Witnesses(const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses)
-                : mOffender(offender)
-                , mWitnesses(witnesses)
-            {
-                if (crimeWitnessesHook())
-                    crimeWitnessesHook()(mOffender, mWitnesses, true);
-            }
-            ~Witnesses()
-            {
-                if (crimeWitnessesHook())
-                    crimeWitnessesHook()(mOffender, mWitnesses, false);
-            }
-        } witnesses(player, neighbors);
+        const CrimeWitnessScope witnesses(player, neighbors);
 
         int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId(player);
 
@@ -1651,6 +1657,9 @@ namespace MWMechanics
             }
         }
         const RemotePlayerScope offender(leader);
+        // Who struck first is in the victim's crime id, kept with how it stands with this offender
+        const std::vector<MWWorld::Ptr> killed{ victim };
+        const CrimeWitnessScope witnessed(leader, killed);
         const MWWorld::Ptr player = getPlayer();
         bool canCommit = attacker == player && canCommitCrimeAgainst(victim, attacker);
 
