@@ -63,6 +63,8 @@
 #include "../openmw/mwmechanics/disease.hpp"
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwmechanics/enchanting.hpp"
+#include "../openmw/mwmechanics/recharge.hpp"
+#include "../openmw/mwmechanics/repair.hpp"
 #include "../openmw/mwmechanics/spellutil.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
@@ -244,6 +246,35 @@ namespace OMWServer
         constexpr float respawnHostileMargin = 1024.f;
         // Wanted characters come back at a random one of the first this many good spots
         constexpr std::size_t respawnChoices = 16;
+
+        // Where the nearest door out of an interior leads, as the engine's marker search finds it
+        std::optional<osg::Vec3f> exteriorExit(const MWWorld::CellStore& from)
+        {
+            MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
+            std::set<ESM::RefId> checked{ from.getCell()->getId() };
+            std::vector<ESM::RefId> current{ from.getCell()->getId() };
+            while (!current.empty())
+            {
+                std::vector<ESM::RefId> next;
+                for (const ESM::RefId& id : current)
+                {
+                    MWWorld::CellStore* cell = worldModel.findCell(id);
+                    if (cell == nullptr)
+                        continue;
+                    for (const MWWorld::LiveCellRef<ESM::Door>& door : cell->getReadOnlyDoors().mList)
+                    {
+                        if (!door.mRef.getTeleport())
+                            continue;
+                        if (door.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>())
+                            return door.mRef.getDoorDest().asVec3();
+                        if (checked.insert(door.mRef.getDestCell()).second)
+                            next.push_back(door.mRef.getDestCell());
+                    }
+                }
+                current = std::move(next);
+            }
+            return std::nullopt;
+        }
         // Max chase distance outside from where a fight started (a cell; vanilla has none)
         constexpr float chaseLimit = 8192.f;
         // Farther than this from home counts as away, to be put back if its cell unloads
@@ -353,8 +384,11 @@ namespace OMWServer
         {
             return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                 [](const Protocol::InventoryItem& x, const Protocol::InventoryItem& y) {
+                    // Enchantment charge in whole points, as shown: it creeps back every frame
                     return x.mRecord == y.mRecord && x.mCount == y.mCount && x.mSlot == y.mSlot
-                        && x.mCharge == y.mCharge && x.mEnchantCharge == y.mEnchantCharge && x.mSoul == y.mSoul;
+                        && x.mCharge == y.mCharge
+                        && static_cast<int>(x.mEnchantCharge) == static_cast<int>(y.mEnchantCharge)
+                        && x.mSoul == y.mSoul;
                 });
         }
 
@@ -1015,7 +1049,7 @@ namespace OMWServer
         else if (const auto* use = std::get_if<Protocol::UseItem>(&message))
         {
             if (player.mWelcomed)
-                handleUse(player, *use);
+                handleUse(connection, player, *use);
         }
         else if (const auto* unequip = std::get_if<Protocol::Unequip>(&message))
         {
@@ -1584,21 +1618,39 @@ namespace OMWServer
             {
                 if (player.mReturning)
                     break;
-                // RECORD or RECORD:COUNT
+                // RECORD, RECORD:COUNT, either with %PERCENT of its condition and enchantment charge
                 std::string record = item;
                 int count = 1;
-                if (const std::size_t colon = item.rfind(':'); colon != std::string::npos && colon + 1 < item.size()
-                    && item.find_first_not_of("0123456789", colon + 1) == std::string::npos)
+                std::optional<int> percent;
+                if (const std::size_t sign = record.rfind('%'); sign != std::string::npos && sign + 1 < record.size()
+                    && record.find_first_not_of("0123456789", sign + 1) == std::string::npos)
                 {
-                    record = item.substr(0, colon);
-                    count = std::max(1, std::atoi(item.c_str() + colon + 1));
+                    percent = std::atoi(record.c_str() + sign + 1);
+                    record.resize(sign);
+                }
+                if (const std::size_t colon = record.rfind(':'); colon != std::string::npos
+                    && colon + 1 < record.size()
+                    && record.find_first_not_of("0123456789", colon + 1) == std::string::npos)
+                {
+                    count = std::max(1, std::atoi(record.c_str() + colon + 1));
+                    record.resize(colon);
                 }
                 const ESM::RefId id = ESM::RefId::stringRefId(record);
                 if (MWBase::Environment::get().getESMStore()->find(id) == 0)
                     Log(Debug::Warning) << "Network: no item " << record << " to start with";
                 else
                 {
-                    store.add(id, count, false);
+                    const MWWorld::Ptr added = *store.add(id, count, false);
+                    if (percent)
+                    {
+                        if (added.getClass().hasItemHealth(added))
+                            added.getCellRef().setCharge(added.getClass().getItemMaxHealth(added) * *percent / 100);
+                        if (const ESM::Enchantment* enchantment
+                            = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().search(
+                                added.getClass().getEnchantment(added)))
+                            added.getCellRef().setEnchantmentCharge(
+                                MWMechanics::getEnchantmentCharge(*enchantment) * *percent / 100.f);
+                    }
                     Log(Debug::Info) << "Network: " << player.mName << " starts with " << id
                                      << (count > 1 ? " x" + std::to_string(count) : std::string());
                 }
@@ -2084,7 +2136,8 @@ namespace OMWServer
                 return false;
             const std::int32_t charge = item.getClass().hasItemHealth(item) ? ref.getCharge() : -1;
             const std::string soul = ref.getSoul().empty() ? std::string() : ref.getSoul().serializeText();
-            return charge == wanted.mCharge && std::abs(ref.getEnchantmentCharge() - wanted.mEnchantCharge) < 0.5f
+            // The client's enchantment charge is the last whole point it was sent
+            return charge == wanted.mCharge && std::abs(ref.getEnchantmentCharge() - wanted.mEnchantCharge) < 1.f
                 && soul == wanted.mSoul;
         }
 
@@ -2269,8 +2322,10 @@ namespace OMWServer
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         if (!player.mStory || body.isEmpty() || body.getClass().getCreatureStats(body).isDead())
             return;
-        // Brewing and enchanting with a soul gem of one's own need nobody
-        if (!refNum.isSet() && (use.mService == MWGui::sAlchemy || use.mService == Dialogue::Enchanting))
+        // Brewing, repairing, recharging and enchanting with a soul gem of one's own need nobody
+        if (!refNum.isSet()
+            && (use.mService == MWGui::sAlchemy || use.mService == MWGui::sSelfRepair
+                || use.mService == MWGui::sRecharge || use.mService == Dialogue::Enchanting))
         {
             craftAlone(connection, player, body, use);
             return;
@@ -2498,6 +2553,11 @@ namespace OMWServer
             enchant(connection, player, body, body, use);
             return;
         }
+        if (use.mService == MWGui::sSelfRepair || use.mService == MWGui::sRecharge)
+        {
+            repairAlone(connection, player, body, use);
+            return;
+        }
         // AlchemyWindow::createPotions: the ingredients picked, the character's own apparatus
         MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
         MWMechanics::Alchemy alchemy;
@@ -2522,6 +2582,72 @@ namespace OMWServer
         done.mId = std::to_string(count);
         Log(Debug::Info) << "Network: " << player.mName << " brews " << count << " \"" << use.mName << "\" ("
                          << static_cast<int>(result) << ")";
+        send(connection, done, Net::Delivery::Reliable);
+    }
+
+    void NetServer::repairAlone(
+        Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body, const Protocol::ServiceUse& use)
+    {
+        // Repair::onRepairItem and Recharge::onItemClicked, with stock's Repair and rechargeItem doing the work
+        const bool repairing = use.mService == MWGui::sSelfRepair;
+        MWWorld::ContainerStore& store = body.getClass().getContainerStore(body);
+        MWWorld::Ptr tool;
+        MWWorld::Ptr item;
+        for (const MWWorld::Ptr& each : store)
+        {
+            if (tool.isEmpty() && sameItem(each, use.mGem))
+                tool = each;
+            else if (item.isEmpty() && sameItem(each, use.mItem))
+                item = each;
+        }
+        Protocol::ServiceDone done;
+        done.mService = use.mService;
+        bool usable = !tool.isEmpty() && !item.isEmpty();
+        float before = 0.f;
+        if (usable && repairing)
+        {
+            usable = tool.getType() == ESM::Repair::sRecordId && tool.getClass().getItemHealth(tool) > 0
+                && (item.getType() == ESM::Weapon::sRecordId || item.getType() == ESM::Armor::sRecordId)
+                && item.getClass().hasItemHealth(item)
+                && item.getClass().getItemHealth(item) < item.getClass().getItemMaxHealth(item);
+            before = usable ? static_cast<float>(item.getClass().getItemHealth(item)) : 0.f;
+        }
+        else if (usable)
+        {
+            const ESM::Enchantment* enchantment = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().search(
+                item.getClass().getEnchantment(item));
+            const ESM::RefId& soul = tool.getCellRef().getSoul();
+            usable = tool.getType() == ESM::Miscellaneous::sRecordId && !soul.empty()
+                && MWBase::Environment::get().getESMStore()->get<ESM::Creature>().search(soul) != nullptr
+                && enchantment != nullptr && item.getCellRef().getEnchantmentCharge() != -1
+                && item.getCellRef().getEnchantmentCharge() < MWMechanics::getEnchantmentCharge(*enchantment);
+            before = item.getCellRef().getEnchantmentCharge();
+        }
+        if (!usable)
+        {
+            send(connection, done, Net::Delivery::Reliable);
+            return;
+        }
+        const std::string what = item.getCellRef().getRefId().toDebugString();
+        float after = before;
+        {
+            const MWMechanics::RemotePlayerScope character(body);
+            if (repairing)
+            {
+                MWMechanics::Repair repair;
+                repair.setTool(tool);
+                repair.repair(item);
+                after = static_cast<float>(item.getCellRef().getCharge());
+            }
+            else
+            {
+                MWMechanics::rechargeItem(item, tool);
+                after = item.getCellRef().getEnchantmentCharge();
+            }
+        }
+        done.mDone = after > before ? 1 : 2;
+        Log(Debug::Info) << "Network: " << player.mName << (repairing ? " repairs " : " recharges ") << what << ": "
+                         << before << " to " << after;
         send(connection, done, Net::Delivery::Reliable);
     }
 
@@ -3170,7 +3296,7 @@ namespace OMWServer
         }
     }
 
-    void NetServer::handleUse(Player& player, const Protocol::UseItem& use)
+    void NetServer::handleUse(Net::ConnectionId connection, Player& player, const Protocol::UseItem& use)
     {
         const MWWorld::Ptr body = mBodies.find(player.mBody);
         if (body.isEmpty())
@@ -3182,6 +3308,28 @@ namespace OMWServer
             if (it->getCellRef().getRefId() != id)
                 continue;
             Log(Debug::Info) << "Network: " << player.mName << " uses " << id;
+            // Apparatus, repair tools and filled soul gems open a window on the client, as their use actions do
+            // for the local player: not while fighting
+            const ESM::RefId& soul = it->getCellRef().getSoul();
+            const bool soulGem = it->getType() == ESM::Miscellaneous::sRecordId && !soul.empty()
+                && MWBase::Environment::get().getESMStore()->get<ESM::Creature>().search(soul) != nullptr;
+            if (it->getType() == ESM::Apparatus::sRecordId || it->getType() == ESM::Repair::sRecordId || soulGem)
+            {
+                if (!foesOf(body).empty())
+                {
+                    player.mNotices.emplace_back(it->getType() == ESM::Apparatus::sRecordId ? "#{sInventoryMessage3}"
+                            : soulGem                                                     ? "#{sInventoryMessage5}"
+                                                                                          : "#{sInventoryMessage2}");
+                    return;
+                }
+                Protocol::ServiceOpen open;
+                open.mService = static_cast<std::uint8_t>(it->getType() == ESM::Apparatus::sRecordId ? MWGui::sAlchemy
+                        : soulGem                                                                  ? MWGui::sSoulGem
+                                                                                                   : MWGui::sSelfRepair);
+                open.mGoods.push_back(Containers::itemOf(*it));
+                send(connection, open, Net::Delivery::Reliable);
+                return;
+            }
             // The engine's use action on the body; the inventory sync shows the result
             MWBase::Environment::get().getLuaManager()->useItem(*it, body, false);
             return;
@@ -5137,8 +5285,10 @@ namespace OMWServer
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
-        const osg::Vec3f from
-            = body.getCell()->isExterior() ? body.getRefData().getPosition().asVec3() : player.mLastExterior;
+        // Inside, from where its door out leads: the character may never have been outside
+        osg::Vec3f from = body.getRefData().getPosition().asVec3();
+        if (!body.getCell()->isExterior())
+            from = exteriorExit(*body.getCell()).value_or(player.mLastExterior);
         WakePlace wake;
         float bestDistance = std::numeric_limits<float>::max();
         for (const std::string_view id : { "templemarker", "divinemarker" })

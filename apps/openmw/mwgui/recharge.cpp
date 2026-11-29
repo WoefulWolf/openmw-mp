@@ -18,6 +18,7 @@
 #include "inventoryitemmodel.hpp"
 #include "itemchargeview.hpp"
 #include "itemselection.hpp"
+#include "servicehook.hpp"
 #include "itemwidget.hpp"
 #include "sortfilteritemmodel.hpp"
 
@@ -134,6 +135,14 @@ namespace MWGui
     void Recharge::onItemClicked(MyGUI::Widget* /*sender*/, const MWWorld::Ptr& item)
     {
         MWWorld::Ptr gem = *mGemIcon->getUserData<MWWorld::Ptr>();
+        if (serviceHook() && gem.getCellRef().getCount())
+        {
+            ServiceUse use{ sRecharge };
+            use.mItem = item;
+            use.mGem = gem;
+            if (serviceHook()(MWMechanics::getPlayer(), use))
+                return;
+        }
         if (!MWMechanics::rechargeItem(item, gem))
             return;
 

@@ -14,6 +14,11 @@ namespace MWGui
 {
     /// Brewing, which isn't a dialogue service
     constexpr int sAlchemy = 100;
+    /// Repairing with one's own tool, and recharging with a soul gem
+    constexpr int sSelfRepair = 101;
+    constexpr int sRecharge = 102;
+    /// Asking what to do with a filled soul gem
+    constexpr int sSoulGem = 103;
 
     /// A service the player picked in its window: a skill to train, a spell to buy, an item to repair, a
     /// destination, a spell made, an item enchanted, or potions brewed
@@ -25,7 +30,7 @@ namespace MWGui
         int mIndex = -1;
         std::string mName; // of the spell, item or potion made
         ESM::EffectList mEffects;
-        MWWorld::Ptr mGem;
+        MWWorld::Ptr mGem; // or the repair tool
         int mCastStyle = 0;
         std::vector<MWWorld::Ptr> mIngredients;
         int mCount = 1;

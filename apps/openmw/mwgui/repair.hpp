@@ -23,6 +23,8 @@ namespace MWGui
 
         void setPtr(const MWWorld::Ptr& item) override;
 
+        void onInventoryUpdate(const MWWorld::Ptr& ptr) override;
+
         std::string_view getWindowIdForLua() const override { return "Repair"; }
 
     protected:

@@ -1742,7 +1742,10 @@ namespace MWMechanics
                         Security(mPtr).probeTrap(target, mWeapon, resultMessage, resultSound);
                     toolResult(mPtr, target, resultMessage);
                     if (!resultSound.empty())
+                    {
+                        const PresentedSounds presented; // the result is reckoned here only
                         sndMgr->playSound3D(target, ESM::RefId::stringRefId(resultSound), 1.0f, 1.0f);
+                    }
                 }
             }
             // Evaluate the attack results and play the swish sound.

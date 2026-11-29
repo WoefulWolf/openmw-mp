@@ -199,6 +199,8 @@ namespace MWBase
         virtual bool isDraggingItem() const { return false; }
         /// Puts back the item on the cursor
         virtual void finishDragging() {}
+        /// One of the items on the cursor was used up; the rest stay on it
+        virtual void consumeDraggedItem() {}
         virtual bool getWorldMouseOver() = 0;
 
         virtual float getScalingFactor() const = 0;

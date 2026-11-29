@@ -1234,6 +1234,32 @@ int main(int argc, char** argv)
                 pendingAction.reset();
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
             }
+            else if (step.rfind("repair-own ", 0) == 0 || step.rfind("recharge ", 0) == 0)
+            {
+                // "repair-own ITEM,TOOL", "recharge ITEM,GEM": the first of each the server told, as the windows'
+                // item buttons
+                const bool repairing = step.rfind("repair-own ", 0) == 0;
+                const std::string rest = step.substr(repairing ? 11 : 9);
+                const std::size_t gap = rest.find(',');
+                const std::string item = rest.substr(0, gap);
+                const std::string tool = gap == std::string::npos ? std::string() : rest.substr(gap + 1);
+                Protocol::ServiceUse use;
+                use.mService = static_cast<std::uint8_t>(repairing ? 101 : 102);
+                for (const Protocol::InventoryItem& each : told)
+                {
+                    if (use.mItem.mRecord.empty() && Misc::StringUtils::ciEqual(each.mRecord, item))
+                        use.mItem = each;
+                    if (use.mGem.mRecord.empty() && Misc::StringUtils::ciEqual(each.mRecord, tool)
+                        && (repairing || !each.mSoul.empty()))
+                        use.mGem = each;
+                }
+                use.mGem.mCount = 1;
+                std::printf("%s: %s \"%s\" (%d, %.1f) with \"%s\" (%d)%s\n", name.c_str(),
+                    repairing ? "repairs" : "recharges", item.c_str(), use.mItem.mCharge, use.mItem.mEnchantCharge,
+                    tool.c_str(), use.mGem.mCharge,
+                    use.mItem.mRecord.empty() || use.mGem.mRecord.empty() ? " (not carried)" : "");
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(use)), Net::Delivery::Reliable);
+            }
             else if (step.rfind("serve ", 0) == 0 && serviceActor)
             {
                 // "serve training SKILL|spells SPELL|travel CELL|repair RECORD", as each window's buttons

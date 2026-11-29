@@ -69,7 +69,8 @@ namespace
             "class of each joining player's character (level 1, stats as the engine calculates them); "
             "empty for the default player record")(
             "start-item", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
-            "record id of an item each joining player is given (repeat for more)")(
+            "record id of an item each joining player is given (repeat for more); RECORD:COUNT for more of it, "
+            "RECORD%PERCENT for it that worn and charged")(
             "container-test", bpo::value<std::string>()->default_value(""),
             "headless check: a test body at this town loots the nearest container")(
             "test-players", bpo::value<int>()->default_value(1),

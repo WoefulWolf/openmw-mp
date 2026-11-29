@@ -221,6 +221,11 @@ namespace MWGui
             if (isDraggingItem())
                 mDragAndDrop->finish();
         }
+        void consumeDraggedItem() override
+        {
+            if (isDraggingItem())
+                mDragAndDrop->onItemConsumed();
+        }
         bool getWorldMouseOver() override;
 
         float getScalingFactor() const override;

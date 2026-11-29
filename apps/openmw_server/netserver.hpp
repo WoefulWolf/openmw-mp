@@ -281,7 +281,7 @@ namespace OMWServer
         void restoreWorld();
         void flushHeld();
         void handleActivate(Player& player, const Multiplayer::Protocol::Activate& activate);
-        void handleUse(Player& player, const Multiplayer::Protocol::UseItem& use);
+        void handleUse(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::UseItem& use);
         void handleSelectMagic(Player& player, const Multiplayer::Protocol::SelectMagic& select);
         void handleTalk(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Talk& talk);
         void handleDialogue(
@@ -479,8 +479,10 @@ namespace OMWServer
         void handleTrade(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Trade& trade);
         void handleServiceUse(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ServiceUse& use);
-        /// Brewing, and enchanting with a soul gem of one's own
+        /// Brewing, repairing, recharging, and enchanting with a soul gem of one's own
         void craftAlone(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
+            const Multiplayer::Protocol::ServiceUse& use);
+        void repairAlone(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
             const Multiplayer::Protocol::ServiceUse& use);
         void enchant(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& body,
             const MWWorld::Ptr& enchanter, const Multiplayer::Protocol::ServiceUse& use);

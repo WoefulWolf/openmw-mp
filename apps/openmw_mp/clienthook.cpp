@@ -391,8 +391,12 @@ namespace OMWMp
         localPlayer.setActivationInterceptor([this](const MWWorld::Ptr& object) { return interceptActivation(object); });
         // The server uses items; drops are reported to it
         localPlayer.setUseInterceptor([this](const MWWorld::Ptr& item) {
-            // Vanilla use would end the drag; the server's answer shows once nothing is held
-            MWBase::Environment::get().getWindowManager()->finishDragging();
+            // As stock's use: a potion or ingredient leaves the rest of its stack on the cursor, anything else
+            // goes back. The server's answer shows once nothing is held
+            if (item.getType() == ESM::Potion::sRecordId || item.getType() == ESM::Ingredient::sRecordId)
+                MWBase::Environment::get().getWindowManager()->consumeDraggedItem();
+            else
+                MWBase::Environment::get().getWindowManager()->finishDragging();
             // Books open here; the server reads them too, for skill books
             if (item.getType() == ESM::Book::sRecordId)
                 openBook(item);
@@ -477,6 +481,8 @@ namespace OMWMp
                 wire.mItem = wireItem(use.mItem, use.mItem.getCellRef().getCount());
             if (!use.mGem.isEmpty())
                 wire.mGem = wireItem(use.mGem, 1);
+            if (use.mService == MWGui::sSelfRepair || use.mService == MWGui::sRecharge)
+                mReopenTool = wire.mGem;
             wire.mName = use.mName;
             wire.mCastStyle = use.mCastStyle;
             wire.mCount = use.mCount;
@@ -765,6 +771,24 @@ namespace OMWMp
                 windows.removeGuiMode(MWGui::GM_Alchemy);
                 applyInventory(*inventory);
                 windows.pushGuiMode(MWGui::GM_Alchemy);
+            }
+            else if (windows.containsMode(MWGui::GM_Repair) || windows.containsMode(MWGui::GM_Recharge))
+            {
+                // They hold the tool or soul gem itself: shown again if only wear changed, else opened again
+                // with it from the new items
+                const MWGui::GuiMode mode
+                    = windows.containsMode(MWGui::GM_Repair) ? MWGui::GM_Repair : MWGui::GM_Recharge;
+                const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+                if (updateWear(player.getClass().getInventoryStore(player), *inventory))
+                    windows.inventoryUpdated(player);
+                else
+                {
+                    windows.removeGuiMode(mode);
+                    applyInventory(*inventory);
+                    const MWWorld::Ptr tool = mReopenTool ? ownTool(*mReopenTool) : MWWorld::Ptr();
+                    if (!tool.isEmpty())
+                        windows.pushGuiMode(mode, tool);
+                }
             }
             else if (windows.containsMode(MWGui::GM_MerchantRepair))
             {
@@ -1478,12 +1502,49 @@ namespace OMWMp
         return wire;
     }
 
+    MWWorld::Ptr ClientHook::ownTool(const Protocol::InventoryItem& wanted)
+    {
+        // The player's stack of it, the most worn first: a used tool was split from its stack
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::Ptr found;
+        for (const MWWorld::Ptr& item : player.getClass().getContainerStore(player))
+        {
+            const MWWorld::CellRef& ref = item.getCellRef();
+            const std::string soul = ref.getSoul().empty() ? std::string() : ref.getSoul().serializeText();
+            if (!Misc::StringUtils::ciEqual(ref.getRefId().serializeText(), wanted.mRecord) || soul != wanted.mSoul)
+                continue;
+            if (found.isEmpty()
+                || (item.getClass().hasItemHealth(item)
+                    && item.getClass().getItemHealth(item) < found.getClass().getItemHealth(found)))
+                found = item;
+        }
+        return found;
+    }
+
     void ClientHook::openService(const Protocol::ServiceOpen& service)
     {
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        // One's own apparatus, repair tool or filled soul gem used: its window, as its use action opens it
+        if (service.mService == MWGui::sAlchemy)
+        {
+            windows.pushGuiMode(MWGui::GM_Alchemy);
+            return;
+        }
+        if (service.mService == MWGui::sSelfRepair || service.mService == MWGui::sSoulGem)
+        {
+            const MWWorld::Ptr tool = service.mGoods.empty() ? MWWorld::Ptr() : ownTool(service.mGoods.front());
+            if (tool.isEmpty())
+                return;
+            mReopenTool = service.mGoods.front();
+            if (service.mService == MWGui::sSelfRepair)
+                windows.pushGuiMode(MWGui::GM_Repair, tool);
+            else
+                windows.showSoulgemDialog(tool);
+            return;
+        }
         const MWWorld::Ptr actor = localObject(service.mActor);
         if (actor.isEmpty() || !actor.getClass().isActor())
             return;
-        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
         if (service.mService == MWBase::DialogueManager::Barter)
         {
             // Its goods as the server has them: what it carries unequipped, and its containers'
@@ -1571,6 +1632,16 @@ namespace OMWMp
             }
             return;
         }
+        // Repairing and recharging: 1 done, 2 the roll failed; the server's notice tells which
+        if (done.mService == MWGui::sSelfRepair || done.mService == MWGui::sRecharge)
+        {
+            const bool repairing = done.mService == MWGui::sSelfRepair;
+            if (done.mDone == 1)
+                windows.playSound(ESM::RefId::stringRefId(repairing ? "Repair" : "Enchant Success"));
+            else if (done.mDone == 2)
+                windows.playSound(ESM::RefId::stringRefId(repairing ? "Repair Fail" : "Enchant Fail"));
+            return;
+        }
         // Enchanting: 1 made, 2 the roll failed (the soul is spent), 3 stolen goods taken back
         if (done.mService == MWBase::DialogueManager::Enchanting)
         {
@@ -1620,6 +1691,9 @@ namespace OMWMp
                 windows.playSound(ESM::RefId::stringRefId("Repair"));
                 break;
             case MWBase::DialogueManager::Travel:
+                // A guild guide's spell, as TravelWindow::onTravelButtonClick plays it
+                if (!actor.isEmpty() && !actor.getCell()->isExterior())
+                    windows.playSound(ESM::RefId::stringRefId("mysticism cast"));
                 windows.removeGuiMode(MWGui::GM_Travel);
                 windows.exitCurrentGuiMode();
                 windows.fadeScreenOut(1.f);

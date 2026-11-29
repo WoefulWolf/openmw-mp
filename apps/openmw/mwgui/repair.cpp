@@ -18,6 +18,7 @@
 #include "itemchargeview.hpp"
 #include "itemselection.hpp"
 #include "itemwidget.hpp"
+#include "servicehook.hpp"
 #include "sortfilteritemmodel.hpp"
 
 namespace MWGui
@@ -72,6 +73,12 @@ namespace MWGui
         mToolIcon->setUserData(MWWorld::Ptr(item));
 
         updateRepairView();
+    }
+
+    void Repair::onInventoryUpdate(const MWWorld::Ptr& ptr)
+    {
+        if (isVisible() && ptr == MWMechanics::getPlayer() && !mRepair.getTool().isEmpty())
+            updateRepairView();
     }
 
     void Repair::updateRepairView()
@@ -148,6 +155,15 @@ namespace MWGui
     {
         if (!mRepair.getTool().getCellRef().getCount())
             return;
+
+        if (serviceHook())
+        {
+            ServiceUse use{ sSelfRepair };
+            use.mItem = ptr;
+            use.mGem = mRepair.getTool();
+            if (serviceHook()(MWMechanics::getPlayer(), use))
+                return;
+        }
 
         mRepair.repair(ptr);
 
