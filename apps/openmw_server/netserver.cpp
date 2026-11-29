@@ -470,6 +470,7 @@ namespace OMWServer
         MWMechanics::setActorMessageHook({});
         MWMechanics::setFightTermHook({});
         MWMechanics::setCrimeWitnessesHook({});
+        MWMechanics::setMarkHooks({}, {});
         MWLua::LuaManager::setPlayerBodies({}, {});
     }
 
@@ -588,6 +589,23 @@ namespace OMWServer
                     return ptr.getType() == ESM::NPC::sRecordId && mBodies.isBodyRecord(ptr.getCellRef().getRefId());
                 },
                 { "scripts/omw/skillhandlers.lua", "scripts/omw/playerskillhandlers.lua" });
+            // Each character's Mark is its own, kept with its story
+            MWMechanics::setMarkHooks(
+                [this](const MWWorld::Ptr& actor) {
+                    Player* player = playerWithBody(actor);
+                    if (player == nullptr || !player->mStory)
+                        return;
+                    player->mStory->mark()
+                        = Story::Mark{ actor.getCell()->getCell()->getId(), actor.getRefData().getPosition() };
+                    Log(Debug::Info) << "Magic: " << player->mName << " marks " << actor.getCell()->getCell()->getId();
+                },
+                [this](const MWWorld::Ptr& actor) -> std::optional<std::pair<ESM::RefId, ESM::Position>> {
+                    Player* player = playerWithBody(actor);
+                    if (player == nullptr || !player->mStory || !player->mStory->mark())
+                        return std::nullopt;
+                    Log(Debug::Info) << "Magic: " << player->mName << " recalls to " << player->mStory->mark()->mCell;
+                    return std::make_pair(player->mStory->mark()->mCell, player->mStory->mark()->mPosition);
+                });
             // A crime's witnesses react with how they stand with the offender: their disposition and Fight change
             // for that character only
             MWMechanics::setCrimeWitnessesHook(
@@ -2280,9 +2298,13 @@ namespace OMWServer
                 const ESM::MagicEffect* magic = store.get<ESM::MagicEffect>().search(effect.mEffectID);
                 if (magic == nullptr || (magic->mData.mFlags & requiredFlag) == 0 || !known.contains(effect.mEffectID))
                     return false;
+                // A spell's ranges are the effect's; an enchantment's are as the window leaves them: constant ones
+                // on oneself, others where switching cast styles put them
                 const int rangeFlags[] = { ESM::MagicEffect::CastSelf, ESM::MagicEffect::CastTouch,
                     ESM::MagicEffect::CastTarget };
-                if (effect.mRange < 0 || effect.mRange > 2 || (magic->mData.mFlags & rangeFlags[effect.mRange]) == 0)
+                if (effect.mRange < 0 || effect.mRange > 2 || (constant && effect.mRange != ESM::RT_Self)
+                    || (requiredFlag == ESM::MagicEffect::AllowSpellmaking
+                        && (magic->mData.mFlags & rangeFlags[effect.mRange]) == 0))
                     return false;
                 if (effect.mMagnMin < 0 || effect.mMagnMax > 100 || effect.mMagnMin > effect.mMagnMax
                     || effect.mArea < 0 || effect.mArea > 50 || effect.mDuration < 0
@@ -2684,10 +2706,23 @@ namespace OMWServer
         for (int i = 0; i < 4 && enchanting.getCastStyle() != use.mCastStyle; ++i)
             enchanting.nextCastStyle();
         const ESM::EffectList effects = effectListOf(use.mEffects);
-        if (enchanting.getCastStyle() != use.mCastStyle
-            || !effectsAllowed(body, effects, ESM::MagicEffect::AllowEnchanting,
+        std::string asked;
+        for (const ESM::IndexedENAMstruct& effect : effects.mList)
+            asked += " " + effect.mData.mEffectID.toDebugString() + " range " + std::to_string(effect.mData.mRange)
+                + " magnitude " + std::to_string(effect.mData.mMagnMin) + "-" + std::to_string(effect.mData.mMagnMax)
+                + " area " + std::to_string(effect.mData.mArea) + " duration "
+                + std::to_string(effect.mData.mDuration) + ";";
+        if (enchanting.getCastStyle() != use.mCastStyle)
+        {
+            return finish(0,
+                "cast style " + std::to_string(use.mCastStyle) + " can't be put on "
+                    + item.getCellRef().getRefId().toDebugString());
+        }
+        if (!effectsAllowed(body, effects, ESM::MagicEffect::AllowEnchanting,
                 use.mCastStyle == ESM::Enchantment::ConstantEffect))
-            return finish(0, "effects it doesn't know or can't put there");
+        {
+            return finish(0, "effects it doesn't know or can't put there:" + asked);
+        }
         enchanting.setNewItemName(use.mName);
         enchanting.setEffect(effects);
         if (static_cast<int>(enchanting.getEnchantPoints(false)) > enchanting.getMaxEnchantValue())

@@ -66,6 +66,8 @@ namespace OMWServer
         constexpr std::uint32_t recordStolenItems = ESM::fourCC("MPST");
         // Actor, disposition, crime disposition and id, gold, restock time
         constexpr std::uint32_t recordAcquaintance = ESM::fourCC("MPAQ");
+        // Cell and position of its Mark
+        constexpr std::uint32_t recordMark = ESM::fourCC("MPMK");
 
         Story::Acquaintance acquaintanceOf(const MWWorld::Ptr& actor)
         {
@@ -168,6 +170,13 @@ namespace OMWServer
             writer.writeHNT("LEVL", static_cast<std::int32_t>(lock.mLevel));
             writer.writeHNT("LOCK", static_cast<std::int32_t>(lock.mLocked ? 1 : 0));
             writer.endRecord(recordLock);
+        }
+        if (mMark)
+        {
+            writer.startRecord(recordMark);
+            writer.writeHNRefId("CELL", mMark->mCell);
+            writer.writeNamedComposite("POS_", mMark->mPosition);
+            writer.endRecord(recordMark);
         }
         for (const ESM::RefId& item : mLootedUniques)
         {
@@ -286,6 +295,14 @@ namespace OMWServer
             case recordLootedUnique:
                 mLootedUniques.insert(reader.getHNRefId("NAME"));
                 break;
+            case recordMark:
+            {
+                Mark mark;
+                mark.mCell = reader.getHNRefId("CELL");
+                reader.getOptionalComposite("POS_", mark.mPosition);
+                mMark = mark;
+                break;
+            }
             case recordDeathCount:
             {
                 const ESM::RefId actor = reader.getHNRefId("NAME");

@@ -3,10 +3,12 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
 
+#include <components/esm/position.hpp>
 #include <components/esm3/refnum.hpp>
 #include <components/esm3/stolenitems.hpp>
 #include <components/esm/refid.hpp>
@@ -69,6 +71,14 @@ namespace OMWServer
 
         /// Uniques are looted once per character
         std::set<ESM::RefId>& lootedUniques() { return mLootedUniques; }
+
+        /// Where its Mark spell was cast, for Recall
+        struct Mark
+        {
+            ESM::RefId mCell;
+            ESM::Position mPosition;
+        };
+        std::optional<Mark>& mark() { return mMark; }
 
         /// Kills of quest NPCs that respawned for everyone else; its scripts still count them
         std::map<ESM::RefId, int>& deathCounts() { return mDeathCounts; }
@@ -146,6 +156,7 @@ namespace OMWServer
         std::map<ESM::RefNum, bool> mPhase;
         std::map<ESM::RefNum, Lock> mLocks;
         std::set<ESM::RefId> mLootedUniques;
+        std::optional<Mark> mMark;
         std::map<ESM::RefNum, unsigned int> mActivationStates;
         std::map<ESM::RefNum, ESM::RefNum> mCopies;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;

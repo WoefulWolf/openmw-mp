@@ -518,8 +518,11 @@ namespace MWMechanics
             }
             else if (effect.mEffectId == ESM::MagicEffect::Mark)
             {
-                if (target != getPlayer())
+                // Multiplayer: another player's mark is its own
+                if (target != getPlayer() && (!markHook() || !isPlayerControlled(target)))
                     return ESM::ActiveEffect::Flag_Invalid;
+                else if (world->isTeleportingEnabled() && target != getPlayer())
+                    markHook()(target);
                 else if (world->isTeleportingEnabled())
                     world->getPlayer().markPosition(target.getCell(), target.getRefData().getPosition());
                 else
@@ -527,8 +530,26 @@ namespace MWMechanics
             }
             else if (effect.mEffectId == ESM::MagicEffect::Recall)
             {
-                if (target != getPlayer())
+                if (target != getPlayer() && (!recallHook() || !isPlayerControlled(target)))
                     return ESM::ActiveEffect::Flag_Invalid;
+                else if (world->isTeleportingEnabled() && target != getPlayer())
+                {
+                    // Becomes another Ptr, so it moves after the actors update, as an intervention does
+                    if (const auto mark = recallHook()(target))
+                    {
+                        MWBase::Environment::get().getWorldModel()->registerPtr(target);
+                        const ESM::RefNum body = target.getCellRef().getRefNum();
+                        static_cast<MWLua::LuaManager&>(*MWBase::Environment::get().getLuaManager())
+                            .addTeleportActorAction(
+                                [body, cell = mark->first, position = mark->second] {
+                                    const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(body);
+                                    if (!ptr.isEmpty() && ptr.isInCell())
+                                        MWWorld::ActionTeleport(cell, position, false).execute(ptr);
+                                },
+                                "Recall");
+                    }
+                    return ESM::ActiveEffect::Flag_Applied;
+                }
                 else if (world->isTeleportingEnabled())
                 {
                     MWWorld::CellStore* markedCell = nullptr;

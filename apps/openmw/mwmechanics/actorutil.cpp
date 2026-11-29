@@ -231,6 +231,37 @@ namespace MWMechanics
         return crimeWitnesses();
     }
 
+    namespace
+    {
+        MarkHook& markHookStorage()
+        {
+            static MarkHook hook;
+            return hook;
+        }
+
+        RecallHook& recallHookStorage()
+        {
+            static RecallHook hook;
+            return hook;
+        }
+    }
+
+    void setMarkHooks(MarkHook mark, RecallHook recall)
+    {
+        markHookStorage() = std::move(mark);
+        recallHookStorage() = std::move(recall);
+    }
+
+    const MarkHook& markHook()
+    {
+        return markHookStorage();
+    }
+
+    const RecallHook& recallHook()
+    {
+        return recallHookStorage();
+    }
+
     bool messageFor(const MWWorld::Ptr& actor, std::string_view message)
     {
         if (actor.isEmpty() || message.empty())

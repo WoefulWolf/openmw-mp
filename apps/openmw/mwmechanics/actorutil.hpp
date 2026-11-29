@@ -11,8 +11,9 @@
 
 #include <osg/Vec3f>
 
-#include <components/esm3/refnum.hpp>
+#include <components/esm/position.hpp>
 #include <components/esm/refid.hpp>
+#include <components/esm3/refnum.hpp>
 
 namespace MWWorld
 {
@@ -83,6 +84,13 @@ namespace MWMechanics
         = std::function<void(const MWWorld::Ptr& offender, const std::vector<MWWorld::Ptr>& witnesses, bool begin)>;
     void setCrimeWitnessesHook(CrimeWitnesses hook);
     const CrimeWitnesses& crimeWitnessesHook();
+
+    /// Multiplayer: Mark and Recall of a player-controlled actor other than the player keep its own place
+    using MarkHook = std::function<void(const MWWorld::Ptr& actor)>;
+    using RecallHook = std::function<std::optional<std::pair<ESM::RefId, ESM::Position>>(const MWWorld::Ptr& actor)>;
+    void setMarkHooks(MarkHook mark, RecallHook recall);
+    const MarkHook& markHook();
+    const RecallHook& recallHook();
     bool messageFor(const MWWorld::Ptr& actor, std::string_view message);
     MWWorld::Ptr toolTarget(const MWWorld::Ptr& actor);
     void toolResult(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, std::string_view message);
