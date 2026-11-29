@@ -1347,6 +1347,12 @@ int main(int argc, char** argv)
             }
             else if (step == "swing")
                 ++attacks; // one press: a swing, or a cast with magic ready
+            else if (step.rfind("select-item ", 0) == 0)
+            {
+                Protocol::SelectMagic select;
+                select.mItem = ESMRefText(step.substr(12));
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(select)), Net::Delivery::Reliable);
+            }
             else if (step.rfind("select ", 0) == 0)
             {
                 Protocol::SelectMagic select;

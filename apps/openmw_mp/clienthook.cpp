@@ -1117,6 +1117,18 @@ namespace OMWMp
             spells.removeEffectsByActiveSpellId(player, it->second);
             it = mMirroredSpells.erase(it);
         }
+        // The server owns every temporary spell on the player: one it didn't send goes
+        std::set<ESM::RefId> mirrored;
+        for (const auto& [server, local] : mMirroredSpells)
+            mirrored.insert(local);
+        std::vector<ESM::RefId> strays;
+        for (const MWMechanics::ActiveSpells::ActiveSpellParams& spell : spells)
+            if (spell.hasFlag(ESM::ActiveSpells::Flag_Temporary) && !mirrored.contains(spell.getActiveSpellId()))
+                strays.push_back(spell.getActiveSpellId());
+        for (const ESM::RefId& stray : strays)
+            spells.removeEffectsByActiveSpellId(player, stray);
+        if (!strays.empty())
+            Log(Debug::Info) << "Multiplayer: removed " << strays.size() << " active spells the server didn't send";
         ESM::ActiveSpells added;
         for (const Protocol::ActiveSpellState& spell : active.mSpells)
         {
@@ -1871,6 +1883,10 @@ namespace OMWMp
             MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
             return;
         }
+        // clear() leaves the selected magic item on the old stack: the HUD would show it as it was
+        const std::optional<std::string> selected = store.getSelectedEnchantItem() != store.end()
+            ? std::optional<std::string>(stackKeyOf(*store.getSelectedEnchantItem()))
+            : std::nullopt;
         store.clear();
         mServerEquipment.fill(std::string());
         for (const Protocol::InventoryItem& item : inventory.mItems)
@@ -1900,6 +1916,22 @@ namespace OMWMp
                 }
             }
         }
+        // The same item again, by record, as it is now
+        MWWorld::ContainerStoreIterator reselected = store.end();
+        if (selected)
+        {
+            const std::string record = selected->substr(0, selected->find('|'));
+            for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
+            {
+                if (it->getCellRef().getRefId().serializeText() != record)
+                    continue;
+                if (reselected == store.end() || stackKeyOf(*it) == *selected)
+                    reselected = it;
+            }
+        }
+        store.setSelectedEnchantItem(reselected);
+        if (reselected != store.end())
+            MWBase::Environment::get().getWindowManager()->setSelectedEnchantItem(*reselected);
     }
 
     bool ClientHook::updateWear(MWWorld::InventoryStore& store, const Protocol::InventoryState& inventory)
