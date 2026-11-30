@@ -54,7 +54,8 @@ namespace MWMechanics
         void persistAnimationStates();
         void clearAnimationQueue(const MWWorld::Ptr& ptr, bool clearScripted);
 
-        void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const;
+        void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out,
+            const ESM::RefId& worldspace) const;
 
         std::size_t size() const { return mObjects.size(); }
     };

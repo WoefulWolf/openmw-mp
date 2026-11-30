@@ -719,7 +719,7 @@ namespace MWMechanics
             actor.getClass().getCreatureStats(actor).getAiSequence().getCombatTargets(targets);
         else
             MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
-                actorPos, static_cast<float>(Settings::game().mActorsProcessingRange), targets);
+                actorPos, static_cast<float>(Settings::game().mActorsProcessingRange), targets, getWorldspace(actor));
 
         for (MWWorld::Ptr& target : targets)
         {

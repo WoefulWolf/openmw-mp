@@ -447,6 +447,8 @@ namespace MWMechanics
         world->getStore().insert(player);
 
         mUpdatePlayer = true;
+        if (sChargenHook)
+            sChargenHook({ ChargenChoice::Name, {}, {}, {}, true, {}, nullptr, name });
     }
 
     void MechanicsManager::setPlayerRace(
@@ -1228,7 +1230,7 @@ namespace MWMechanics
             std::vector<MWWorld::Ptr> near;
             mActors.getObjectsInRange(player.getRefData().getPosition().asVec3(),
                 MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat(),
-                near);
+                near, getWorldspace(player));
             const ESM::RefId id = victim.getCellRef().getRefId();
             victim = MWWorld::Ptr();
             for (const MWWorld::Ptr& actor : near)
@@ -1246,7 +1248,7 @@ namespace MWMechanics
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         float radius = esmStore.get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
 
-        mActors.getObjectsInRange(from, radius, neighbors);
+        mActors.getObjectsInRange(from, radius, neighbors, getWorldspace(player));
 
         // victim should be considered even beyond alarm radius
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
@@ -1371,7 +1373,7 @@ namespace MWMechanics
         osg::Vec3f from(player.getRefData().getPosition().asVec3());
         float radius = esmStore.get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
 
-        mActors.getObjectsInRange(from, radius, neighbors);
+        mActors.getObjectsInRange(from, radius, neighbors, getWorldspace(player));
 
         // victim should be considered even beyond alarm radius
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
@@ -1880,22 +1882,22 @@ namespace MWMechanics
         mActors.stopCombat(actor);
     }
 
-    void MechanicsManager::getObjectsInRange(
-        const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects)
+    void MechanicsManager::getObjectsInRange(const osg::Vec3f& position, float radius,
+        std::vector<MWWorld::Ptr>& objects, const ESM::RefId& worldspace)
     {
-        mActors.getObjectsInRange(position, radius, objects);
-        mObjects.getObjectsInRange(position, radius, objects);
+        mActors.getObjectsInRange(position, radius, objects, worldspace);
+        mObjects.getObjectsInRange(position, radius, objects, worldspace);
     }
 
-    void MechanicsManager::getActorsInRange(
-        const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects)
+    void MechanicsManager::getActorsInRange(const osg::Vec3f& position, float radius,
+        std::vector<MWWorld::Ptr>& objects, const ESM::RefId& worldspace)
     {
-        mActors.getObjectsInRange(position, radius, objects);
+        mActors.getObjectsInRange(position, radius, objects, worldspace);
     }
 
-    bool MechanicsManager::isAnyActorInRange(const osg::Vec3f& position, float radius)
+    bool MechanicsManager::isAnyActorInRange(const osg::Vec3f& position, float radius, const ESM::RefId& worldspace)
     {
-        return mActors.isAnyObjectInRange(position, radius);
+        return mActors.isAnyObjectInRange(position, radius, worldspace);
     }
 
     std::vector<MWWorld::Ptr> MechanicsManager::getActorsSidingWith(const MWWorld::Ptr& actor)
@@ -2062,8 +2064,8 @@ namespace MWMechanics
             std::vector<MWWorld::Ptr> neighbors;
             const MWWorld::Store<ESM::GameSetting>& gmst
                 = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
-            getActorsInRange(
-                actor.getRefData().getPosition().asVec3(), gmst.find("fAlarmRadius")->mValue.getFloat(), neighbors);
+            getActorsInRange(actor.getRefData().getPosition().asVec3(), gmst.find("fAlarmRadius")->mValue.getFloat(),
+                neighbors, getWorldspace(actor));
 
             bool detected = false, reported = false;
             for (const MWWorld::Ptr& neighbor : neighbors)

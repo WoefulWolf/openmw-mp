@@ -172,6 +172,16 @@ namespace OMWServer
             std::shared_ptr<PasswordCheck> mCheck;
         };
 
+        /// A name chosen in character creation's review, until the storage says nobody has it
+        struct Rename
+        {
+            std::string mName;
+            bool mAccountLoaded = false;
+            bool mOwnerLoaded = false;
+            std::optional<Account> mAccount;
+            bool mOwned = false;
+        };
+
         struct Player
         {
             std::uint32_t mId = 0;
@@ -229,6 +239,7 @@ namespace OMWServer
             std::optional<DoorTeleport> mDoorTeleport;
             std::string mAccountKey; // lower case
             std::optional<Login> mLogin;
+            std::optional<Rename> mRename;
             std::uint64_t mWaitCommit = 0; // account records that must be on disk before replying
             bool mLoading = false; // the stored character is being read
             bool mJoined = false; // accepted; the body is on its way
@@ -286,6 +297,12 @@ namespace OMWServer
             const Multiplayer::Protocol::Hello& hello);
         void completeLoads();
         void finishLogin(Multiplayer::Net::ConnectionId connection, Player& player);
+        /// Actors' Actors::updateCrimePursuit for a character: its witnesses stop fighting once it paid
+        void calmPaidWitnesses(Player& player, const MWWorld::Ptr& body);
+        void requestRename(Multiplayer::Net::ConnectionId connection, Player& player, const std::string& name);
+        void finishRename(Multiplayer::Net::ConnectionId connection, Player& player);
+        void refuseRename(Multiplayer::Net::ConnectionId connection, Player& player, const std::string& name,
+            const std::string& reason);
         void admit(Multiplayer::Net::ConnectionId connection, Player& player, std::optional<StoredCharacter> stored,
             std::shared_ptr<Story> story);
         void logStory(const Player& player);

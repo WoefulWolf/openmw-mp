@@ -7,6 +7,7 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "actorutil.hpp"
 #include "character.hpp"
 
 namespace MWMechanics
@@ -150,10 +151,12 @@ namespace MWMechanics
             iter->second->clearAnimQueue(clearScripted);
     }
 
-    void Objects::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const
+    void Objects::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out,
+        const ESM::RefId& worldspace) const
     {
         for (const CharacterController& object : mObjects)
-            if ((position - object.getPtr().getRefData().getPosition().asVec3()).length2() <= radius * radius)
+            if ((position - object.getPtr().getRefData().getPosition().asVec3()).length2() <= radius * radius
+                && (worldspace.empty() || getWorldspace(object.getPtr()) == worldspace))
                 out.push_back(object.getPtr());
     }
 

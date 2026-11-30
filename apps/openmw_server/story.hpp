@@ -154,6 +154,9 @@ namespace OMWServer
         /// The actor's disposition towards this character's body and its Fight against it, for getFightTerm
         void relation(const MWWorld::Ptr& actor, const MWWorld::Ptr& body, int& disposition, int& fight);
 
+        /// True if the actor witnessed a crime of this character's that is paid now; it no longer holds it
+        bool forgiven(const MWWorld::Ptr& actor);
+
         /// Per-character MWWorld::RefData activation flags. Not saved, as vanilla doesn't.
         std::map<ESM::RefNum, unsigned int>& activationStates() { return mActivationStates; }
 

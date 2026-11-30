@@ -61,7 +61,7 @@ bool MWMechanics::AiAvoidDoor::execute(
 
     // Make all nearby actors also avoid the door
     std::vector<MWWorld::Ptr> actors;
-    MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos.asVec3(), 100, actors);
+    MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos.asVec3(), 100, actors, getWorldspace(actor));
     for (auto& neighbor : actors)
     {
         if (neighbor == getPlayer())

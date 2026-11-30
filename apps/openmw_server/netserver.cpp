@@ -1318,6 +1318,34 @@ namespace OMWServer
                 admit(found->first, player, std::move(stored), std::move(story));
                 continue;
             }
+            if (player.mRename && !player.mLogin && (answer.mKind == "account" || answer.mKind == "owner"))
+            {
+                Rename& rename = *player.mRename;
+                if (answer.mKind == "account" && answer.mKey == player.mAccountKey)
+                {
+                    rename.mAccountLoaded = true;
+                    if (answer.mData && !answer.mFailed)
+                    {
+                        try
+                        {
+                            rename.mAccount = decodeAccount(*answer.mData);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            Log(Debug::Error) << "Storage: cannot read account " << player.mAccountKey << ": "
+                                              << e.what();
+                        }
+                    }
+                }
+                else if (answer.mKind == "owner" && answer.mKey == Misc::StringUtils::lowerCase(rename.mName))
+                {
+                    rename.mOwnerLoaded = true;
+                    rename.mOwned = answer.mFailed || answer.mData.has_value();
+                }
+                if (rename.mAccountLoaded && rename.mOwnerLoaded)
+                    finishRename(found->first, player);
+                continue;
+            }
             if (!player.mLogin)
                 continue;
             Login& login = *player.mLogin;
@@ -1394,6 +1422,109 @@ namespace OMWServer
             if (const auto found = mPlayers.find(connection); found != mPlayers.end() && found->second.mLogin)
                 finishLogin(connection, found->second);
         }
+    }
+
+    void NetServer::requestRename(Net::ConnectionId connection, Player& player, const std::string& name)
+    {
+        // The account's records move to the new name once the storage says nobody else has it
+        if (name == player.mName || player.mRename || player.mLogin)
+            return;
+        const std::string key = Misc::StringUtils::lowerCase(name);
+        if (!isValidName(name))
+        {
+            refuseRename(connection, player, name, "a name is 1 to 24 letters, digits, spaces, apostrophes, hyphens "
+                                                   "or underscores");
+            return;
+        }
+        if (key != Misc::StringUtils::lowerCase(player.mName))
+        {
+            for (const auto& [otherConnection, other] : mPlayers)
+            {
+                if (otherConnection != connection && Misc::StringUtils::lowerCase(other.mName) == key)
+                {
+                    refuseRename(connection, player, name, "someone of that name is playing");
+                    return;
+                }
+            }
+            if (mLingering.contains(key))
+            {
+                refuseRename(connection, player, name, "someone of that name is playing");
+                return;
+            }
+        }
+        player.mRename = Rename{ name };
+        mStorage.requestLoad(connection, "account", player.mAccountKey);
+        mStorage.requestLoad(connection, "owner", key);
+    }
+
+    void NetServer::finishRename(Net::ConnectionId connection, Player& player)
+    {
+        const Rename rename = std::move(*player.mRename);
+        player.mRename.reset();
+        const std::string oldKey = Misc::StringUtils::lowerCase(player.mName);
+        const std::string newKey = Misc::StringUtils::lowerCase(rename.mName);
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty())
+            return;
+        if (!rename.mAccount)
+        {
+            refuseRename(connection, player, rename.mName, "the server could not read your account");
+            return;
+        }
+        if (newKey != oldKey && rename.mOwned)
+        {
+            refuseRename(connection, player, rename.mName, "a character has that name");
+            return;
+        }
+        for (const auto& [otherConnection, other] : mPlayers)
+        {
+            if (otherConnection != connection && Misc::StringUtils::lowerCase(other.mName) == newKey)
+            {
+                refuseRename(connection, player, rename.mName, "someone of that name is playing");
+                return;
+            }
+        }
+        Account account = *rename.mAccount;
+        const auto owned = std::find_if(account.mCharacters.begin(), account.mCharacters.end(),
+            [&](const std::string& name) { return Misc::StringUtils::lowerCase(name) == oldKey; });
+        if (owned != account.mCharacters.end())
+            *owned = rename.mName;
+        else
+            account.mCharacters.push_back(rename.mName);
+        Log(Debug::Info) << "Chargen: " << player.mName << " is now " << rename.mName;
+        player.mName = rename.mName;
+        MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
+        ESM::NPC record = *body.get<ESM::NPC>()->mBase;
+        record.mName = rename.mName;
+        store.overrideRecord(record);
+
+        std::vector<Storage::Write> writes;
+        writes.push_back(Storage::Write{ "account", player.mAccountKey, encodeAccount(account) });
+        if (newKey != oldKey)
+        {
+            writes.push_back(Storage::Write{ "owner", newKey, toBytes(player.mAccountKey) });
+            writes.push_back(Storage::Write{ "owner", oldKey, std::nullopt });
+            writes.push_back(Storage::Write{ "character", oldKey, std::nullopt });
+            writes.push_back(Storage::Write{ "map", oldKey, std::nullopt });
+        }
+        player.mSavedCharacter.clear();
+        if (std::optional<Storage::Write> saved = saveIfChanged(player))
+            writes.push_back(std::move(*saved));
+        mStorage.commit(std::move(writes));
+
+        const Protocol::PlayerAppearance looks = appearanceOf(player, body);
+        for (const auto& [otherConnection, other] : mPlayers)
+            if (other.mWelcomed)
+                send(otherConnection, looks, Net::Delivery::Reliable);
+    }
+
+    void NetServer::refuseRename(
+        Net::ConnectionId connection, Player& player, const std::string& name, const std::string& reason)
+    {
+        Log(Debug::Info) << "Chargen: " << player.mName << " cannot be named " << name << ": " << reason;
+        send(connection, Protocol::Notice{ "You stay " + player.mName + ": " + reason + "." }, Net::Delivery::Reliable);
+        // Its client named it already
+        send(connection, appearanceOf(player, mBodies.find(player.mBody)), Net::Delivery::Reliable);
     }
 
     void NetServer::finishLogin(Net::ConnectionId connection, Player& player)
@@ -3231,7 +3362,8 @@ namespace OMWServer
             // Someone in sight who didn't notice it, and nobody who did
             std::vector<MWWorld::Ptr> observers;
             mechanics.getActorsInRange(body.getRefData().getPosition().asVec3(),
-                std::min(useDistance, static_cast<float>(::Settings::game().mActorsProcessingRange)), observers);
+                std::min(useDistance, static_cast<float>(::Settings::game().mActorsProcessingRange)), observers,
+                MWMechanics::getWorldspace(body));
             std::set<MWWorld::Ptr> siding;
             mechanics.getActorsSidingWith(body, siding);
             bool avoidedNotice = false;
@@ -3282,6 +3414,7 @@ namespace OMWServer
         looks.mHead = record->mHead.serializeText();
         looks.mHair = record->mHair.serializeText();
         looks.mFemale = record->isMale() ? 0 : 1;
+        looks.mName = player.mName;
         if (player.mStory)
             looks.mBirthsign = player.mStory->birthsign().serializeText();
         return looks;
@@ -3299,6 +3432,11 @@ namespace OMWServer
         {
             player.mChoices.mMenuOpen = false;
             Log(Debug::Info) << "Chargen: " << player.mName << " closes the menus";
+            return;
+        }
+        if (choice.mKind == Choice::sName)
+        {
+            requestRename(connection, player, choice.mName);
             return;
         }
         MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
@@ -5002,6 +5140,7 @@ namespace OMWServer
             if (body.isEmpty())
                 continue;
 
+            calmPaidWitnesses(player, body);
             Protocol::CharacterStats character = characterOf(body);
             if (!player.mSentCharacter || !sameCharacter(*player.mSentCharacter, character))
             {
@@ -5152,6 +5291,28 @@ namespace OMWServer
             return true;
         }
         return false;
+    }
+
+    void NetServer::calmPaidWitnesses(Player& player, const MWWorld::Ptr& body)
+    {
+        // A witness keeps the crime with the offender's story, so the engine's own check never sees it paid
+        if (!player.mStory || body.getClass().getNpcStats(body).getBounty() > 0)
+            return;
+        std::size_t calmed = 0;
+        const auto calm = [&](const MWWorld::Ptr& actor) {
+            if (actor == body || !actor.getClass().isNpc())
+                return true;
+            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (stats.isDead() || !stats.getAiSequence().isInCombat(body) || !player.mStory->forgiven(actor))
+                return true;
+            stats.getAiSequence().stopCombat({ body });
+            ++calmed;
+            return true;
+        };
+        for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
+            cell->forEachType<ESM::NPC>(calm);
+        if (calmed > 0)
+            Log(Debug::Info) << "Crime: " << player.mName << " paid; " << calmed << " witnesses stop fighting";
     }
 
     void NetServer::holdAttackers(Player& player, const MWWorld::Ptr& body)
@@ -6466,10 +6627,11 @@ namespace OMWServer
             const bool itemScan = ++player.mSnapshotsSinceItemScan >= 15;
             if (itemScan)
                 player.mSnapshotsSinceItemScan = 0;
+            // Dropped and placed items, and a story's own copies of things
             const auto placedItem = [&](const MWWorld::Ptr& ptr) {
                 const ESM::RefNum refNum = ptr.getCellRef().getRefNum();
                 return !refNum.hasContentFile() && refNum.isSet() && !ptr.mRef->isDeleted()
-                    && ptr.getRefData().isEnabled() && ptr.getClass().isItem(ptr) && visibleFor(player, ptr);
+                    && ptr.getRefData().isEnabled() && !ptr.getClass().isActor() && visibleFor(player, ptr);
             };
             // Its story's lock, else the world's
             Protocol::LockStates lockChanges;

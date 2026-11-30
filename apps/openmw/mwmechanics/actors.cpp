@@ -1363,7 +1363,8 @@ namespace MWMechanics
         // Otherwise check if any actor in AI processing range sees the target actor
         std::vector<MWWorld::Ptr> neighbors;
         osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(
+            position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors, getWorldspace(actor));
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (neighbor == actor)
@@ -2045,7 +2046,7 @@ namespace MWMechanics
         std::vector<MWWorld::Ptr> observers;
         const osg::Vec3f position(player.getRefData().getPosition().asVec3());
         const float radius = std::min(fSneakUseDist, static_cast<float>(Settings::game().mActorsProcessingRange));
-        getObjectsInRange(position, radius, observers);
+        getObjectsInRange(position, radius, observers, getWorldspace(player));
 
         const auto& sidingActors = cachedAllies.getActorsSidingWith(player);
 
@@ -2196,24 +2197,27 @@ namespace MWMechanics
             iter->second->getCharacterController().clearAnimQueue(clearScripted);
     }
 
-    void Actors::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const
+    void Actors::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out,
+        const ESM::RefId& worldspace) const
     {
         for (const Actor& actor : mActors)
         {
             if (actor.isInvalid())
                 continue;
-            if ((actor.getPtr().getRefData().getPosition().asVec3() - position).length2() <= radius * radius)
+            if ((actor.getPtr().getRefData().getPosition().asVec3() - position).length2() <= radius * radius
+                && (worldspace.empty() || getWorldspace(actor.getPtr()) == worldspace))
                 out.push_back(actor.getPtr());
         }
     }
 
-    bool Actors::isAnyObjectInRange(const osg::Vec3f& position, float radius) const
+    bool Actors::isAnyObjectInRange(const osg::Vec3f& position, float radius, const ESM::RefId& worldspace) const
     {
         for (const Actor& actor : mActors)
         {
             if (actor.isInvalid())
                 continue;
-            if ((actor.getPtr().getRefData().getPosition().asVec3() - position).length2() <= radius * radius)
+            if ((actor.getPtr().getRefData().getPosition().asVec3() - position).length2() <= radius * radius
+                && (worldspace.empty() || getWorldspace(actor.getPtr()) == worldspace))
                 return true;
         }
 
@@ -2352,7 +2356,8 @@ namespace MWMechanics
         std::vector<MWWorld::Ptr> list;
         std::vector<MWWorld::Ptr> neighbors;
         const osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(
+            position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors, getWorldspace(actor));
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (neighbor == actor)
@@ -2373,7 +2378,8 @@ namespace MWMechanics
         std::vector<MWWorld::Ptr> list;
         std::vector<MWWorld::Ptr> neighbors;
         osg::Vec3f position(actor.getRefData().getPosition().asVec3());
-        getObjectsInRange(position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors);
+        getObjectsInRange(
+            position, static_cast<float>(Settings::game().mActorsProcessingRange), neighbors, getWorldspace(actor));
 
         std::set<MWWorld::Ptr> followers;
         getActorsFollowing(actor, followers);

@@ -88,6 +88,9 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                // Multiplayer: what a story puts in a container is its own
+                if (PhaseHook* phase = getPhaseHook(); phase && ptr.getType() == ESM::Container::sRecordId)
+                    ptr = phase->own(ptr);
 
                 ESM::RefId item = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();
@@ -216,6 +219,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
+                if (PhaseHook* phase = getPhaseHook(); phase && ptr.getType() == ESM::Container::sRecordId)
+                    ptr = phase->own(ptr);
 
                 ESM::RefId item = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();

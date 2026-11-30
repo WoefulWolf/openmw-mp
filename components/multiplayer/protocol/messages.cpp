@@ -610,6 +610,7 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mHair);
                 w.write(m.mFemale);
                 w.writeString(m.mBirthsign);
+                w.writeString(m.mName);
             }
 
             void operator()(const ChargenMenu& m) const
@@ -1492,6 +1493,7 @@ namespace Multiplayer::Protocol
                 m.mHair = r.readString(maxRecordIdLength);
                 m.mFemale = r.read<std::uint8_t>();
                 m.mBirthsign = r.readString(maxRecordIdLength);
+                m.mName = r.readString(maxNameLength);
                 result = std::move(m);
                 break;
             }

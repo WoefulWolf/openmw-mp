@@ -94,7 +94,8 @@ namespace MWMechanics
             std::vector<MWWorld::Ptr> objects;
             static const int unitsPerFoot = static_cast<int>(std::ceil(Constants::UnitsPerFoot));
             MWBase::Environment::get().getMechanicsManager()->getObjectsInRange(
-                mHitPosition, static_cast<float>(effectInfo.mData.mArea * unitsPerFoot), objects);
+                mHitPosition, static_cast<float>(effectInfo.mData.mArea * unitsPerFoot), objects,
+                getWorldspace(mCaster.isEmpty() ? ignore : mCaster));
             for (const MWWorld::Ptr& affected : objects)
             {
                 // Ignore actors without collisions here, otherwise it will be possible to hit actors outside processing

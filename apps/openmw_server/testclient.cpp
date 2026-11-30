@@ -31,7 +31,7 @@ namespace
         return id;
     }
 
-    // "race RACE,FEMALE,HEAD,HAIR", "class ID", "birth ID", "made NAME,SPEC,A1,A2,M1..M5,m1..m5" or "done"
+    // "race RACE,FEMALE,HEAD,HAIR", "class ID", "birth ID", "name NAME", "made NAME,SPEC,A1,A2,M1..M5,m1..m5" or "done"
     Protocol::ChargenChoice chargenChoice(const std::string& spec)
     {
         std::vector<std::string> parts;
@@ -59,6 +59,11 @@ namespace
         {
             choice.mKind = kind == "class" ? Protocol::ChargenChoice::sClass : Protocol::ChargenChoice::sBirthsign;
             choice.mId = ESMRefText(parts[0]);
+        }
+        else if (kind == "name" && !rest.empty())
+        {
+            choice.mKind = Protocol::ChargenChoice::sName;
+            choice.mName = rest;
         }
         else if (kind == "made" && parts.size() == 14)
         {
@@ -937,9 +942,9 @@ int main(int argc, char** argv)
                         controls->mAllowedWindows, switches.c_str());
                 }
                 else if (const auto* looks = std::get_if<Protocol::PlayerAppearance>(&message))
-                    std::printf("%s: LOOKS player %u race %s head %s hair %s female %u birthsign %s\n", name.c_str(),
-                        looks->mPlayerId, looks->mRace.c_str(), looks->mHead.c_str(), looks->mHair.c_str(),
-                        looks->mFemale, looks->mBirthsign.c_str());
+                    std::printf("%s: LOOKS player %u race %s head %s hair %s female %u birthsign %s name %s\n",
+                        name.c_str(), looks->mPlayerId, looks->mRace.c_str(), looks->mHead.c_str(),
+                        looks->mHair.c_str(), looks->mFemale, looks->mBirthsign.c_str(), looks->mName.c_str());
                 else if (const auto* clock = std::get_if<Protocol::WorldClock>(&message))
                 {
                     std::string weather;
@@ -1368,7 +1373,7 @@ int main(int argc, char** argv)
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
             }
             else if (step.rfind("chargen ", 0) == 0)
-                // "chargen race RACE,FEMALE,HEAD,HAIR|class ID|birth ID|made NAME,SPEC,A1,A2,M1..M5,m1..m5|done", as
+                // "chargen race RACE,FEMALE,HEAD,HAIR|class ID|birth ID|name NAME|made NAME,SPEC,A1,..,m5|done", as
                 // character creation's menus send them
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(chargenChoice(step.substr(8)))),
                     Net::Delivery::Reliable);

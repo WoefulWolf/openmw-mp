@@ -519,6 +519,10 @@ namespace OMWMp
                     choice.mKind = Protocol::ChargenChoice::sBirthsign;
                     choice.mId = made.mId.serializeText();
                     break;
+                case Kind::Name:
+                    choice.mKind = Protocol::ChargenChoice::sName;
+                    choice.mName = made.mName;
+                    break;
             }
             mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(choice)), Net::Delivery::Reliable);
         });
@@ -1028,7 +1032,7 @@ namespace OMWMp
             Puppet& puppet = mPuppets[joined->mPlayerId];
             puppet.mName = joined->mName;
             puppet.mLooks = Protocol::PlayerAppearance{ joined->mPlayerId, joined->mRace, joined->mHead, joined->mHair,
-                joined->mFemale, {} };
+                joined->mFemale, {}, joined->mName };
             MWBase::Environment::get().getWindowManager()->messageBox(joined->mName + " joined");
         }
         else if (const auto* left = std::get_if<Protocol::PlayerLeft>(&message))
@@ -1651,8 +1655,10 @@ namespace OMWMp
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         if (looks.mPlayerId == mWelcome.mPlayerId)
         {
-            // Its own, as the server built it (character creation's menus already showed it here), with the name
-            // it logged in with (the review menu and papers read it)
+            // Its own, as the server built it (character creation's menus already showed it here), with its name
+            // (the review menu and papers read it)
+            if (!looks.mName.empty())
+                mName = looks.mName;
             const MWWorld::Ptr player = world.getPlayerPtr();
             ESM::NPC record = *player.get<ESM::NPC>()->mBase;
             if (!mName.empty() && record.mName != mName)
@@ -1683,8 +1689,14 @@ namespace OMWMp
         if (found == mPuppets.end())
             return;
         Puppet& puppet = found->second;
-        const bool changed = puppet.mLooks.mRace != looks.mRace || puppet.mLooks.mHead != looks.mHead
+        bool changed = puppet.mLooks.mRace != looks.mRace || puppet.mLooks.mHead != looks.mHead
             || puppet.mLooks.mHair != looks.mHair || puppet.mLooks.mFemale != looks.mFemale;
+        if (!looks.mName.empty() && looks.mName != puppet.mName)
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox(puppet.mName + " is now " + looks.mName);
+            puppet.mName = looks.mName;
+            changed = true;
+        }
         puppet.mLooks = looks;
         if (!changed || !puppet.mRefNum)
             return;

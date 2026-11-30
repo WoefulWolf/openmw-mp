@@ -129,9 +129,10 @@ namespace MWMechanics
         void persistAnimationStates() const;
         void clearAnimationQueue(const MWWorld::Ptr& ptr, bool clearScripted);
 
-        void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const;
+        void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out,
+            const ESM::RefId& worldspace) const;
 
-        bool isAnyObjectInRange(const osg::Vec3f& position, float radius) const;
+        bool isAnyObjectInRange(const osg::Vec3f& position, float radius, const ESM::RefId& worldspace) const;
 
         void cleanupSummonedCreature(ESM::RefNum creature) const;
 

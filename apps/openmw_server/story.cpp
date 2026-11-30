@@ -12,6 +12,7 @@
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/journalentry.hpp>
+#include <components/esm3/loadcont.hpp>
 #include <components/esm3/loadglob.hpp>
 #include <components/esm3/queststate.hpp>
 #include <components/esm3/loadscpt.hpp>
@@ -651,8 +652,11 @@ namespace OMWServer
         worldModel.registerPtr(object);
         worldModel.registerPtr(copy);
         // Its things were copied with the original's numbers; taking one would hide the original's
-        if (object.getClass().isActor())
+        if (object.getClass().isActor() || object.getType() == ESM::Container::sRecordId)
         {
+            // A script adding to a container never resolved changes its record, and so every copy
+            if (!object.getClass().isActor())
+                copy.getClass().getContainerStore(copy).resolve();
             for (const MWWorld::Ptr& item : copy.getClass().getContainerStore(copy))
             {
                 item.getCellRef().unsetRefNum();
@@ -706,6 +710,17 @@ namespace OMWServer
         }
         if (known != mAcquaintances.end())
             setAcquaintance(actor, world);
+    }
+
+    bool Story::forgiven(const MWWorld::Ptr& actor)
+    {
+        if (sSwappedActors.contains(actor.getCellRef().getRefNum()))
+            return false; // a story's own now
+        const auto known = mAcquaintances.find(actor.getCellRef().getRefNum());
+        if (known == mAcquaintances.end() || known->second.mCrimeId == -1)
+            return false;
+        freshen(actor, known->second);
+        return known->second.mCrimeId == -1;
     }
 
     namespace

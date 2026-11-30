@@ -60,6 +60,8 @@ namespace MWMechanics
     void setApart(std::shared_ptr<const ApartPairs> pairs);
     bool anyApart();
     bool areApart(const MWWorld::Ptr& a, const MWWorld::Ptr& b);
+    /// Empty for no object
+    ESM::RefId getWorldspace(const MWWorld::Ptr& ptr);
 
     /// The local player or a remote player
     bool isPlayerControlled(const MWWorld::Ptr& actor);

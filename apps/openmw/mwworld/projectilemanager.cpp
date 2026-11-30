@@ -620,7 +620,7 @@ namespace MWWorld
                 {
                     std::vector<MWWorld::Ptr> actors;
                     MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
-                        position, area * Constants::UnitsPerFoot, actors);
+                        position, area * Constants::UnitsPerFoot, actors, MWMechanics::getWorldspace(caster));
                     float nearest = std::numeric_limits<float>::max();
                     for (const MWWorld::Ptr& actor : actors)
                     {

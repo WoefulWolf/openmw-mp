@@ -95,6 +95,13 @@ namespace MWMechanics
         return pairs && pairs->contains({ a.getCellRef().getRefNum(), b.getCellRef().getRefNum() });
     }
 
+    ESM::RefId getWorldspace(const MWWorld::Ptr& ptr)
+    {
+        if (ptr.isEmpty() || ptr.getCell() == nullptr)
+            return ESM::RefId();
+        return ptr.getCell()->getCell()->getWorldSpace();
+    }
+
     void setPlayerContext(const MWWorld::Ptr& actor)
     {
         if (actor.isEmpty())

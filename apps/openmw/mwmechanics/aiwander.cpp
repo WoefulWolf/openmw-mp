@@ -788,7 +788,7 @@ namespace MWMechanics
         osg::Vec3f dest = converter.toLocalVec3(worldDest);
 
         const bool isPathGridOccupied
-            = MWBase::Environment::get().getMechanicsManager()->isAnyActorInRange(worldDest, 60);
+            = MWBase::Environment::get().getMechanicsManager()->isAnyActorInRange(worldDest, 60, getWorldspace(actor));
 
         // add offset only if the selected pathgrid is occupied by another actor
         if (isPathGridOccupied)
@@ -818,7 +818,7 @@ namespace MWMechanics
                     dest = dest + dir * (j * 5 * length / 100.f);
 
                     isOccupied = MWBase::Environment::get().getMechanicsManager()->isAnyActorInRange(
-                        converter.toWorldVec3(dest), 60);
+                        converter.toWorldVec3(dest), 60, getWorldspace(actor));
 
                     if (!isOccupied)
                         break;

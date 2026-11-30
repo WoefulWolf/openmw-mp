@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 52;
+    constexpr std::uint16_t protocolVersion = 53;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -334,6 +334,7 @@ namespace Multiplayer::Protocol
         std::string mHair;
         std::uint8_t mFemale = 0;
         std::string mBirthsign;
+        std::string mName; // the character's, renamed in character creation's review
     };
 
     /// A character creation menu its scripts opened (a MWGui::GuiMode)
@@ -470,13 +471,15 @@ namespace Multiplayer::Protocol
         static constexpr std::uint8_t sMadeClass = 3;
         static constexpr std::uint8_t sBirthsign = 4;
         static constexpr std::uint8_t sDone = 5;
+        static constexpr std::uint8_t sName = 6;
         std::uint8_t mKind = 0;
         std::string mRace;
         std::string mHead;
         std::string mHair;
         std::uint8_t mFemale = 0;
         std::string mId; // the class or birthsign picked
-        // A class made: its name, description, specialization, two attributes, five major and five minor skills
+        // A class made: its name, description, specialization, two attributes, five major and five minor skills;
+        // or the character's new name (sName)
         std::string mName;
         std::string mDescription;
         std::int32_t mSpecialization = 0;

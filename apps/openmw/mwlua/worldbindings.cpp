@@ -170,7 +170,7 @@ namespace MWLua
 
         api["getObjectsInRange"] = [](osg::Vec3f position, Misc::FiniteFloat range) -> GObjectList {
             std::vector<MWWorld::Ptr> objects;
-            MWBase::Environment::get().getMechanicsManager()->getObjectsInRange(position, range, objects);
+            MWBase::Environment::get().getMechanicsManager()->getObjectsInRange(position, range, objects, ESM::RefId());
             GObjectList objList;
             objList.mIds = std::make_shared<std::vector<ObjectId>>();
             objList.mIds->reserve(objects.size());

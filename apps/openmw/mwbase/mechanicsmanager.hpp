@@ -228,12 +228,16 @@ namespace MWBase
         virtual bool toggleAI() = 0;
         virtual bool isAIActive() = 0;
 
-        virtual void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects)
+        /// Multiplayer: interiors share coordinates, so a worldspace (empty for any) keeps a query to one
+        virtual void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects,
+            const ESM::RefId& worldspace)
             = 0;
-        virtual void getActorsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) = 0;
+        virtual void getActorsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects,
+            const ESM::RefId& worldspace)
+            = 0;
 
         /// Check if there are actors in selected range
-        virtual bool isAnyActorInRange(const osg::Vec3f& position, float radius) = 0;
+        virtual bool isAnyActorInRange(const osg::Vec3f& position, float radius, const ESM::RefId& worldspace) = 0;
 
         /// Returns the list of actors which are siding with the given actor in fights
         /**ie AiFollow or AiEscort is active and the target is the actor **/
