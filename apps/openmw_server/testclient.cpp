@@ -320,7 +320,7 @@ int main(int argc, char** argv)
     std::size_t responsesHeard = 0;
     std::optional<Protocol::DialogueAction> pendingAction; // --talk: the next step, after a pause
     bool saidGoodbye = false;
-    bool askedQuest = false; // asked the current speaker the quest topic
+    std::set<std::string> askedQuest; // quest topics asked of the current speaker (--quest-topic A,B: in turn)
     std::size_t journalBytes = 0; // the journal's size as last sent
     int orderMisses = 0;
     bool questDone = false;
@@ -607,7 +607,7 @@ int main(int argc, char** argv)
                     else if (!questTopic.empty() && reply->mStatus == Protocol::DialogueReply::sEnded && saidGoodbye)
                     {
                         saidGoodbye = false;
-                        askedQuest = false;
+                        askedQuest.clear();
                         talkSent = false;
                         if (!talkOrder.empty())
                             talkOrder.erase(talkOrder.begin());
@@ -640,8 +640,19 @@ int main(int argc, char** argv)
                                     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                                 return text;
                             };
-                            const auto offered = std::find_if(reply->mTopics.begin(), reply->mTopics.end(),
-                                [&](const Protocol::DialogueReply::Topic& t) { return lower(t.mName) == lower(questTopic); });
+                            // The first of the quest topics offered and not yet asked
+                            auto offered = reply->mTopics.end();
+                            for (std::size_t at = 0; at <= questTopic.size() && offered == reply->mTopics.end();)
+                            {
+                                const std::size_t comma = questTopic.find(',', at);
+                                const std::string wanted = lower(questTopic.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+                                if (!askedQuest.contains(wanted))
+                                    offered = std::find_if(reply->mTopics.begin(), reply->mTopics.end(),
+                                        [&](const Protocol::DialogueReply::Topic& t) { return lower(t.mName) == wanted; });
+                                if (comma == std::string::npos)
+                                    break;
+                                at = comma + 1;
+                            }
                             const auto choice = std::find_if(reply->mChoices.begin(), reply->mChoices.end(),
                                 [&](const auto& c) { return c.first.find(questChoice) != std::string::npos; });
                             if (!reply->mChoices.empty())
@@ -653,11 +664,11 @@ int main(int argc, char** argv)
                                 if (choice != reply->mChoices.end())
                                     questDone = true;
                             }
-                            else if (!askedQuest && offered != reply->mTopics.end())
+                            else if (offered != reply->mTopics.end())
                             {
                                 next.mKind = Protocol::DialogueAction::sTopic;
                                 next.mTopic = offered->mName;
-                                askedQuest = true;
+                                askedQuest.insert(lower(offered->mName));
                                 std::printf("%s: QUEST asks about %s\n", name.c_str(), next.mTopic.c_str());
                             }
                             else
@@ -841,6 +852,20 @@ int main(int argc, char** argv)
                     if (++effectsSeen <= 6)
                         std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
+                else if (const auto* menu = std::get_if<Protocol::ChargenMenu>(&message))
+                    std::printf("%s: CHARGEN MENU %u\n", name.c_str(), menu->mMode);
+                else if (const auto* controls = std::get_if<Protocol::ControlState>(&message))
+                {
+                    std::string switches;
+                    for (const auto& [switchName, enabled] : controls->mSwitches)
+                        switches += " " + switchName + "=" + std::to_string(enabled);
+                    std::printf("%s: CONTROLS chargen %u windows %u:%s\n", name.c_str(), controls->mChargen,
+                        controls->mAllowedWindows, switches.c_str());
+                }
+                else if (const auto* looks = std::get_if<Protocol::PlayerAppearance>(&message))
+                    std::printf("%s: LOOKS player %u race %s head %s hair %s female %u birthsign %s\n", name.c_str(),
+                        looks->mPlayerId, looks->mRace.c_str(), looks->mHead.c_str(), looks->mHair.c_str(),
+                        looks->mFemale, looks->mBirthsign.c_str());
                 else if (const auto* clock = std::get_if<Protocol::WorldClock>(&message))
                 {
                     std::string weather;
@@ -1250,6 +1275,51 @@ int main(int argc, char** argv)
                 holdTalk = true;
                 pendingAction.reset();
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
+            }
+            else if (step.rfind("chargen ", 0) == 0)
+            {
+                // "chargen race RACE,FEMALE,HEAD,HAIR|class ID|birth ID|made NAME,SPEC,A1,A2,M1..M5,m1..m5|done", as
+                // character creation's menus send them
+                std::vector<std::string> parts;
+                const std::size_t gap = step.find(' ', 8);
+                const std::string kind = step.substr(8, gap - 8);
+                const std::string rest = gap == std::string::npos ? std::string() : step.substr(gap + 1);
+                for (std::size_t at = 0; at <= rest.size() && !rest.empty();)
+                {
+                    const std::size_t comma = rest.find(',', at);
+                    parts.push_back(rest.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+                    if (comma == std::string::npos)
+                        break;
+                    at = comma + 1;
+                }
+                Protocol::ChargenChoice choice;
+                if (kind == "race" && parts.size() == 4)
+                {
+                    choice.mKind = Protocol::ChargenChoice::sRace;
+                    choice.mRace = ESMRefText(parts[0]);
+                    choice.mFemale = static_cast<std::uint8_t>(std::stoi(parts[1]));
+                    choice.mHead = ESMRefText(parts[2]);
+                    choice.mHair = ESMRefText(parts[3]);
+                }
+                else if ((kind == "class" || kind == "birth") && parts.size() == 1)
+                {
+                    choice.mKind = kind == "class" ? Protocol::ChargenChoice::sClass : Protocol::ChargenChoice::sBirthsign;
+                    choice.mId = ESMRefText(parts[0]);
+                }
+                else if (kind == "made" && parts.size() == 14)
+                {
+                    choice.mKind = Protocol::ChargenChoice::sMadeClass;
+                    choice.mName = parts[0];
+                    choice.mSpecialization = std::stoi(parts[1]);
+                    choice.mAttributes = { ESMRefText(parts[2]), ESMRefText(parts[3]) };
+                    for (std::size_t i = 4; i < 9; ++i)
+                        choice.mMajorSkills.push_back(ESMRefText(parts[i]));
+                    for (std::size_t i = 9; i < 14; ++i)
+                        choice.mMinorSkills.push_back(ESMRefText(parts[i]));
+                }
+                else if (kind == "done")
+                    choice.mKind = Protocol::ChargenChoice::sDone;
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(choice)), Net::Delivery::Reliable);
             }
             else if (step.rfind("repair-own ", 0) == 0 || step.rfind("recharge ", 0) == 0)
             {

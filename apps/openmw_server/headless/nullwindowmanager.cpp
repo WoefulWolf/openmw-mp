@@ -75,6 +75,36 @@ namespace OMWServer
         Log(Debug::Info) << "message: " << message;
     }
 
+    void NullWindowManager::pushGuiMode(MWGui::GuiMode mode)
+    {
+        // The character creation menus its scripts open; the name was given at login
+        if (sChoices == nullptr)
+            return;
+        if (mode == MWGui::GM_Race || mode == MWGui::GM_Class || mode == MWGui::GM_Birth || mode == MWGui::GM_Review)
+        {
+            sChoices->mMenus.push_back(static_cast<std::uint8_t>(mode));
+            sChoices->mMenuOpen = true;
+        }
+    }
+
+    void NullWindowManager::disallowAll()
+    {
+        if (sChoices != nullptr && sChoices->mAllowedWindows != MWGui::GW_None)
+        {
+            sChoices->mAllowedWindows = MWGui::GW_None;
+            sChoices->mControlsChanged = true;
+        }
+    }
+
+    void NullWindowManager::allow(MWGui::GuiWindow window)
+    {
+        if (sChoices != nullptr && (sChoices->mAllowedWindows | window) != sChoices->mAllowedWindows)
+        {
+            sChoices->mAllowedWindows |= window;
+            sChoices->mControlsChanged = true;
+        }
+    }
+
     void NullWindowManager::pushGuiMode(MWGui::GuiMode mode, const MWWorld::Ptr& arg)
     {
         // For the character whose story runs the bed's script

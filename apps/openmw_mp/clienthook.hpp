@@ -64,6 +64,7 @@ namespace OMWMp
             bool mEquipmentChanged = false; // not yet put on the body
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
             std::optional<std::uint8_t> mAppliedAttacks; // attack press count, as last applied
+            Multiplayer::Protocol::PlayerAppearance mLooks;
         };
 
         void poll();
@@ -130,6 +131,9 @@ namespace OMWMp
         void openService(const Multiplayer::Protocol::ServiceOpen& service);
         void applyPickpocket(const Multiplayer::Protocol::PickpocketState& state);
         void applyClock(const Multiplayer::Protocol::WorldClock& clock, bool joining);
+        void applyAppearance(const Multiplayer::Protocol::PlayerAppearance& looks);
+        void applyControls(const Multiplayer::Protocol::ControlState& state);
+        void openChargenMenu(std::uint8_t mode);
         static MWWorld::Ptr ownTool(const Multiplayer::Protocol::InventoryItem& wanted);
         void serviceDone(const Multiplayer::Protocol::ServiceDone& done);
         /// Loops the server keeps play whenever their object is in the scene
@@ -257,6 +261,8 @@ namespace OMWMp
         std::optional<Multiplayer::Protocol::InventoryItem> mReopenTool; // the repair tool or soul gem in use
         std::optional<Multiplayer::Protocol::RefNum> mPickpocketVictim; // whose pockets the open window shows
         std::optional<Multiplayer::Protocol::WorldClock> mJoinClock; // sent before Welcome, set as the game starts
+        bool mInChargen = false; // character creation, until Sellus Gravius gives the duty
+        bool mChargenMenuOpen = false; // a menu the server opened; told when they are all closed
         std::vector<Multiplayer::Net::Event> mEvents;
     };
 }

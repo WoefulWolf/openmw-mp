@@ -33,6 +33,10 @@
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadmisc.hpp>
 #include <components/esm3/loadprob.hpp>
+#include <components/esm3/loadbody.hpp>
+#include <components/esm3/loadbsgn.hpp>
+#include <components/esm3/loadclas.hpp>
+#include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadrepa.hpp>
 #include <components/esm3/loadweap.hpp>
 #include <components/esm3/loadalch.hpp>
@@ -64,6 +68,7 @@
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwmechanics/enchanting.hpp"
 #include "../openmw/mwmechanics/recharge.hpp"
+#include "../openmw/mwmechanics/mechanicsmanagerimp.hpp"
 #include "../openmw/mwmechanics/pickpocket.hpp"
 #include "../openmw/mwmechanics/repair.hpp"
 #include "../openmw/mwmechanics/spellutil.hpp"
@@ -1099,6 +1104,11 @@ namespace OMWServer
             handleTrade(connection, player, *trade);
         else if (const auto* use = std::get_if<Protocol::ServiceUse>(&message))
             handleServiceUse(connection, player, *use);
+        else if (const auto* choice = std::get_if<Protocol::ChargenChoice>(&message))
+        {
+            if (player.mWelcomed)
+                handleChargenChoice(connection, player, *choice);
+        }
         else if (const auto* levelUp = std::get_if<Protocol::LevelUp>(&message))
             handleLevelUp(player, *levelUp);
         else if (const auto* piece = std::get_if<Protocol::MapPiece>(&message))
@@ -1290,9 +1300,16 @@ namespace OMWServer
                     }
                     player.mSavedCharacter = std::move(*answer.mData);
                 }
+                // Left in character creation: it starts over on the boat, as nothing half done is resumed
+                if (stored && story->wasRead() && story->inChargen())
+                {
+                    Log(Debug::Info) << "Chargen: " << player.mName << " left before finishing; starts over";
+                    stored.reset();
+                    story = std::make_shared<Story>(mStories.mExtensions, mStories.mTranslations);
+                }
                 // New, or stored before stories existed: the story starts now
                 if (!story->wasRead())
-                    story->begin();
+                    story->begin(!stored && mSettings.mCharacterCreation);
                 admit(found->first, player, std::move(stored), std::move(story));
                 continue;
             }
@@ -1702,18 +1719,33 @@ namespace OMWServer
             {
                 if (!other.mWelcomed || otherConnection == connection)
                     continue;
-                send(otherConnection, Protocol::PlayerJoined{ player.mId, player.mName, toWire(position), yaw },
+                const Protocol::PlayerAppearance looks = appearanceOf(player, body);
+                send(otherConnection,
+                    Protocol::PlayerJoined{ player.mId, player.mName, toWire(position), yaw, looks.mRace, looks.mHead,
+                        looks.mHair, looks.mFemale },
                     Net::Delivery::Reliable);
                 if (other.mSentEquipment)
                     send(connection, Protocol::PlayerEquipment{ other.mId, *other.mSentEquipment },
                         Net::Delivery::Reliable);
                 const MWWorld::Ptr otherBody = mBodies.find(other.mBody);
                 if (!otherBody.isEmpty())
+                {
+                    const Protocol::PlayerAppearance looks = appearanceOf(other, otherBody);
                     send(connection,
                         Protocol::PlayerJoined{ other.mId, other.mName,
                             toWire(otherBody.getRefData().getPosition().asVec3()),
-                            otherBody.getRefData().getPosition().rot[2] },
+                            otherBody.getRefData().getPosition().rot[2], looks.mRace, looks.mHead, looks.mHair,
+                            looks.mFemale },
                         Net::Delivery::Reliable);
+                }
+            }
+            // Its own looks and birthsign; in character creation, the menus and controls its scripts allow so far
+            send(connection, appearanceOf(player, body), Net::Delivery::Reliable);
+            if (player.mStory && player.mStory->inChargen())
+            {
+                player.mChoices.mAllowedWindows = MWGui::GW_None;
+                send(connection, controlState(player), Net::Delivery::Reliable);
+                Log(Debug::Info) << "Chargen: " << player.mName << " starts character creation";
             }
             Log(Debug::Info) << "Network: " << player.mName << " joined as player " << player.mId;
             // Quest actors it killed that came back while it was away stay dead for it.
@@ -3224,6 +3256,134 @@ namespace OMWServer
         }
     }
 
+    Protocol::ControlState NetServer::controlState(const Player& player) const
+    {
+        Protocol::ControlState state;
+        state.mChargen = player.mStory && player.mStory->inChargen() ? 1 : 0;
+        state.mAllowedWindows = player.mChoices.mAllowedWindows;
+        for (const auto& [name, enabled] : player.mChoices.mSwitches)
+            state.mSwitches.emplace_back(name, enabled ? 1 : 0);
+        return state;
+    }
+
+    Protocol::PlayerAppearance NetServer::appearanceOf(const Player& player, const MWWorld::Ptr& body) const
+    {
+        Protocol::PlayerAppearance looks;
+        looks.mPlayerId = player.mId;
+        if (body.isEmpty())
+            return looks;
+        const ESM::NPC* record = body.get<ESM::NPC>()->mBase;
+        looks.mRace = record->mRace.serializeText();
+        looks.mHead = record->mHead.serializeText();
+        looks.mHair = record->mHair.serializeText();
+        looks.mFemale = record->isMale() ? 0 : 1;
+        if (player.mStory)
+            looks.mBirthsign = player.mStory->birthsign().serializeText();
+        return looks;
+    }
+
+    void NetServer::handleChargenChoice(
+        Net::ConnectionId connection, Player& player, const Protocol::ChargenChoice& choice)
+    {
+        // CharacterCreation's choices, made on the client, applied to the body with stock's build
+        using Choice = Protocol::ChargenChoice;
+        const MWWorld::Ptr body = mBodies.find(player.mBody);
+        if (body.isEmpty() || !player.mStory || !player.mStory->inChargen())
+            return;
+        if (choice.mKind == Choice::sDone)
+        {
+            player.mChoices.mMenuOpen = false;
+            Log(Debug::Info) << "Chargen: " << player.mName << " closes the menus";
+            return;
+        }
+        MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
+        Story::Chargen& chosen = player.mStory->chargen();
+        ESM::NPC record = *body.get<ESM::NPC>()->mBase;
+        const auto bodyPart = [&](const std::string& id) {
+            const ESM::RefId part = ESM::RefId::deserializeText(id);
+            return store.get<ESM::BodyPart>().search(part) != nullptr ? part : ESM::RefId();
+        };
+        std::string what;
+        if (choice.mKind == Choice::sRace)
+        {
+            const ESM::Race* race = store.get<ESM::Race>().search(ESM::RefId::deserializeText(choice.mRace));
+            if (race == nullptr || !(race->mData.mFlags & ESM::Race::Playable))
+                return;
+            record.mRace = race->mId;
+            record.mHead = bodyPart(choice.mHead);
+            record.mHair = bodyPart(choice.mHair);
+            record.setIsMale(choice.mFemale == 0);
+            chosen.mRaceChosen = true;
+            what = "race " + race->mId.toDebugString();
+        }
+        else if (choice.mKind == Choice::sClass)
+        {
+            const ESM::Class* chosenClass = store.get<ESM::Class>().search(ESM::RefId::deserializeText(choice.mId));
+            if (chosenClass == nullptr || !chosenClass->mData.mIsPlayable)
+                return;
+            record.mClass = chosenClass->mId;
+            chosen.mClassChosen = true;
+            what = "class " + chosenClass->mId.toDebugString();
+        }
+        else if (choice.mKind == Choice::sMadeClass)
+        {
+            // CreateClassDialog's: two different attributes, five major and five minor skills, all different
+            ESM::Class made;
+            made.blank();
+            made.mName = choice.mName;
+            made.mDescription = choice.mDescription;
+            made.mData.mIsPlayable = true;
+            made.mData.mSpecialization = std::clamp(choice.mSpecialization, 0, 2);
+            std::set<ESM::RefId> used;
+            if (choice.mAttributes.size() != 2 || choice.mMajorSkills.size() != 5 || choice.mMinorSkills.size() != 5
+                || choice.mName.empty())
+                return;
+            for (std::size_t i = 0; i < 2; ++i)
+            {
+                const ESM::RefId attribute = ESM::RefId::deserializeText(choice.mAttributes[i]);
+                if (store.get<ESM::Attribute>().search(attribute) == nullptr || !used.insert(attribute).second)
+                    return;
+                made.mData.mAttribute[i] = attribute;
+            }
+            for (std::size_t i = 0; i < 5; ++i)
+            {
+                const ESM::RefId major = ESM::RefId::deserializeText(choice.mMajorSkills[i]);
+                const ESM::RefId minor = ESM::RefId::deserializeText(choice.mMinorSkills[i]);
+                if (store.get<ESM::Skill>().search(major) == nullptr || store.get<ESM::Skill>().search(minor) == nullptr
+                    || !used.insert(major).second || !used.insert(minor).second)
+                    return;
+                made.mData.mMajorSkills[i] = major;
+                made.mData.mMinorSkills[i] = minor;
+            }
+            CreatedRecords recordsMade;
+            recordsMade.begin();
+            const ESM::Class* inserted = store.insert(made);
+            publishCreated(recordsMade);
+            record.mClass = inserted->mId;
+            chosen.mClassChosen = true;
+            what = "a class made, " + choice.mName;
+        }
+        else if (choice.mKind == Choice::sBirthsign)
+        {
+            const ESM::BirthSign* sign = store.get<ESM::BirthSign>().search(ESM::RefId::deserializeText(choice.mId));
+            if (sign == nullptr)
+                return;
+            player.mStory->birthsign() = sign->mId;
+            what = "birthsign " + sign->mId.toDebugString();
+        }
+        else
+            return;
+        store.overrideRecord(record); // the body's own record, in place
+        static_cast<MWMechanics::MechanicsManager&>(*MWBase::Environment::get().getMechanicsManager())
+            .buildCharacter(body, player.mStory->birthsign(), chosen.mRaceChosen, chosen.mClassChosen);
+        Log(Debug::Info) << "Chargen: " << player.mName << " chooses " << what;
+        // Everyone sees its new looks
+        const Protocol::PlayerAppearance looks = appearanceOf(player, body);
+        for (const auto& [otherConnection, other] : mPlayers)
+            if (other.mWelcomed)
+                send(otherConnection, looks, Net::Delivery::Reliable);
+    }
+
     void NetServer::handleDialogue(Net::ConnectionId connection, Player& player, const Protocol::DialogueAction& action)
     {
         if (!player.mTalkingTo || !player.mStory)
@@ -3879,6 +4039,19 @@ namespace OMWServer
                 const MWWorld::Ptr body = mBodies.find(player->mBody);
                 if (current.isEmpty() || body.isEmpty() || current.getClass().getScript(current) != scriptId)
                     break;
+                // In character creation, the people who see it through are its own: they walk, talk and unlock
+                // doors for this character alone (vanilla's chargen actors run CharGen scripts)
+                if (player->mStory->inChargen() && refNum.hasContentFile() && current.getClass().isActor()
+                    && Misc::StringUtils::ciStartsWith(scriptId.getRefIdString(), "chargen"))
+                {
+                    NoticeCapture notices(player->mNotices, player->mChoices);
+                    StoryScope scope(mStories.mEnvironment, *player->mStory, body);
+                    const MWWorld::Ptr copy = scope.own(current);
+                    if (copy != current)
+                        Log(Debug::Info) << "Chargen: " << player->mName << " has its own "
+                                         << current.getCellRef().getRefId();
+                    continue;
+                }
                 if (current.getClass().isActor() && (killer.empty() || killer == player->mName))
                 {
                     MWMechanics::CreatureStats& stats = current.getClass().getCreatureStats(current);
@@ -4723,6 +4896,18 @@ namespace OMWServer
                 send(connection, Protocol::Notice{ std::move(notice) }, Net::Delivery::Reliable);
             }
             player.mNotices.clear();
+            // Character creation menus its scripts opened, and what they let the player do
+            for (const std::uint8_t mode : player.mChoices.mMenus)
+            {
+                Log(Debug::Info) << "Chargen: " << player.mName << " is shown menu " << static_cast<int>(mode);
+                send(connection, Protocol::ChargenMenu{ mode }, Net::Delivery::Reliable);
+            }
+            player.mChoices.mMenus.clear();
+            if (player.mChoices.mControlsChanged)
+            {
+                player.mChoices.mControlsChanged = false;
+                send(connection, controlState(player), Net::Delivery::Reliable);
+            }
             // A bed's script opened the rest window; sleeping there is allowed for a while
             if (player.mChoices.mRestMenu)
             {

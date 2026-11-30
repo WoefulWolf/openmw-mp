@@ -46,6 +46,7 @@ namespace OMWServer
             std::vector<std::string> mSpawnTowns; // new characters start in each in turn
             std::vector<std::string> mStartItems; // record ids
             float mLingerSeconds = 10; // how long a disconnected player's body stays
+            bool mCharacterCreation = true; // new characters start on the prison ship (not with --start-class)
             float mCheckpointSeconds = 5; // how often characters are saved
             // Character name and a console line it runs on first join; its story is logged on every join
             std::vector<std::pair<std::string, std::string>> mStoryTest;
@@ -502,6 +503,10 @@ namespace OMWServer
         void openService(Multiplayer::Net::ConnectionId connection, Player& player, const MWWorld::Ptr& speaker,
             MWBase::DialogueManager::ServiceType service, MWBase::DialogueManager::ResponseCallback& said);
         void handleTrade(Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::Trade& trade);
+        void handleChargenChoice(Multiplayer::Net::ConnectionId connection, Player& player,
+            const Multiplayer::Protocol::ChargenChoice& choice);
+        Multiplayer::Protocol::ControlState controlState(const Player& player) const;
+        Multiplayer::Protocol::PlayerAppearance appearanceOf(const Player& player, const MWWorld::Ptr& body) const;
         void handleServiceUse(
             Multiplayer::Net::ConnectionId connection, Player& player, const Multiplayer::Protocol::ServiceUse& use);
         /// Brewing, repairing, recharging, and enchanting with a soul gem of one's own

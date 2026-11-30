@@ -68,6 +68,8 @@ namespace
             "start-class", bpo::value<std::string>()->default_value(""),
             "class of each joining player's character (level 1, stats as the engine calculates them); "
             "empty for the default player record")(
+            "skip-chargen", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "new characters start in the spawn town instead of on the prison ship (as with --start-class)")(
             "start-item", bpo::value<std::vector<std::string>>()->default_value({}, "")->multitoken()->composing(),
             "record id of an item each joining player is given (repeat for more); RECORD:COUNT for more of it, "
             "RECORD%PERCENT for it that worn and charged")(
@@ -157,6 +159,7 @@ namespace
         options.mContainerTest = variables["container-test"].as<std::string>();
         options.mStartItems = variables["start-item"].as<std::vector<std::string>>();
         options.mStartClass = variables["start-class"].as<std::string>();
+        options.mSkipChargen = variables["skip-chargen"].as<bool>();
         options.mLingerSeconds = variables["linger"].as<float>();
         options.mDatabase = Files::pathFromUnicodeString(variables["database"].as<std::string>());
         options.mTestConsole = variables["test-console"].as<bool>();

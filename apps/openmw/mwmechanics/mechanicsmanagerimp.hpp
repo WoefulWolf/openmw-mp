@@ -1,6 +1,8 @@
 #ifndef GAME_MWMECHANICS_MECHANICSMANAGERIMP_H
 #define GAME_MWMECHANICS_MECHANICSMANAGERIMP_H
 
+#include <functional>
+
 #include <components/settings/settings.hpp>
 
 #include "../mwbase/mechanicsmanager.hpp"
@@ -45,6 +47,29 @@ namespace MWMechanics
         void buildPlayer();
         ///< build player according to stored class/race/birthsign information. Will
         /// default to the values of the ESM::NPC object, if no explicit information is given.
+
+        /// Multiplayer: as buildPlayer, for any character, with its birthsign and what it chose
+        void buildCharacter(const MWWorld::Ptr& ptr, const ESM::RefId& birthSign, bool raceSelected, bool classSelected);
+
+        /// Multiplayer: told each character creation choice for the player after it is made (stock sets none)
+        struct ChargenChoice
+        {
+            enum Kind
+            {
+                Race,
+                Class,
+                MadeClass,
+                Birthsign
+            };
+            Kind mKind;
+            ESM::RefId mRace;
+            ESM::RefId mHead;
+            ESM::RefId mHair;
+            bool mMale = true;
+            ESM::RefId mId; // the class or birthsign
+            const ESM::Class* mClass = nullptr; // a class made
+        };
+        static void setChargenHook(std::function<void(const ChargenChoice&)> hook);
 
         MechanicsManager();
 

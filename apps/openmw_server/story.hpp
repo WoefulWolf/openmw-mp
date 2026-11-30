@@ -43,8 +43,20 @@ namespace OMWServer
         /// Read a saved story into it, or begin()
         Story(const Compiler::Extensions& extensions, Translation::Storage& translations);
 
-        /// Runs the startup scripts for a new character
-        void begin();
+        /// Runs the startup scripts for a new character: with character creation (as a vanilla new game), or with
+        /// it done (skipped)
+        void begin(bool chargen = false);
+
+        /// Until Sellus Gravius gives the duty to see Caius Cosades (CharGenState -1)
+        bool inChargen() const;
+        /// What it chose in character creation's menus; the birthsign is kept
+        struct Chargen
+        {
+            bool mRaceChosen = false;
+            bool mClassChosen = false;
+        };
+        Chargen& chargen() { return mChargen; }
+        ESM::RefId& birthsign() { return mBirthsign; }
 
         bool wasRead() const { return mRead; }
 
@@ -157,6 +169,8 @@ namespace OMWServer
         std::map<ESM::RefNum, Lock> mLocks;
         std::set<ESM::RefId> mLootedUniques;
         std::optional<Mark> mMark;
+        Chargen mChargen;
+        ESM::RefId mBirthsign;
         std::map<ESM::RefNum, unsigned int> mActivationStates;
         std::map<ESM::RefNum, ESM::RefNum> mCopies;
         std::map<std::pair<ESM::RefNum, ESM::RefId>, int> mQuestCopies;
@@ -201,6 +215,9 @@ namespace OMWServer
 
         /// The actor's disposition towards this character and its gold for it, from the world's on first meeting
         void useActor(const MWWorld::Ptr& actor);
+
+        /// The story's own copy of a content object, made now if it has none
+        MWWorld::Ptr own(const MWWorld::Ptr& object) { return mPhase.own(object); }
 
     private:
         // Enable, Disable, Lock and Unlock on content objects go to the story

@@ -122,6 +122,7 @@ namespace OMWServer
         std::string mContainerTest; // town, empty for none
         std::vector<std::string> mStartItems; // given to each joining player
         std::string mStartClass; // empty keeps the player record's stats
+        bool mSkipChargen = false; // new characters start in the spawn town (always with a start class)
         float mLingerSeconds = 10; // how long a disconnected player's body stays
         std::filesystem::path mDatabase; // empty for multiplayer.sqlite3 in the user data
         std::vector<std::pair<std::string, std::string>> mStoryTest; // character name, console line

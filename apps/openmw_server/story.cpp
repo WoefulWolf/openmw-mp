@@ -68,6 +68,8 @@ namespace OMWServer
         constexpr std::uint32_t recordAcquaintance = ESM::fourCC("MPAQ");
         // Cell and position of its Mark
         constexpr std::uint32_t recordMark = ESM::fourCC("MPMK");
+        // The birthsign chosen in character creation
+        constexpr std::uint32_t recordBirthsign = ESM::fourCC("MPBS");
 
         Story::Acquaintance acquaintanceOf(const MWWorld::Ptr& actor)
         {
@@ -126,16 +128,23 @@ namespace OMWServer
         mGlobals.fill(*MWBase::Environment::get().getESMStore());
     }
 
-    void Story::begin()
+    void Story::begin(bool chargen)
     {
-        // No chargen on the server, as a vanilla new game with it skipped
-        mGlobals[MWWorld::Globals::sCharGenState].setInteger(-1);
+        // As a vanilla new game: Main starts CharGen, Startup and VampireCheck when CharGenState is 1
+        mGlobals[MWWorld::Globals::sCharGenState].setInteger(chargen ? 1 : -1);
         mScripts.addStartup();
+        if (chargen)
+            return;
         // What Main starts on a new game besides CharGen: Startup disables who waits for a quest (Tarhiel, the
         // Dreamers), each in this character's world
         for (const char* script : { "Startup", "VampireCheck" })
             if (MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(ESM::RefId::stringRefId(script)))
                 mScripts.addScript(ESM::RefId::stringRefId(script));
+    }
+
+    bool Story::inChargen() const
+    {
+        return mGlobals[MWWorld::Globals::sCharGenState].getInteger() != -1;
     }
 
     void Story::write(ESM::ESMWriter& writer) const
@@ -170,6 +179,12 @@ namespace OMWServer
             writer.writeHNT("LEVL", static_cast<std::int32_t>(lock.mLevel));
             writer.writeHNT("LOCK", static_cast<std::int32_t>(lock.mLocked ? 1 : 0));
             writer.endRecord(recordLock);
+        }
+        if (!mBirthsign.empty())
+        {
+            writer.startRecord(recordBirthsign);
+            writer.writeHNRefId("NAME", mBirthsign);
+            writer.endRecord(recordBirthsign);
         }
         if (mMark)
         {
@@ -294,6 +309,9 @@ namespace OMWServer
             }
             case recordLootedUnique:
                 mLootedUniques.insert(reader.getHNRefId("NAME"));
+                break;
+            case recordBirthsign:
+                mBirthsign = reader.getHNRefId("NAME");
                 break;
             case recordMark:
             {

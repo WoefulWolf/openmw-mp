@@ -3,9 +3,11 @@
 
 #include "../../openmw/mwbase/inputmanager.hpp"
 
+#include "nullwindowmanager.hpp"
+
 namespace OMWServer
 {
-    /// No local input. Control switches stay on so vanilla scripts behave as in single-player.
+    /// No local input. Control switches are the character's whose scripts run, sent to its client.
     class NullInputManager final : public MWBase::InputManager
     {
     public:
@@ -20,8 +22,26 @@ namespace OMWServer
         void setDragDrop(bool) override {}
         bool isGamepadGuiCursorEnabled() override { return false; }
         void setGamepadGuiCursorEnabled(bool) override {}
-        void toggleControlSwitch(std::string_view, bool) override {}
-        bool getControlSwitch(std::string_view) override { return true; }
+        void toggleControlSwitch(std::string_view name, bool enabled) override
+        {
+            NullWindowManager::Choices* choices = NullWindowManager::choices();
+            if (choices == nullptr)
+                return;
+            auto [it, added] = choices->mSwitches.try_emplace(std::string(name), enabled);
+            if (added || it->second != enabled)
+            {
+                it->second = enabled;
+                choices->mControlsChanged = true;
+            }
+        }
+        bool getControlSwitch(std::string_view name) override
+        {
+            const NullWindowManager::Choices* choices = NullWindowManager::choices();
+            if (choices == nullptr)
+                return true;
+            const auto it = choices->mSwitches.find(std::string(name));
+            return it == choices->mSwitches.end() || it->second;
+        }
         std::string_view getActionDescription(int) const override { return {}; }
         std::string getActionKeyBindingName(int) const override { return {}; }
         std::string getActionControllerBindingName(int) const override { return {}; }

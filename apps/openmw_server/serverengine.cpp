@@ -559,6 +559,7 @@ namespace OMWServer
             mStorage = openSqliteStorage(database);
             Log(Debug::Info) << "Storage: characters are saved in " << database;
             settings.mStoryTest = mOptions.mStoryTest;
+            settings.mCharacterCreation = mOptions.mStartClass.empty() && !mOptions.mSkipChargen;
             settings.mTestConsole = mOptions.mTestConsole;
             settings.mChaseEvade = mOptions.mChaseEvade;
             settings.mRespawnMinuteSeconds = mOptions.mRespawnMinuteSeconds;

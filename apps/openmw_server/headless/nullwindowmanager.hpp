@@ -6,6 +6,8 @@
 #include <components/esm3/refnum.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -31,6 +33,13 @@ namespace OMWServer
             // ShowRestMenu from a bed, with the bed
             bool mRestMenu = false;
             ESM::RefNum mRestBed;
+            // Character creation menus the scripts opened, to send; MenuMode holds while one is open on the client
+            std::vector<std::uint8_t> mMenus;
+            bool mMenuOpen = false;
+            // What the scripts left the player able to do, sent when it changes
+            std::uint32_t mAllowedWindows = MWGui::GW_ALL;
+            std::map<std::string, bool> mSwitches;
+            bool mControlsChanged = false;
         };
 
     private:
@@ -46,18 +55,19 @@ namespace OMWServer
         static void setMessageSink(std::vector<std::string>* sink) { sMessageSink = sink; }
         /// Script choices go to this character and GetButtonPressed reads its answer. Null to stop.
         static void setChoices(Choices* choices) { sChoices = choices; }
+        static Choices* choices() { return sChoices; }
 
         void playVideo(std::string_view, bool, bool) override {}
         void setNewGame(bool) override {}
         void pushGuiMode(MWGui::GuiMode mode, const MWWorld::Ptr& arg) override;
-        void pushGuiMode(MWGui::GuiMode) override {}
+        void pushGuiMode(MWGui::GuiMode mode) override;
         void popGuiMode(bool) override {}
         void removeGuiMode(MWGui::GuiMode) override {}
         void goToJail(int) override {}
         void updatePlayer() override {}
         MWGui::GuiMode getMode() const override { return MWGui::GM_None; }
         bool containsMode(MWGui::GuiMode) const override { return false; }
-        bool isGuiMode() const override { return false; }
+        bool isGuiMode() const override { return sChoices != nullptr && sChoices->mMenuOpen; }
         bool isConsoleMode() const override { return false; }
         bool isPostProcessorHudVisible() const override { return false; }
         bool isSettingsWindowVisible() const override { return false; }
@@ -65,8 +75,8 @@ namespace OMWServer
         void toggleVisible(MWGui::GuiWindow) override {}
         void forceHide(MWGui::GuiWindow) override {}
         void unsetForceHide(MWGui::GuiWindow) override {}
-        void disallowAll() override {}
-        void allow(MWGui::GuiWindow) override {}
+        void disallowAll() override;
+        void allow(MWGui::GuiWindow window) override;
         bool isAllowed(MWGui::GuiWindow) const override { return true; }
         MWGui::InventoryWindow* getInventoryWindow() override { return nullptr; }
         MWGui::CountDialog* getCountDialog() override { return nullptr; }

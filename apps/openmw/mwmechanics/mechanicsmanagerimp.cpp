@@ -130,10 +130,25 @@ namespace MWMechanics
         };
     }
 
+    namespace
+    {
+        std::function<void(const MechanicsManager::ChargenChoice&)> sChargenHook;
+    }
+
+    void MechanicsManager::setChargenHook(std::function<void(const ChargenChoice&)> hook)
+    {
+        sChargenHook = std::move(hook);
+    }
+
     void MechanicsManager::buildPlayer()
     {
-        MWWorld::Ptr ptr = getPlayer();
+        buildCharacter(getPlayer(), MWBase::Environment::get().getWorld()->getPlayer().getBirthSign(), mRaceSelected,
+            mClassSelected);
+    }
 
+    void MechanicsManager::buildCharacter(
+        const MWWorld::Ptr& ptr, const ESM::RefId& birthSign, bool raceSelected, bool classSelected)
+    {
         MWMechanics::CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
         MWMechanics::NpcStats& npcStats = ptr.getClass().getNpcStats(ptr);
 
@@ -155,7 +170,7 @@ namespace MWMechanics
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
 
         // race
-        if (mRaceSelected)
+        if (raceSelected)
         {
             const ESM::Race* race = esmStore.get<ESM::Race>().find(player->mRace);
 
@@ -184,7 +199,7 @@ namespace MWMechanics
         }
 
         // birthsign
-        const ESM::RefId& signId = MWBase::Environment::get().getWorld()->getPlayer().getBirthSign();
+        const ESM::RefId& signId = birthSign;
 
         if (!signId.empty())
         {
@@ -198,7 +213,7 @@ namespace MWMechanics
         }
 
         // class
-        if (mClassSelected)
+        if (classSelected)
         {
             const ESM::Class* playerClass = esmStore.get<ESM::Class>().find(player->mClass);
 
@@ -228,7 +243,7 @@ namespace MWMechanics
 
         // F_PCStart spells
         const ESM::Race* race = nullptr;
-        if (mRaceSelected)
+        if (raceSelected)
             race = esmStore.get<ESM::Race>().find(player->mRace);
 
         npcStats.updateHealth();
@@ -455,6 +470,8 @@ namespace MWMechanics
         mRaceSelected = true;
         buildPlayer();
         mUpdatePlayer = true;
+        if (sChargenHook)
+            sChargenHook({ ChargenChoice::Race, race, head, hair, male });
     }
 
     void MechanicsManager::setPlayerBirthsign(const ESM::RefId& id)
@@ -462,6 +479,8 @@ namespace MWMechanics
         MWBase::Environment::get().getWorld()->getPlayer().setBirthSign(id);
         buildPlayer();
         mUpdatePlayer = true;
+        if (sChargenHook)
+            sChargenHook({ ChargenChoice::Birthsign, {}, {}, {}, true, id });
     }
 
     void MechanicsManager::setPlayerClass(const ESM::RefId& id)
@@ -476,6 +495,8 @@ namespace MWMechanics
         mClassSelected = true;
         buildPlayer();
         mUpdatePlayer = true;
+        if (sChargenHook)
+            sChargenHook({ ChargenChoice::Class, {}, {}, {}, true, id });
     }
 
     void MechanicsManager::setPlayerClass(const ESM::Class& value)
@@ -492,6 +513,8 @@ namespace MWMechanics
         mClassSelected = true;
         buildPlayer();
         mUpdatePlayer = true;
+        if (sChargenHook)
+            sChargenHook({ ChargenChoice::MadeClass, {}, {}, {}, true, ptr->mId, ptr });
     }
 
     int MechanicsManager::getDerivedDisposition(const MWWorld::Ptr& ptr, bool clamp)

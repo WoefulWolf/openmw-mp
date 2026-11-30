@@ -30,6 +30,7 @@ namespace Multiplayer::Protocol
             ClientMapPiece = 17,
             Trade = 18,
             ServiceUse = 19,
+            ChargenChoice = 20,
             Welcome = 101,
             Reject = 102,
             PlayerJoined = 103,
@@ -69,6 +70,9 @@ namespace Multiplayer::Protocol
             Records = 137,
             PickpocketState = 138,
             WorldClock = 139,
+            PlayerAppearance = 140,
+            ChargenMenu = 141,
+            ControlState = 142,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -225,6 +229,26 @@ namespace Multiplayer::Protocol
                         w.write(item.mCount);
                         writeItemState(w, item);
                     }
+                }
+            }
+
+            void operator()(const ChargenChoice& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ChargenChoice));
+                w.write(m.mKind);
+                w.writeString(m.mRace);
+                w.writeString(m.mHead);
+                w.writeString(m.mHair);
+                w.write(m.mFemale);
+                w.writeString(m.mId);
+                w.writeString(m.mName);
+                w.writeString(m.mDescription);
+                w.write(m.mSpecialization);
+                for (const std::vector<std::string>* list : { &m.mAttributes, &m.mMajorSkills, &m.mMinorSkills })
+                {
+                    w.write(static_cast<std::uint16_t>(list->size()));
+                    for (const std::string& id : *list)
+                        w.writeString(id);
                 }
             }
 
@@ -571,6 +595,40 @@ namespace Multiplayer::Protocol
                 w.writeString(m.mName);
                 writeVec3(w, m.mPosition);
                 w.write(m.mYaw);
+                w.writeString(m.mRace);
+                w.writeString(m.mHead);
+                w.writeString(m.mHair);
+                w.write(m.mFemale);
+            }
+
+            void operator()(const PlayerAppearance& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::PlayerAppearance));
+                w.write(m.mPlayerId);
+                w.writeString(m.mRace);
+                w.writeString(m.mHead);
+                w.writeString(m.mHair);
+                w.write(m.mFemale);
+                w.writeString(m.mBirthsign);
+            }
+
+            void operator()(const ChargenMenu& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ChargenMenu));
+                w.write(m.mMode);
+            }
+
+            void operator()(const ControlState& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::ControlState));
+                w.write(m.mChargen);
+                w.write(m.mAllowedWindows);
+                w.write(static_cast<std::uint16_t>(m.mSwitches.size()));
+                for (const auto& [name, enabled] : m.mSwitches)
+                {
+                    w.writeString(name);
+                    w.write(enabled);
+                }
             }
 
             void operator()(const PlayerLeft& m) const
@@ -994,6 +1052,27 @@ namespace Multiplayer::Protocol
                 result = std::move(m);
                 break;
             }
+            case Type::ChargenChoice:
+            {
+                ChargenChoice m;
+                m.mKind = r.read<std::uint8_t>();
+                m.mRace = r.readString(maxRecordIdLength);
+                m.mHead = r.readString(maxRecordIdLength);
+                m.mHair = r.readString(maxRecordIdLength);
+                m.mFemale = r.read<std::uint8_t>();
+                m.mId = r.readString(maxRecordIdLength);
+                m.mName = r.readString(maxNameLength);
+                m.mDescription = r.readString(maxDialogueText);
+                m.mSpecialization = r.read<std::int32_t>();
+                for (std::vector<std::string>* list : { &m.mAttributes, &m.mMajorSkills, &m.mMinorSkills })
+                {
+                    list->resize(r.readCount(8));
+                    for (std::string& id : *list)
+                        id = r.readString(maxRecordIdLength);
+                }
+                result = std::move(m);
+                break;
+            }
             case Type::ServiceUse:
             {
                 ServiceUse m;
@@ -1397,6 +1476,39 @@ namespace Multiplayer::Protocol
                 m.mName = r.readString(maxNameLength);
                 m.mPosition = readVec3(r);
                 m.mYaw = r.read<float>();
+                m.mRace = r.readString(maxRecordIdLength);
+                m.mHead = r.readString(maxRecordIdLength);
+                m.mHair = r.readString(maxRecordIdLength);
+                m.mFemale = r.read<std::uint8_t>();
+                result = std::move(m);
+                break;
+            }
+            case Type::PlayerAppearance:
+            {
+                PlayerAppearance m;
+                m.mPlayerId = r.read<std::uint32_t>();
+                m.mRace = r.readString(maxRecordIdLength);
+                m.mHead = r.readString(maxRecordIdLength);
+                m.mHair = r.readString(maxRecordIdLength);
+                m.mFemale = r.read<std::uint8_t>();
+                m.mBirthsign = r.readString(maxRecordIdLength);
+                result = std::move(m);
+                break;
+            }
+            case Type::ChargenMenu:
+                result = ChargenMenu{ r.read<std::uint8_t>() };
+                break;
+            case Type::ControlState:
+            {
+                ControlState m;
+                m.mChargen = r.read<std::uint8_t>();
+                m.mAllowedWindows = r.read<std::uint32_t>();
+                m.mSwitches.resize(r.readCount(64));
+                for (auto& [name, enabled] : m.mSwitches)
+                {
+                    name = r.readString(maxRecordIdLength);
+                    enabled = r.read<std::uint8_t>();
+                }
                 result = std::move(m);
                 break;
             }

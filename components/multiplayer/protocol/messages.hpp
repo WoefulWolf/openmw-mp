@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 51;
+    constexpr std::uint16_t protocolVersion = 52;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -319,6 +319,35 @@ namespace Multiplayer::Protocol
         std::string mName;
         Vec3 mPosition;
         float mYaw = 0;
+        std::string mRace;
+        std::string mHead;
+        std::string mHair;
+        std::uint8_t mFemale = 0;
+    };
+
+    /// A player's looks and birthsign, to every client when they change (its own client too)
+    struct PlayerAppearance
+    {
+        std::uint32_t mPlayerId = 0;
+        std::string mRace;
+        std::string mHead;
+        std::string mHair;
+        std::uint8_t mFemale = 0;
+        std::string mBirthsign;
+    };
+
+    /// A character creation menu its scripts opened (a MWGui::GuiMode)
+    struct ChargenMenu
+    {
+        std::uint8_t mMode = 0;
+    };
+
+    /// What the character's scripts left the player able to do: control switches and the menus allowed
+    struct ControlState
+    {
+        std::uint8_t mChargen = 0; // in character creation
+        std::uint32_t mAllowedWindows = 0; // MWGui::GuiWindow
+        std::vector<std::pair<std::string, std::uint8_t>> mSwitches;
     };
 
     struct PlayerLeft
@@ -433,6 +462,29 @@ namespace Multiplayer::Protocol
 
     /// A service picked in its window: a skill to train, a spell to buy, a destination (mId), an item to repair or
     /// enchant (mItem), a spell made or an enchantment (mName, mEffects), or potions brewed (mService 100)
+    /// A character creation choice made in a menu, or the menus closed (sDone)
+    struct ChargenChoice
+    {
+        static constexpr std::uint8_t sRace = 1;
+        static constexpr std::uint8_t sClass = 2;
+        static constexpr std::uint8_t sMadeClass = 3;
+        static constexpr std::uint8_t sBirthsign = 4;
+        static constexpr std::uint8_t sDone = 5;
+        std::uint8_t mKind = 0;
+        std::string mRace;
+        std::string mHead;
+        std::string mHair;
+        std::uint8_t mFemale = 0;
+        std::string mId; // the class or birthsign picked
+        // A class made: its name, description, specialization, two attributes, five major and five minor skills
+        std::string mName;
+        std::string mDescription;
+        std::int32_t mSpecialization = 0;
+        std::vector<std::string> mAttributes;
+        std::vector<std::string> mMajorSkills;
+        std::vector<std::string> mMinorSkills;
+    };
+
     struct ServiceUse
     {
         RefNum mActor;
@@ -727,13 +779,14 @@ namespace Multiplayer::Protocol
 
     using ClientMessage
         = std::variant<Hello, Input, Activate, UseItem, Unequip, Drop, ContainerMove, ContainerClose, SelectMagic, Talk,
-            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece, Trade, ServiceUse>;
+            DialogueAction, TestConsole, ChoiceAnswer, UseTool, Rest, LevelUp, MapPiece, Trade, ServiceUse,
+            ChargenChoice>;
     using ServerMessage = std::variant<Welcome, Reject, PlayerJoined, PlayerLeft, Snapshot, InventoryState,
         ObjectsRemoved, ObjectPlaced, ContainerContents, CharacterStats, PlayerEquipment,
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
         RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone,
-        Records, PickpocketState, WorldClock>;
+        Records, PickpocketState, WorldClock, PlayerAppearance, ChargenMenu, ControlState>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

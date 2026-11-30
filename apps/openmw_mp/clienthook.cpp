@@ -52,6 +52,7 @@
 #include "../openmw/mwgui/mode.hpp"
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwgui/pickpocketitemmodel.hpp"
+#include "../openmw/mwmechanics/mechanicsmanagerimp.hpp"
 #include "../openmw/mwworld/globals.hpp"
 #include "../openmw/mwworld/weather.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
@@ -278,6 +279,7 @@ namespace OMWMp
         MWGui::TradeWindow::setActorGoodsOnly(false);
         MWGui::serviceHook() = {};
         MWGui::PickpocketItemModel::setHooks({}, {});
+        MWMechanics::MechanicsManager::setChargenHook({});
         MWWorld::World::setBoltHook({});
     }
 
@@ -480,6 +482,46 @@ namespace OMWMp
             return true;
         });
         // Training, spells, repair and travel: the server does them
+        // Character creation's menus run here; each choice goes to the server, which builds the character
+        MWMechanics::MechanicsManager::setChargenHook([this](const MWMechanics::MechanicsManager::ChargenChoice& made) {
+            using Kind = MWMechanics::MechanicsManager::ChargenChoice::Kind;
+            if (!mInChargen || !mEndpoint || mDisconnected)
+                return;
+            Protocol::ChargenChoice choice;
+            switch (made.mKind)
+            {
+                case Kind::Race:
+                    choice.mKind = Protocol::ChargenChoice::sRace;
+                    choice.mRace = made.mRace.serializeText();
+                    choice.mHead = made.mHead.serializeText();
+                    choice.mHair = made.mHair.serializeText();
+                    choice.mFemale = made.mMale ? 0 : 1;
+                    break;
+                case Kind::Class:
+                    choice.mKind = Protocol::ChargenChoice::sClass;
+                    choice.mId = made.mId.serializeText();
+                    break;
+                case Kind::MadeClass:
+                    if (made.mClass == nullptr)
+                        return;
+                    choice.mKind = Protocol::ChargenChoice::sMadeClass;
+                    choice.mName = made.mClass->mName;
+                    choice.mDescription = made.mClass->mDescription;
+                    choice.mSpecialization = made.mClass->mData.mSpecialization;
+                    for (const ESM::RefId& attribute : made.mClass->mData.mAttribute)
+                        choice.mAttributes.push_back(attribute.serializeText());
+                    for (const ESM::RefId& skill : made.mClass->mData.mMajorSkills)
+                        choice.mMajorSkills.push_back(skill.serializeText());
+                    for (const ESM::RefId& skill : made.mClass->mData.mMinorSkills)
+                        choice.mMinorSkills.push_back(skill.serializeText());
+                    break;
+                case Kind::Birthsign:
+                    choice.mKind = Protocol::ChargenChoice::sBirthsign;
+                    choice.mId = made.mId.serializeText();
+                    break;
+            }
+            mEndpoint->send(mConnection, Protocol::encode(Protocol::ClientMessage(choice)), Net::Delivery::Reliable);
+        });
         // The server rolls each take and the last look; the window shows what it noticed
         MWGui::PickpocketItemModel::setHooks(
             [this](const MWWorld::Ptr&, const MWWorld::Ptr& item, int count) {
@@ -665,6 +707,21 @@ namespace OMWMp
         if (const auto* pickpocket = std::get_if<Protocol::PickpocketState>(&message))
         {
             applyPickpocket(*pickpocket);
+            return;
+        }
+        if (const auto* looks = std::get_if<Protocol::PlayerAppearance>(&message))
+        {
+            applyAppearance(*looks);
+            return;
+        }
+        if (const auto* controls = std::get_if<Protocol::ControlState>(&message))
+        {
+            applyControls(*controls);
+            return;
+        }
+        if (const auto* menu = std::get_if<Protocol::ChargenMenu>(&message))
+        {
+            openChargenMenu(menu->mMode);
             return;
         }
         if (const auto* clock = std::get_if<Protocol::WorldClock>(&message))
@@ -968,7 +1025,10 @@ namespace OMWMp
         }
         else if (const auto* joined = std::get_if<Protocol::PlayerJoined>(&message))
         {
-            mPuppets[joined->mPlayerId].mName = joined->mName;
+            Puppet& puppet = mPuppets[joined->mPlayerId];
+            puppet.mName = joined->mName;
+            puppet.mLooks = Protocol::PlayerAppearance{ joined->mPlayerId, joined->mRace, joined->mHead, joined->mHair,
+                joined->mFemale, {} };
             MWBase::Environment::get().getWindowManager()->messageBox(joined->mName + " joined");
         }
         else if (const auto* left = std::get_if<Protocol::PlayerLeft>(&message))
@@ -984,6 +1044,24 @@ namespace OMWMp
     {
         if (!mWelcomed || mDisconnected)
             return;
+        // The server's scripts wait while character creation's menus are open
+        if (mChargenMenuOpen)
+        {
+            MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+            bool open = false;
+            for (const MWGui::GuiMode mode : { MWGui::GM_Name, MWGui::GM_Race, MWGui::GM_Class, MWGui::GM_ClassPick,
+                     MWGui::GM_ClassCreate, MWGui::GM_ClassGenerate, MWGui::GM_Birth, MWGui::GM_Review })
+                open = open || windows.containsMode(mode);
+            if (!open)
+            {
+                mChargenMenuOpen = false;
+                Protocol::ChargenChoice done;
+                done.mKind = Protocol::ChargenChoice::sDone;
+                if (mEndpoint)
+                    mEndpoint->send(
+                        mConnection, Protocol::encode(Protocol::ClientMessage(done)), Net::Delivery::Reliable);
+            }
+        }
         // Kept to compare with the server's answer to this input
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         if (mSequence > 0)
@@ -1565,6 +1643,79 @@ namespace OMWMp
         if (!ref.getSoul().empty())
             wire.mSoul = ref.getSoul().serializeText();
         return wire;
+    }
+
+    void ClientHook::applyAppearance(const Protocol::PlayerAppearance& looks)
+    {
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        if (looks.mPlayerId == mWelcome.mPlayerId)
+        {
+            // Its own, as the server built it (character creation's menus already showed it here)
+            const MWWorld::Ptr player = world.getPlayerPtr();
+            ESM::NPC record = *player.get<ESM::NPC>()->mBase;
+            const ESM::RefId race = ESM::RefId::deserializeText(looks.mRace);
+            const ESM::RefId head = ESM::RefId::deserializeText(looks.mHead);
+            const ESM::RefId hair = ESM::RefId::deserializeText(looks.mHair);
+            if (!race.empty()
+                && (record.mRace != race || record.mHead != head || record.mHair != hair
+                    || record.isMale() != (looks.mFemale == 0)))
+            {
+                record.mRace = race;
+                record.mHead = head;
+                record.mHair = hair;
+                record.setIsMale(looks.mFemale == 0);
+                world.getStore().insert(record);
+                world.renderPlayer();
+            }
+            if (!looks.mBirthsign.empty())
+                world.getPlayer().setBirthSign(ESM::RefId::deserializeText(looks.mBirthsign));
+            return;
+        }
+        // Another player's: its body is made again with them
+        const auto found = mPuppets.find(looks.mPlayerId);
+        if (found == mPuppets.end())
+            return;
+        Puppet& puppet = found->second;
+        const bool changed = puppet.mLooks.mRace != looks.mRace || puppet.mLooks.mHead != looks.mHead
+            || puppet.mLooks.mHair != looks.mHair || puppet.mLooks.mFemale != looks.mFemale;
+        puppet.mLooks = looks;
+        if (!changed || !puppet.mRefNum)
+            return;
+        const MWWorld::Ptr body = MWBase::Environment::get().getWorldModel()->getPtr(*puppet.mRefNum);
+        if (!body.isEmpty() && body.isInCell())
+        {
+            world.removeRemotePlayer(body);
+            world.deleteObject(body);
+        }
+        puppet.mRefNum.reset();
+        puppet.mEquipmentChanged = true;
+    }
+
+    void ClientHook::applyControls(const Protocol::ControlState& state)
+    {
+        // What the character's scripts let it do: move, look, fight, cast, and which menus it has
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (state.mChargen && !mInChargen)
+            windows.setNewGame(true);
+        mInChargen = state.mChargen != 0;
+        MWBase::InputManager& input = *MWBase::Environment::get().getInputManager();
+        for (const auto& [name, enabled] : state.mSwitches)
+            input.toggleControlSwitch(name, enabled != 0);
+        windows.disallowAll();
+        if (state.mAllowedWindows != 0)
+            windows.allow(static_cast<MWGui::GuiWindow>(state.mAllowedWindows));
+    }
+
+    void ClientHook::openChargenMenu(std::uint8_t mode)
+    {
+        MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (!mInChargen)
+        {
+            windows.setNewGame(true);
+            mInChargen = true;
+        }
+        windows.pushGuiMode(static_cast<MWGui::GuiMode>(mode));
+        mChargenMenuOpen = true;
     }
 
     void ClientHook::applyClock(const Protocol::WorldClock& clock, bool joining)
@@ -2754,6 +2905,14 @@ namespace OMWMp
             MWWorld::ESMStore& store = world.getStore();
             ESM::NPC record = *store.get<ESM::NPC>().find(ESM::RefId::stringRefId("player"));
             record.mName = puppet.mName.empty() ? "Player" : puppet.mName;
+            // Its looks, if the server told them
+            if (!puppet.mLooks.mRace.empty())
+            {
+                record.mRace = ESM::RefId::deserializeText(puppet.mLooks.mRace);
+                record.mHead = ESM::RefId::deserializeText(puppet.mLooks.mHead);
+                record.mHair = ESM::RefId::deserializeText(puppet.mLooks.mHair);
+                record.setIsMale(puppet.mLooks.mFemale == 0);
+            }
             // Own id: the player's would overwrite our record and Lua would treat it as the player
             record.mId = ESM::RefId();
             const ESM::NPC* created = store.insert(record);
