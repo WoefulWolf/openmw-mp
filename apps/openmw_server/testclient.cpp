@@ -30,6 +30,51 @@ namespace
         std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return id;
     }
+
+    // "race RACE,FEMALE,HEAD,HAIR", "class ID", "birth ID", "made NAME,SPEC,A1,A2,M1..M5,m1..m5" or "done"
+    Protocol::ChargenChoice chargenChoice(const std::string& spec)
+    {
+        std::vector<std::string> parts;
+        const std::size_t gap = spec.find(' ');
+        const std::string kind = spec.substr(0, gap);
+        const std::string rest = gap == std::string::npos ? std::string() : spec.substr(gap + 1);
+        for (std::size_t at = 0; at <= rest.size() && !rest.empty();)
+        {
+            const std::size_t comma = rest.find(',', at);
+            parts.push_back(rest.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+            if (comma == std::string::npos)
+                break;
+            at = comma + 1;
+        }
+        Protocol::ChargenChoice choice;
+        if (kind == "race" && parts.size() == 4)
+        {
+            choice.mKind = Protocol::ChargenChoice::sRace;
+            choice.mRace = ESMRefText(parts[0]);
+            choice.mFemale = static_cast<std::uint8_t>(std::stoi(parts[1]));
+            choice.mHead = ESMRefText(parts[2]);
+            choice.mHair = ESMRefText(parts[3]);
+        }
+        else if ((kind == "class" || kind == "birth") && parts.size() == 1)
+        {
+            choice.mKind = kind == "class" ? Protocol::ChargenChoice::sClass : Protocol::ChargenChoice::sBirthsign;
+            choice.mId = ESMRefText(parts[0]);
+        }
+        else if (kind == "made" && parts.size() == 14)
+        {
+            choice.mKind = Protocol::ChargenChoice::sMadeClass;
+            choice.mName = parts[0];
+            choice.mSpecialization = std::stoi(parts[1]);
+            choice.mAttributes = { ESMRefText(parts[2]), ESMRefText(parts[3]) };
+            for (std::size_t i = 4; i < 9; ++i)
+                choice.mMajorSkills.push_back(ESMRefText(parts[i]));
+            for (std::size_t i = 9; i < 14; ++i)
+                choice.mMinorSkills.push_back(ESMRefText(parts[i]));
+        }
+        else
+            choice.mKind = Protocol::ChargenChoice::sDone;
+        return choice;
+    }
 }
 
 int main(int argc, char** argv)
@@ -65,12 +110,14 @@ int main(int argc, char** argv)
     std::map<std::uint64_t, Spread> spreads;
     bool talker = false; // --talk: talk to the nearest willing actor, ask a few topics, say goodbye
     std::string questTopic; // --quest-topic: talk to actors in turn until one offers this topic
+    std::string chargenAnswers; // --chargen-answers "race ...;class ...;birth ...": each menu answered as it opens
     std::string questChoice; // --quest-choice: then answer the choice that contains this
     // --talk-order: speaker reference numbers separated by ';'. "@line" sends a console line
     // instead, which needs a server with --test-console.
     std::vector<std::string> talkOrder;
     std::optional<std::chrono::steady_clock::time_point> consoleWait;
     std::uint32_t watchActor = 0; // --watch-actor: count the snapshots this content actor is in
+    bool watchMade = false; // --watch-actor N:-1: generated references (a story's copies; 0 all), their moves printed
     std::string consoleLine; // --console: run as this character 2 s after joining
     bool consoleSent = false;
     std::optional<Protocol::RefNum> activateTarget; // --activate: a content object (index:file) to use 7 s after joining
@@ -89,6 +136,7 @@ int main(int argc, char** argv)
     std::size_t watchSeen = 0;
     bool watchInView = false;
     std::optional<Protocol::Vec3> watchLast; // where the watched actor was last seen
+    std::map<std::uint32_t, Protocol::Vec3> watchPrinted; // where each copy's move was last printed
     std::map<std::uint64_t, bool> castingActors; // whether each actor in view was casting at the last snapshot
     float turn = 0; // --turn: heading change in radians a second
     bool trace = false; // --trace: print the position four times a second
@@ -152,6 +200,8 @@ int main(int argc, char** argv)
             talker = value == "1";
         else if (key == "--quest-topic")
             questTopic = value;
+        else if (key == "--chargen-answers")
+            chargenAnswers = value;
         else if (key == "--quest-choice")
             questChoice = value;
         else if (key == "--talk-order")
@@ -189,7 +239,10 @@ int main(int argc, char** argv)
                 colon == std::string::npos ? 1 : std::stoi(value.substr(colon + 1)) };
         }
         else if (key == "--watch-actor")
+        {
             watchActor = static_cast<std::uint32_t>(std::stoul(value));
+            watchMade = value.find(":-1") != std::string::npos;
+        }
         else if (key == "--observe")
             observer = value == "1";
         else if (key == "--drift")
@@ -377,7 +430,7 @@ int main(int argc, char** argv)
             {
                 std::printf("%s: disconnected: %s\n", name.c_str(), event.mReason.c_str());
                 reportLast();
-                if (watchActor != 0)
+                if (watchActor != 0 && !watchMade)
                     std::printf("%s: WATCH actor %u was in %zu of %zu snapshots, last at (%.0f, %.0f)\n", name.c_str(),
                         watchActor, watchSeen, snapshots, watchLast ? watchLast->mX : 0.f, watchLast ? watchLast->mY : 0.f);
                 return joined ? 0 : 1;
@@ -853,7 +906,28 @@ int main(int argc, char** argv)
                         std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
                 else if (const auto* menu = std::get_if<Protocol::ChargenMenu>(&message))
+                {
                     std::printf("%s: CHARGEN MENU %u\n", name.c_str(), menu->mMode);
+                    // The answer for this menu (race 22, class 24, birthsign 23; review 28 is closed as it is)
+                    const std::string wanted = menu->mMode == 22 ? "race " : menu->mMode == 23 ? "birth " : "class ";
+                    for (std::size_t at = 0; at < chargenAnswers.size() && menu->mMode != 28;)
+                    {
+                        std::size_t end = chargenAnswers.find(';', at);
+                        if (end == std::string::npos)
+                            end = chargenAnswers.size();
+                        const std::string answer = chargenAnswers.substr(at, end - at);
+                        if (answer.rfind(wanted, 0) == 0 || (menu->mMode == 24 && answer.rfind("made ", 0) == 0))
+                        {
+                            std::printf("%s: CHARGEN answers %s\n", name.c_str(), answer.c_str());
+                            endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(chargenChoice(answer))),
+                                Net::Delivery::Reliable);
+                        }
+                        at = end + 1;
+                    }
+                    if (!chargenAnswers.empty())
+                        endpoint->send(connection,
+                            Protocol::encode(Protocol::ClientMessage(chargenChoice("done"))), Net::Delivery::Reliable);
+                }
                 else if (const auto* controls = std::get_if<Protocol::ControlState>(&message))
                 {
                     std::string switches;
@@ -947,7 +1021,24 @@ int main(int argc, char** argv)
                     reports.erase(reports.begin(), reports.upper_bound(s->mAckedInput));
                     last = *s;
                     ++snapshots;
-                    if (watchActor != 0)
+                    if (watchMade)
+                    {
+                        for (const Protocol::ActorState& a : s->mActors)
+                        {
+                            if (a.mRefNum.mContentFile >= 0 || (watchActor != 0 && a.mRefNum.mIndex != watchActor))
+                                continue;
+                            const auto printed = watchPrinted.find(a.mRefNum.mIndex);
+                            if (printed == watchPrinted.end()
+                                || std::abs(printed->second.mX - a.mPosition.mX) + std::abs(printed->second.mY - a.mPosition.mY)
+                                        + std::abs(printed->second.mZ - a.mPosition.mZ) > 40.f)
+                            {
+                                watchPrinted[a.mRefNum.mIndex] = a.mPosition;
+                                std::printf("%s: WATCH copy %u at (%.0f, %.0f, %.0f)\n", name.c_str(), a.mRefNum.mIndex,
+                                    a.mPosition.mX, a.mPosition.mY, a.mPosition.mZ);
+                            }
+                        }
+                    }
+                    else if (watchActor != 0)
                     {
                         bool seen = false;
                         for (const Protocol::ActorState& a : s->mActors)
@@ -1277,50 +1368,10 @@ int main(int argc, char** argv)
                 endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(action)), Net::Delivery::Reliable);
             }
             else if (step.rfind("chargen ", 0) == 0)
-            {
                 // "chargen race RACE,FEMALE,HEAD,HAIR|class ID|birth ID|made NAME,SPEC,A1,A2,M1..M5,m1..m5|done", as
                 // character creation's menus send them
-                std::vector<std::string> parts;
-                const std::size_t gap = step.find(' ', 8);
-                const std::string kind = step.substr(8, gap - 8);
-                const std::string rest = gap == std::string::npos ? std::string() : step.substr(gap + 1);
-                for (std::size_t at = 0; at <= rest.size() && !rest.empty();)
-                {
-                    const std::size_t comma = rest.find(',', at);
-                    parts.push_back(rest.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
-                    if (comma == std::string::npos)
-                        break;
-                    at = comma + 1;
-                }
-                Protocol::ChargenChoice choice;
-                if (kind == "race" && parts.size() == 4)
-                {
-                    choice.mKind = Protocol::ChargenChoice::sRace;
-                    choice.mRace = ESMRefText(parts[0]);
-                    choice.mFemale = static_cast<std::uint8_t>(std::stoi(parts[1]));
-                    choice.mHead = ESMRefText(parts[2]);
-                    choice.mHair = ESMRefText(parts[3]);
-                }
-                else if ((kind == "class" || kind == "birth") && parts.size() == 1)
-                {
-                    choice.mKind = kind == "class" ? Protocol::ChargenChoice::sClass : Protocol::ChargenChoice::sBirthsign;
-                    choice.mId = ESMRefText(parts[0]);
-                }
-                else if (kind == "made" && parts.size() == 14)
-                {
-                    choice.mKind = Protocol::ChargenChoice::sMadeClass;
-                    choice.mName = parts[0];
-                    choice.mSpecialization = std::stoi(parts[1]);
-                    choice.mAttributes = { ESMRefText(parts[2]), ESMRefText(parts[3]) };
-                    for (std::size_t i = 4; i < 9; ++i)
-                        choice.mMajorSkills.push_back(ESMRefText(parts[i]));
-                    for (std::size_t i = 9; i < 14; ++i)
-                        choice.mMinorSkills.push_back(ESMRefText(parts[i]));
-                }
-                else if (kind == "done")
-                    choice.mKind = Protocol::ChargenChoice::sDone;
-                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(choice)), Net::Delivery::Reliable);
-            }
+                endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(chargenChoice(step.substr(8)))),
+                    Net::Delivery::Reliable);
             else if (step.rfind("repair-own ", 0) == 0 || step.rfind("recharge ", 0) == 0)
             {
                 // "repair-own ITEM,TOOL", "recharge ITEM,GEM": the first of each the server told, as the windows'
@@ -1752,7 +1803,7 @@ int main(int argc, char** argv)
                     "moved %.0f\n",
             name.c_str(), reportAnswers, reportClose, reportMaxGap,
             std::hypot(last.mPosition.mX - welcome.mPosition.mX, last.mPosition.mY - welcome.mPosition.mY));
-    if (watchActor != 0)
+    if (watchActor != 0 && !watchMade)
         std::printf("%s: WATCH actor %u was in %zu of %zu snapshots, last at (%.0f, %.0f)\n", name.c_str(), watchActor,
             watchSeen, snapshots, watchLast ? watchLast->mX : 0.f, watchLast ? watchLast->mY : 0.f);
     if (!questTopic.empty())

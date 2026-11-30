@@ -1,6 +1,8 @@
 #ifndef OPENMW_SERVER_PRESENTATION_H
 #define OPENMW_SERVER_PRESENTATION_H
 
+#include <chrono>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -136,6 +138,11 @@ namespace OMWServer
         /// For the Say hook: reported, not played
         void addSay(const MWWorld::ConstPtr& reference, std::string_view file, std::string_view subtitle);
 
+        /// A line is said for as long as its voice file lasts, as SayDone waits for it to end
+        bool sayActive(const MWWorld::ConstPtr& reference = MWWorld::ConstPtr()) const override;
+        bool sayDone(const MWWorld::ConstPtr& reference = MWWorld::ConstPtr()) const override;
+        void stopSay(const MWWorld::ConstPtr& reference = MWWorld::ConstPtr()) override;
+
     private:
         bool reported(const MWWorld::ConstPtr& reference) const;
         void addAttached(const MWWorld::ConstPtr& reference, Presentation::Sound sound);
@@ -144,6 +151,9 @@ namespace OMWServer
             float volume, float pitch, MWSound::PlayMode mode);
 
         Presentation& mPresentation;
+        const VFS::Manager* mVFS;
+        std::map<const MWWorld::LiveCellRefBase*, std::chrono::steady_clock::time_point> mSaying; // until
+        std::map<std::string, float, std::less<>> mVoiceLengths; // seconds, by file
     };
 }
 

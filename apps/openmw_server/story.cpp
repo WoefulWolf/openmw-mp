@@ -620,8 +620,17 @@ namespace OMWServer
             if (!copy.isEmpty() && !copy.mRef->isDeleted())
                 return copy;
         }
-        // The original leaves this character's phase and stays for everyone else
+        // The original leaves this character's phase and stays for everyone else. A copy of a reference in the
+        // scene would share its scene node (and be skipped as already there), so the original steps out meanwhile
+        const bool inScene = object.getRefData().isEnabled() && object.getRefData().getBaseNode() != nullptr;
+        if (inScene)
+            world.disable(object);
         const MWWorld::Ptr copy = world.placeObject(object, object.getCell(), object.getRefData().getPosition());
+        if (inScene)
+        {
+            world.enable(copy);
+            world.enable(object);
+        }
         // placeObject briefly registered the copy under the original's number
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
         worldModel.registerPtr(object);

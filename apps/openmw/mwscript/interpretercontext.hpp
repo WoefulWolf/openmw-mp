@@ -50,6 +50,8 @@ namespace MWScript
     };
     void setPhaseHook(PhaseHook* hook);
     PhaseHook* getPhaseHook();
+    /// The phase's own copy of an object a script names, or the object itself
+    MWWorld::Ptr resolvePhase(const MWWorld::Ptr& object);
 
     /// Multiplayer: names an action's key from the player's own bindings; empty clears it
     void setActionBindingHook(std::function<std::string(std::string_view)> hook);

@@ -225,7 +225,7 @@ namespace MWScript
                     ESM::RefId name = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                     runtime.pop();
 
-                    ptr = MWBase::Environment::get().getWorld()->searchPtr(name, false);
+                    ptr = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(name, false));
                     // We don't normally want to let this go, but some mods insist on trying this
                     if (ptr.isEmpty())
                     {
@@ -1320,7 +1320,7 @@ namespace MWScript
                     return;
                 }
 
-                MWWorld::Ptr target = MWBase::Environment::get().getWorld()->searchPtr(targetId, false, false);
+                MWWorld::Ptr target = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(targetId, false, false));
                 if (target.isEmpty())
                     return;
 

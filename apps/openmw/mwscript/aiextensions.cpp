@@ -436,7 +436,7 @@ namespace MWScript
                 ESM::RefId actorID = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();
 
-                MWWorld::Ptr actor = MWBase::Environment::get().getWorld()->searchPtr(actorID, true, false);
+                MWWorld::Ptr actor = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(actorID, true, false));
 
                 Interpreter::Type_Integer value = 0;
                 if (!actor.isEmpty())
@@ -458,7 +458,7 @@ namespace MWScript
                 ESM::RefId actorID = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();
 
-                MWWorld::Ptr dest = MWBase::Environment::get().getWorld()->searchPtr(actorID, true, false);
+                MWWorld::Ptr dest = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(actorID, true, false));
                 bool value = false;
                 if (!dest.isEmpty() && source.getClass().isActor() && dest.getClass().isActor())
                 {
@@ -509,7 +509,7 @@ namespace MWScript
                 ESM::RefId targetID = ESM::RefId::stringRefId(runtime.getStringLiteral(runtime[0].mInteger));
                 runtime.pop();
 
-                MWWorld::Ptr target = MWBase::Environment::get().getWorld()->searchPtr(targetID, true, false);
+                MWWorld::Ptr target = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(targetID, true, false));
                 if (!target.isEmpty() && !target.getBase()->isDeleted()
                     && !target.getClass().getCreatureStats(target).isDead())
                     MWBase::Environment::get().getMechanicsManager()->startCombat(actor, target, nullptr);

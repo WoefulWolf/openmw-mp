@@ -71,6 +71,11 @@ namespace MWScript
         return sPhaseHook;
     }
 
+    MWWorld::Ptr resolvePhase(const MWWorld::Ptr& object)
+    {
+        return sPhaseHook != nullptr && !object.isEmpty() ? sPhaseHook->resolve(object) : object;
+    }
+
     namespace
     {
         std::function<std::string(std::string_view)> sActionBindingHook;

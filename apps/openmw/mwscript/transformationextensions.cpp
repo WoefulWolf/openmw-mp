@@ -77,7 +77,7 @@ namespace MWScript
                     }
                 }
 
-                const MWWorld::Ptr to = MWBase::Environment::get().getWorld()->searchPtr(name, false);
+                const MWWorld::Ptr to = resolvePhase(MWBase::Environment::get().getWorld()->searchPtr(name, false));
                 if (to.isEmpty())
                 {
                     const std::string error = "Failed to find an instance of object " + name.toDebugString();
