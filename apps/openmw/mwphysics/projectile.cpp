@@ -70,6 +70,8 @@ namespace MWPhysics
     MWWorld::Ptr Projectile::getTarget() const
     {
         assert(!mActive);
+        if (mHitTarget == nullptr)
+            return MWWorld::Ptr();
         auto* target = static_cast<PtrHolder*>(mHitTarget->getUserPointer());
         return target ? target->getPtr() : MWWorld::Ptr();
     }

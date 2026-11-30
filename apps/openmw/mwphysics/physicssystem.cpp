@@ -445,6 +445,16 @@ namespace MWPhysics
 
     void PhysicsSystem::remove(const MWWorld::Ptr& ptr)
     {
+        // A projectile that hit it before it left keeps the hit, not the object
+        const btCollisionObject* removed = nullptr;
+        if (auto foundObject = mObjects.find(ptr.mRef); foundObject != mObjects.end())
+            removed = foundObject->second->getCollisionObject();
+        else if (auto foundActor = mActors.find(ptr.mRef); foundActor != mActors.end())
+            removed = foundActor->second->getCollisionObject();
+        if (removed != nullptr)
+            for (auto& [_, projectile] : mProjectiles)
+                projectile->forgetTarget(removed);
+
         if (auto foundObject = mObjects.find(ptr.mRef); foundObject != mObjects.end())
         {
             mAnimatedObjects.erase(foundObject->second.get());

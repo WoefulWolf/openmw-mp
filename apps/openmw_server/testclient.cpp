@@ -1524,12 +1524,14 @@ int main(int argc, char** argv)
                 }
                 if (nearest != nullptr && !among.empty() && best > 100.f)
                 {
-                    // Out of reach: first stand beside it (needs --test-console)
+                    // Out of reach: first stand beside it (needs --test-console). SetPos keeps to the cell it's in;
+                    // Position takes the player outside, as vanilla does
                     const float dx = last.mPosition.mX - nearest->mPosition.mX;
                     const float dy = last.mPosition.mY - nearest->mPosition.mY;
                     const float scale = 70.f / std::max(1.f, std::hypot(dx, dy));
-                    char line[160];
-                    std::snprintf(line, sizeof(line), "Player->Position %.0f %.0f %.0f 0",
+                    char line[200];
+                    std::snprintf(line, sizeof(line),
+                        "Player->SetPos x %.0f;;Player->SetPos y %.0f;;Player->SetPos z %.0f",
                         nearest->mPosition.mX + dx * scale, nearest->mPosition.mY + dy * scale,
                         nearest->mPosition.mZ + 20.f);
                     endpoint->send(connection, Protocol::encode(Protocol::ClientMessage(Protocol::TestConsole{ line })),

@@ -47,6 +47,12 @@ namespace MWPhysics
         bool getHitWater() const { return mHitWater; }
 
         void hit(const btCollisionObject* target, btVector3 pos, btVector3 normal);
+        /// Multiplayer: what it hit left the scene before the hit was handled (a remote player's body moved away)
+        void forgetTarget(const btCollisionObject* object)
+        {
+            if (mHitTarget == object)
+                mHitTarget = nullptr;
+        }
 
         void setValidTargets(const std::vector<MWWorld::Ptr>& targets);
         bool isValidTarget(const btCollisionObject* target) const;
