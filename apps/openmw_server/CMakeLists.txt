@@ -71,3 +71,7 @@ endif()
 # Test client; links only the multiplayer library
 add_executable(openmw-testclient testclient.cpp)
 target_link_libraries(openmw-testclient PRIVATE openmw_multiplayer)
+
+if (NOT APPLE)
+    install(TARGETS openmw-server ${runtime_dependency_arguments})
+endif()

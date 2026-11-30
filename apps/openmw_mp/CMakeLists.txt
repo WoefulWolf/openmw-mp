@@ -27,3 +27,7 @@ if (DEFINED OPENMW_RESOURCES_ROOT)
         copy_resource_file("${CMAKE_CURRENT_SOURCE_DIR}/data/${f}" "${OPENMW_RESOURCES_ROOT}" "resources/vfs-mp/${f}")
     endforeach (f)
 endif()
+
+if (NOT APPLE)
+    install(TARGETS openmw-mp ${runtime_dependency_arguments})
+endif()

@@ -76,6 +76,11 @@ target_link_libraries(openmw-launcher PUBLIC
 
 target_link_libraries(openmw-launcher PUBLIC Qt::Widgets Qt::Core Qt::Svg)
 
+# Multiplayer: the game Play starts
+if (BUILD_OPENMW_MP AND NOT BUILD_OPENMW)
+    target_compile_definitions(openmw-launcher PRIVATE OPENMW_GAME_EXECUTABLE="openmw-mp")
+endif()
+
 if (WIN32)
     target_sources(openmw-launcher PRIVATE ${CMAKE_SOURCE_DIR}/files/windows/other-apps.manifest)
 endif()

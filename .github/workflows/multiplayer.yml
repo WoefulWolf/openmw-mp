@@ -1,0 +1,197 @@
+name: Multiplayer Windows
+
+on:
+  push:
+    branches:
+      - multiplayer
+    tags:
+      - mp-*
+  pull_request:
+    branches:
+      - multiplayer
+  workflow_dispatch:
+
+env:
+  # Microsoft's vcpkg, for GameNetworkingSockets and OpenSSL; OpenMW's prebuilt packages have neither
+  NETWORK_VCPKG_COMMIT: bf086855388c1bc52e98f1144f9bfb7ec8e670b5
+  NETWORK_VCPKG_TRIPLET: x64-windows-static-md
+  MSVC: "2022"
+
+jobs:
+  Windows:
+    runs-on: windows-2022
+
+    permissions:
+      contents: write
+
+    steps:
+    - name: Install NSIS
+      run: choco install nsis
+
+    - uses: actions/checkout@v6
+
+    - shell: bash
+      name: Add deps version env to GITHUB_ENV, stripping comments
+      run: |
+        sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+
+    - name: Create directories for dependencies
+      run: |
+        mkdir -p ${{ github.workspace }}/deps
+        mkdir -p ${{ github.workspace }}/deps/Qt
+
+    - name: Download prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: |
+        $MANIFEST = "vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}-manifest.txt"
+        curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+        $lines = Get-Content "$MANIFEST"
+        $URL = $lines[0]
+        $split = -split $lines[1]
+        $HASH = $split[0]
+        $FILE = $split[1]
+        curl --fail --retry 3 -L -o "$FILE" "$URL"
+        $filehash = Get-FileHash "$FILE" -Algorithm SHA512
+        if ( $filehash.hash -ne "$HASH" ) {
+          exit 1
+        }
+        echo "archive=$FILE" >> $env:GITHUB_ENV
+
+    - name: Extract archived prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: 7z x -y -ovcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }} $env:archive
+
+    - name: Cache Qt
+      id: qt-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
+        key: qt-cache-${{ env.QT_VER }}-msvc2019_64-v1
+
+    - name: Download aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: >
+        curl --fail --retry 3 -L
+        -o aqt_x64.exe
+        https://github.com/miurahr/aqtinstall/releases/download/v3.1.15/aqt_x64.exe
+
+    - name: Install Qt with aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} win64_msvc2019_64
+
+    - name: Cache networking packages
+      id: network-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ github.workspace }}/deps/network-vcpkg/installed
+        key: network-vcpkg-${{ env.NETWORK_VCPKG_COMMIT }}-${{ env.NETWORK_VCPKG_TRIPLET }}-${{ hashFiles('CI/multiplayer-ports/**') }}-v1
+
+    - name: Build networking packages
+      if: steps.network-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps
+      run: |
+        git init network-vcpkg/vcpkg
+        git -C network-vcpkg/vcpkg fetch --depth 1 https://github.com/microsoft/vcpkg.git ${{ env.NETWORK_VCPKG_COMMIT }}
+        git -C network-vcpkg/vcpkg checkout FETCH_HEAD
+        network-vcpkg/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+        network-vcpkg/vcpkg/vcpkg.exe install "gamenetworkingsockets[core]" --triplet ${{ env.NETWORK_VCPKG_TRIPLET }} --x-install-root=network-vcpkg/installed --overlay-ports=${{ github.workspace }}/CI/multiplayer-ports --clean-after-build
+
+    - uses: ilammy/msvc-dev-cmd@v1
+
+    - uses: seanmiddleditch/gha-setup-ninja@master
+
+    - name: Configure OpenMW
+      run: >
+        cmake
+        -S .
+        -B ${{ github.workspace }}/build
+        -G Ninja
+        -D CMAKE_BUILD_TYPE=Release
+        -D CMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
+        -D CMAKE_PREFIX_PATH='${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64;${{ github.workspace }}/deps/network-vcpkg/installed/${{ env.NETWORK_VCPKG_TRIPLET }}'
+        -D CMAKE_CXX_FLAGS_RELEASE="/O2 /Ob2 /DNDEBUG /Zi"
+        -D "CMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
+        -D LuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
+        -D LuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
+        -D BUILD_OPENCS=OFF
+        -D BUILD_BENCHMARKS=OFF
+        -D BUILD_COMPONENTS_TESTS=OFF
+        -D BUILD_OPENMW_TESTS=OFF
+        -D BUILD_OPENCS_TESTS=OFF
+        -D OPENMW_USE_SYSTEM_SQLITE3=OFF
+        -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
+        -D "VCREDIST64=$env:VCToolsRedistDir/vc_redist.x64.exe"
+
+    - name: Build OpenMW
+      run: cmake --build ${{ github.workspace }}/build
+
+    - name: Copy missing DLLs
+      run: |
+        cp ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/Release/MyGUIEngine.dll ${{ github.workspace }}/build
+        cp -Filter *.dll -Recurse ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/osgPlugins-3.6.5 ${{ github.workspace }}/build
+        cp ${{ github.workspace }}/deps/vcpkg-x64-windows-${{ env.MSVC }}-${{ env.VCPKG_TAG }}/installed/x64-windows/bin/*.dll ${{ github.workspace }}/build
+
+    - name: Copy Qt DLLs
+      working-directory: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
+      run: |
+        cp bin/Qt6Core.dll ${{ github.workspace }}/build
+        cp bin/Qt6Gui.dll ${{ github.workspace }}/build
+        cp bin/Qt6Network.dll ${{ github.workspace }}/build
+        cp bin/Qt6OpenGL.dll ${{ github.workspace }}/build
+        cp bin/Qt6OpenGLWidgets.dll ${{ github.workspace }}/build
+        cp bin/Qt6Widgets.dll ${{ github.workspace }}/build
+        cp bin/Qt6Svg.dll ${{ github.workspace }}/build
+        mkdir ${{ github.workspace }}/build/styles
+        cp plugins/styles/qwindowsvistastyle.dll ${{ github.workspace }}/build/styles
+        mkdir ${{ github.workspace }}/build/platforms
+        cp plugins/platforms/qwindows.dll ${{ github.workspace }}/build/platforms
+        mkdir ${{ github.workspace }}/build/imageformats
+        cp plugins/imageformats/qsvg.dll ${{ github.workspace }}/build/imageformats
+        mkdir ${{ github.workspace }}/build/iconengines
+        cp plugins/iconengines/qsvgicon.dll ${{ github.workspace }}/build/iconengines
+
+    - name: Generate CI-ID.txt
+      shell: bash
+      run: |
+        printf "Ref ${{ github.ref }}\nRun ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\nCommit ${{ github.sha }}\n" > build/CI-ID.txt
+
+    - name: Move pdb files
+      run: |
+        robocopy build pdb *.pdb /MOVE
+        if ($lastexitcode -lt 8) {
+          $global:LASTEXITCODE = $null
+        }
+
+    - name: Package installer
+      run: |
+        cpack --config "${{ github.workspace }}/build/CPackConfig.cmake" -B "${{ github.workspace }}/package"
+        rm -r -Force "${{ github.workspace }}/package/_CPack_Packages"
+
+    - name: Package zip
+      shell: bash
+      run: |
+        cmake --install build --prefix "install/OpenMW-Multiplayer"
+        rm -rf install/OpenMW-Multiplayer/redist
+        (cd install && 7z a "../package/OpenMW-Multiplayer-${GITHUB_REF_NAME//\//-}-windows-x64.zip" OpenMW-Multiplayer)
+
+    - name: Store packages
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-multiplayer-windows-${{ github.sha }}
+        path: ${{ github.workspace }}/package/*
+
+    - name: Store pdb files
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-multiplayer-windows-pdb-${{ github.sha }}
+        path: ${{ github.workspace }}/pdb/*
+
+    - name: Create draft release
+      if: ${{ startsWith(github.ref, 'refs/tags/mp-') }}
+      uses: softprops/action-gh-release@v2
+      with:
+        files: ${{ github.workspace }}/package/*
+        prerelease: true
+        draft: true
