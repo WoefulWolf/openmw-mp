@@ -115,7 +115,7 @@ namespace OMWServer
         double mDurationSeconds = 0; // 0: until stopped or the walk finishes
         std::string mWalkRoute;
         int mTestPlayers = 1; // headless load test, the engine's player included
-        int mPort = 25565; // 0: no networking
+        int mPort = Multiplayer::Net::defaultPort; // 0: no networking
         std::string mSpawnLocation = "Seyda Neen";
         std::string mDoorTest; // town, empty for none
         std::string mItemTest; // town, empty for none

@@ -43,7 +43,7 @@ namespace
             bpo::value<std::string>()->default_value(""), "drive the player along a test route (seyda-neen-balmora)")(
             "tick-log", bpo::value<std::string>()->default_value(""), "write one CSV row per tick to this file")(
             "report-interval", bpo::value<double>()->default_value(10.0), "seconds between tick timing log lines")(
-            "port", bpo::value<int>()->default_value(25565), "UDP port players connect to, 0 for no networking")(
+            "port", bpo::value<int>()->default_value(Multiplayer::Net::defaultPort), "UDP port players connect to, 0 for no networking")(
             "spawn", bpo::value<std::string>()->default_value("Seyda Neen"),
             "exterior location where joining players appear: a town, a cell \"x,y\", or a position \"x,y,z\"")(
             "door-test", bpo::value<std::string>()->default_value(""),

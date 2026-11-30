@@ -12,6 +12,9 @@ namespace Multiplayer::Net
 {
     using ConnectionId = std::uint32_t;
 
+    /// UDP port a server listens on unless told otherwise
+    constexpr std::uint16_t defaultPort = 7353;
+
     enum class Delivery
     {
         Reliable,

@@ -1,5 +1,5 @@
 // Headless test client without the engine: joins, runs one way and reports what it sees.
-// openmw-testclient [--connect 127.0.0.1:25565] [--name Bot] [--seconds 20] [--yaw 0.5]
+// openmw-testclient [--connect 127.0.0.1:7353] [--name Bot] [--seconds 20] [--yaw 0.5]
 //                   [--content builtin.omwscripts,Morrowind.esm,Tribunal.esm,Bloodmoon.esm]
 
 #include <cctype>
@@ -87,7 +87,7 @@ int main(int argc, char** argv)
     // Flushed once a loop, so a test can read output while it runs; a write per line costs milliseconds on a
     // watched disk and held messages back
     std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
-    std::string address = "127.0.0.1:25565";
+    std::string address = "127.0.0.1:" + std::to_string(Multiplayer::Net::defaultPort);
     std::string name = "Bot";
     std::string account; // default: the character's name
     std::string password = "test";

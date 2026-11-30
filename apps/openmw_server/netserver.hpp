@@ -41,7 +41,7 @@ namespace OMWServer
     public:
         struct Settings
         {
-            std::uint16_t mPort = 25565;
+            std::uint16_t mPort = Multiplayer::Net::defaultPort;
             std::string mSpawnLocation = "Seyda Neen";
             std::vector<std::string> mSpawnTowns; // new characters start in each in turn
             std::vector<std::string> mStartItems; // record ids
