@@ -5,6 +5,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,11 @@
 #include <components/esm3/cellref.hpp>
 
 #include "../openmw/mwsound/soundmanagerimp.hpp"
+
+namespace MWWorld
+{
+    class ESMStore;
+}
 
 namespace OMWServer
 {
@@ -138,6 +144,10 @@ namespace OMWServer
         /// For the Say hook: reported, not played
         void addSay(const MWWorld::ConstPtr& reference, std::string_view file, std::string_view subtitle);
 
+        /// The lines said just before a script opens the name menu: they ask the name, which the login gave, so
+        /// they aren't said
+        void skipNameQuestions(const MWWorld::ESMStore& store);
+
         /// A line is said for as long as its voice file lasts, as SayDone waits for it to end
         bool sayActive(const MWWorld::ConstPtr& reference = MWWorld::ConstPtr()) const override;
         bool sayDone(const MWWorld::ConstPtr& reference = MWWorld::ConstPtr()) const override;
@@ -154,6 +164,7 @@ namespace OMWServer
         const VFS::Manager* mVFS;
         std::map<const MWWorld::LiveCellRefBase*, std::chrono::steady_clock::time_point> mSaying; // until
         std::map<std::string, float, std::less<>> mVoiceLengths; // seconds, by file
+        std::set<std::string, std::less<>> mUnsaid; // voice files
     };
 }
 

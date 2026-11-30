@@ -459,12 +459,17 @@ namespace OMWServer
         , mStorage(storage)
         , mStories(stories)
     {
+        Story::setBaseline([this](const ESM::RefNum& refNum) -> std::optional<bool> {
+            const auto found = mPhaseBaseline.find(refKey(refNum));
+            return found == mPhaseBaseline.end() ? std::nullopt : std::optional<bool>(found->second.second);
+        });
         for (std::string& file : mSettings.mContentFiles)
             file = Misc::StringUtils::lowerCase(file);
     }
 
     NetServer::~NetServer()
     {
+        Story::setBaseline({});
         MWMechanics::AiPursue::setArrestHook({});
         MWWorld::World::setJailHook({});
         MWMechanics::Actors::setNoticeGate({});

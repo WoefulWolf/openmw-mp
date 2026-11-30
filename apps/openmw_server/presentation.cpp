@@ -2,15 +2,19 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadscpt.hpp>
+#include <components/misc/strings/lower.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/vfs/manager.hpp>
 
 #include <iterator>
+#include <regex>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwmechanics/actorutil.hpp"
 #include "../openmw/mwworld/cellstore.hpp"
+#include "../openmw/mwworld/esmstore.hpp"
 #include "../openmw/mwworld/class.hpp"
 #include "../openmw/mwworld/ptr.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
@@ -264,6 +268,8 @@ namespace OMWServer
     void ServerSoundManager::addSay(
         const MWWorld::ConstPtr& reference, std::string_view file, std::string_view subtitle)
     {
+        if (mUnsaid.contains(file))
+            return;
         // How long the line lasts, from its voice file (stock plays the .mp3 for a .wav that isn't there)
         auto known = mVoiceLengths.find(file);
         if (known == mVoiceLengths.end())
@@ -294,6 +300,36 @@ namespace OMWServer
         sound.mVoice = true;
         sound.mSubtitle = std::string(subtitle);
         addAttached(reference, std::move(sound));
+    }
+
+    void ServerSoundManager::skipNameQuestions(const MWWorld::ESMStore& store)
+    {
+        static const std::regex sSay(R"re(\bsay\s*,?\s*"([^"]+)")re");
+        for (const ESM::Script& script : store.get<ESM::Script>())
+        {
+            const std::string text = Misc::StringUtils::lowerCase(script.mScriptText);
+            for (std::size_t menu = text.find("enablenamemenu"); menu != std::string::npos;
+                 menu = text.find("enablenamemenu", menu + 1))
+            {
+                // The last line said before it, outside comments
+                std::string file;
+                const std::string before = text.substr(0, menu);
+                for (auto it = std::sregex_iterator(before.begin(), before.end(), sSay); it != std::sregex_iterator();
+                     ++it)
+                {
+                    const std::size_t lineStart = before.rfind('\n', static_cast<std::size_t>(it->position())) + 1;
+                    if (before.find(';', lineStart) > static_cast<std::size_t>(it->position()))
+                        file = (*it)[1].str();
+                }
+                if (file.empty())
+                    continue;
+                const std::string path
+                    = Misc::ResourceHelpers::correctSoundPath(VFS::Path::Normalized(file)).value();
+                if (mUnsaid.insert(path).second)
+                    Log(Debug::Info) << "Voice: " << path << " asks the name (" << script.mId
+                                     << "); not said, the login gave it";
+            }
+        }
     }
 
     bool ServerSoundManager::sayActive(const MWWorld::ConstPtr& reference) const

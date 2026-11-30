@@ -258,5 +258,7 @@ namespace MWWorld
         auto wm = MWBase::Environment::get().getWindowManager();
         mPaused = !mPausedTags.empty() || wm->isConsoleMode() || wm->isPostProcessorHudVisible()
             || wm->isInteractiveMessageBoxActive() || stateManager->getState() == MWBase::StateManager::State_NoGame;
+        if (mPausedOnlyWithoutGame)
+            mPaused = stateManager->getState() == MWBase::StateManager::State_NoGame;
     }
 }

@@ -50,6 +50,9 @@ namespace MWWorld
         // Updates mPaused; should be called once a frame.
         void updateIsPaused();
 
+        /// Multiplayer: a shared world doesn't stop for one player's message box or console
+        void setPausedOnlyWithoutGame(bool value) { mPausedOnlyWithoutGame = value; }
+
     private:
         friend class World;
         void setup(Globals& globalVariables);
@@ -71,6 +74,7 @@ namespace MWWorld
         double mRenderingSimulationTime = 0.0;
         double mSimulationTime = 0.0;
         bool mPaused = false;
+        bool mPausedOnlyWithoutGame = false;
         std::set<std::string, std::less<>> mPausedTags;
     };
 }

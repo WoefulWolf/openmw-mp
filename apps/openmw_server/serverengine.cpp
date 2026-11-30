@@ -298,6 +298,7 @@ namespace OMWServer
         mLuaManager->initPostLoad();
 
         Log(Debug::Info) << "startup: world ready";
+        static_cast<ServerSoundManager&>(*mSoundManager).skipNameQuestions(mWorld->getStore());
         mFrameStats = std::make_unique<NoFrameStats>();
         mLuaWorker = std::make_unique<MWLua::Worker>(*mLuaManager);
     }

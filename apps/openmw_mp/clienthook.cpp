@@ -1092,8 +1092,9 @@ namespace OMWMp
             mPendingCorrection -= step;
         }
 
-        // Menus pause through Lua pause tags; lift them so the shared world keeps running
+        // Menus pause through Lua pause tags, message boxes and the console directly; the shared world keeps running
         MWWorld::DateTimeManager& time = *MWBase::Environment::get().getWorld()->getTimeManager();
+        time.setPausedOnlyWithoutGame(true);
         while (!time.getPausedTags().empty())
             time.unpause(*time.getPausedTags().begin());
 
@@ -1650,9 +1651,15 @@ namespace OMWMp
         MWBase::World& world = *MWBase::Environment::get().getWorld();
         if (looks.mPlayerId == mWelcome.mPlayerId)
         {
-            // Its own, as the server built it (character creation's menus already showed it here)
+            // Its own, as the server built it (character creation's menus already showed it here), with the name
+            // it logged in with (the review menu and papers read it)
             const MWWorld::Ptr player = world.getPlayerPtr();
             ESM::NPC record = *player.get<ESM::NPC>()->mBase;
+            if (!mName.empty() && record.mName != mName)
+            {
+                record.mName = mName;
+                world.getStore().insert(record);
+            }
             const ESM::RefId race = ESM::RefId::deserializeText(looks.mRace);
             const ESM::RefId head = ESM::RefId::deserializeText(looks.mHead);
             const ESM::RefId hair = ESM::RefId::deserializeText(looks.mHair);

@@ -91,6 +91,8 @@ namespace OMWServer
         // Actors swapped in by a scope or a swap now; one swap at a time each
         std::set<ESM::RefNum> sSwappedActors;
 
+        std::function<std::optional<bool>(const ESM::RefNum&)> sBaseline;
+
         // A crime this character has paid for no longer weighs with its witness (Actors::update's reset)
         void freshen(const MWWorld::Ptr& actor, Story::Acquaintance& values)
         {
@@ -570,6 +572,7 @@ namespace OMWServer
             if (copy != object)
             {
                 MWBase::Environment::get().getWorld()->enable(copy);
+                mStory.phase()[copy.getCellRef().getRefNum()] = true;
                 return true;
             }
         }
@@ -605,6 +608,11 @@ namespace OMWServer
         return true;
     }
 
+    void Story::setBaseline(std::function<std::optional<bool>(const ESM::RefNum&)> baseline)
+    {
+        sBaseline = std::move(baseline);
+    }
+
     MWWorld::Ptr StoryScope::Phase::own(const MWWorld::Ptr& object)
     {
         // Content objects only, never a player; what a story placed is its own already
@@ -627,10 +635,17 @@ namespace OMWServer
             world.disable(object);
         const MWWorld::Ptr copy = world.placeObject(object, object.getCell(), object.getRefData().getPosition());
         if (inScene)
-        {
-            world.enable(copy);
             world.enable(object);
-        }
+        // Seen as this character sees the original, which another's copy may have taken out of the world
+        bool seen = object.getRefData().isEnabled();
+        if (const auto phased = mStory.phase().find(original); phased != mStory.phase().end())
+            seen = phased->second;
+        else if (const std::optional<bool> baseline = sBaseline ? sBaseline(original) : std::nullopt)
+            seen = *baseline;
+        if (seen)
+            world.enable(copy);
+        else
+            world.disable(copy);
         // placeObject briefly registered the copy under the original's number
         MWWorld::WorldModel& worldModel = *MWBase::Environment::get().getWorldModel();
         worldModel.registerPtr(object);
@@ -649,7 +664,7 @@ namespace OMWServer
         const ESM::RefNum copyRefNum = copy.getCellRef().getRefNum();
         mStory.copies()[original] = copyRefNum;
         mStory.phase()[original] = false;
-        mStory.phase()[copyRefNum] = true;
+        mStory.phase()[copyRefNum] = seen;
         Log(Debug::Info) << "Story: its own " << object.getCellRef().getRefId() << " (" << copyRefNum.mIndex << ":"
                          << copyRefNum.mContentFile << ") at z " << copy.getRefData().getPosition().pos[2];
         return copy;
@@ -780,7 +795,7 @@ namespace OMWServer
             const ESM::RefNum refNum{ index, lastGenerated.mContentFile };
             const MWWorld::Ptr object = worldModel.getPtr(refNum);
             if (!object.isEmpty() && object.isInCell() && !object.mRef->isDeleted())
-                mStory.phase()[refNum] = object.getRefData().isEnabled();
+                mStory.phase().try_emplace(refNum, object.getRefData().isEnabled()); // a copy's is set already
         }
         // The story keeps how actors stand with it; the world's go back
         swapOut(mStory, mActors);

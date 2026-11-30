@@ -2,6 +2,7 @@
 #define OPENMW_SERVER_STORY_H
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -49,6 +50,9 @@ namespace OMWServer
 
         /// Until Sellus Gravius gives the duty to see Caius Cosades (CharGenState -1)
         bool inChargen() const;
+
+        /// How the world had an object before any story changed it (others' phases may have it hidden now)
+        static void setBaseline(std::function<std::optional<bool>(const ESM::RefNum&)> baseline);
         /// What it chose in character creation's menus; the birthsign is kept
         struct Chargen
         {
