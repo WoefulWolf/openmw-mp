@@ -38,7 +38,7 @@ if (OPENMW_DEPLOY_RUNTIME_DEPENDENCIES)
 endif ()
 
 # Apps and tools
-option(BUILD_OPENMW             "Build OpenMW" ON)
+option(BUILD_OPENMW             "Build OpenMW (openmw-mp plays single-player too)" OFF)
 option(BUILD_LAUNCHER           "Build Launcher" ON)
 option(BUILD_WIZARD             "Build Installation Wizard" ON)
 option(BUILD_MWINIIMPORTER      "Build MWiniImporter" ON)
@@ -55,7 +55,8 @@ option(BUILD_NAVMESHTOOL        "Build navmesh tool" ON)
 option(BUILD_BULLETOBJECTTOOL   "Build Bullet object tool" ON)
 option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
 option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
-option(BUILD_OPENMW_SERVER      "Build the multiplayer server (headless OpenMW world)" OFF)
+option(BUILD_OPENMW_SERVER      "Build the multiplayer server (headless OpenMW world)" ON)
+option(BUILD_OPENMW_MP          "Build the multiplayer client, openmw-mp" ON)
 option(PRECOMPILE_HEADERS_WITH_MSVC "Precompile most common used headers with MSVC (alternative to ccache)" ON)
 
 set(OpenGL_GL_PREFERENCE LEGACY)  # Use LEGACY as we use GL2; GLNVD is for GL3 and up.
@@ -747,12 +748,12 @@ endif()
 # Components
 add_subdirectory (components)
 
-if (BUILD_OPENMW_SERVER)
+if (BUILD_OPENMW_SERVER OR BUILD_OPENMW_MP)
     add_subdirectory (components/multiplayer)
 endif()
 
 # Apps and tools
-if (BUILD_OPENMW OR BUILD_OPENMW_TESTS OR BUILD_OPENMW_SERVER)
+if (BUILD_OPENMW OR BUILD_OPENMW_TESTS OR BUILD_OPENMW_SERVER OR BUILD_OPENMW_MP)
     add_subdirectory( apps/openmw )
 endif()
 
@@ -760,7 +761,7 @@ if (BUILD_OPENMW_SERVER)
     add_subdirectory( apps/openmw_server )
 endif()
 
-if (BUILD_OPENMW_SERVER)
+if (BUILD_OPENMW_MP)
     add_subdirectory( apps/openmw_mp )
 endif()
 
