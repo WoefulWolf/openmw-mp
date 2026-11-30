@@ -1,0 +1,19 @@
+name: Multiplayer Build
+
+on:
+  push:
+    branches:
+      - multiplayer
+  pull_request:
+    branches:
+      - multiplayer
+  workflow_dispatch:
+
+# A newer push replaces a build still running for the same branch
+concurrency:
+  group: multiplayer-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Windows:
+    uses: ./.github/workflows/multiplayer-windows.yml

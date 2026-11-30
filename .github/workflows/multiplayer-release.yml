@@ -1,0 +1,64 @@
+name: Multiplayer Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 0.1.0 (tagged mp-v0.1.0)
+        required: true
+        type: string
+      prerelease:
+        description: Mark it as a pre-release
+        default: true
+        type: boolean
+
+concurrency:
+  group: multiplayer-release
+  cancel-in-progress: false
+
+jobs:
+  Check:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check the version and tag
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Version must look like 0.1.0 or 0.1.0-beta.1, got '$VERSION'"
+          exit 1
+        fi
+        if gh api "repos/${{ github.repository }}/git/ref/tags/mp-v$VERSION" > /dev/null 2>&1; then
+          echo "::error::Tag mp-v$VERSION already exists"
+          exit 1
+        fi
+
+  Windows:
+    needs: Check
+    uses: ./.github/workflows/multiplayer-windows.yml
+    with:
+      version: ${{ inputs.version }}
+
+  Publish:
+    needs: Windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: openmw-multiplayer-windows
+        path: packages
+
+    - name: Publish the release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        gh release create "mp-v$VERSION" packages/* \
+          --repo "${{ github.repository }}" \
+          --target "${{ github.sha }}" \
+          --title "OpenMW Multiplayer $VERSION" \
+          --generate-notes \
+          ${{ inputs.prerelease && '--prerelease' || '' }}
