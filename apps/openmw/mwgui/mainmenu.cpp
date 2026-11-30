@@ -1,5 +1,7 @@
 #include "mainmenu.hpp"
 
+#include <algorithm>
+
 #include <MyGUI_Gui.h>
 #include <MyGUI_InputManager.h>
 #include <MyGUI_RenderManager.h>
@@ -26,6 +28,18 @@
 
 namespace MWGui
 {
+    namespace
+    {
+        MainMenu::ButtonsHook sButtonsHook;
+        MainMenu::ClickHook sClickHook;
+    }
+
+    void MainMenu::setHooks(ButtonsHook buttons, ClickHook click)
+    {
+        sButtonsHook = std::move(buttons);
+        sClickHook = std::move(click);
+    }
+
     void MenuVideo::run()
     {
         Misc::FrameRateLimiter frameRateLimiter
@@ -170,6 +184,8 @@ namespace MWGui
 
         const std::string& name = *sender->getUserData<std::string>();
         winMgr->playSound(ESM::RefId::stringRefId("Menu Click"));
+        if (sClickHook && sClickHook(name))
+            return;
         if (name == "return")
             winMgr->removeGuiMode(GM_MainMenu);
         else if (name == "credits")
@@ -333,8 +349,30 @@ namespace MWGui
 
         buttons.emplace_back("exitgame");
 
+        if (sButtonsHook)
+            sButtonsHook(buttons);
+
+        // Keyboard navigation follows creation order: a hook's button goes before the stock one it is shown above
+        std::vector<std::string> ids{ "return", "newgame", "savegame", "loadgame", "options", "credits", "exitgame" };
+        const auto known = [&](const std::string& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+        for (auto it = buttons.begin(); it != buttons.end(); ++it)
+        {
+            if (known(*it))
+                continue;
+            const auto next = std::find_if(it + 1, buttons.end(), known);
+            ids.insert(next == buttons.end() ? ids.end() : std::find(ids.begin(), ids.end(), *next), *it);
+        }
+        // One added later is out of order: create them all again
+        if (!mButtons.empty()
+            && std::any_of(ids.begin(), ids.end(), [&](const std::string& id) { return !mButtons.contains(id); }))
+        {
+            for (const auto& [id, button] : mButtons)
+                MyGUI::Gui::getInstance().destroyWidget(button);
+            mButtons.clear();
+        }
+
         // Create new buttons if needed
-        for (std::string_view id : { "return", "newgame", "savegame", "loadgame", "options", "credits", "exitgame" })
+        for (std::string_view id : ids)
         {
             if (mButtons.find(id) == mButtons.end())
             {

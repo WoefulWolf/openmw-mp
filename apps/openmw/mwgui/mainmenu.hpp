@@ -1,9 +1,11 @@
 #ifndef OPENMW_GAME_MWGUI_MAINMENU_H
 #define OPENMW_GAME_MWGUI_MAINMENU_H
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #include "savegamedialog.hpp"
 #include "windowbase.hpp"
@@ -57,6 +59,11 @@ namespace MWGui
         void onFrame(float) override;
 
         bool exit() override;
+
+        /// Multiplayer: picks the buttons (each drawn from textures/menu_<id>.dds) and takes their clicks first
+        using ButtonsHook = std::function<void(std::vector<std::string>& buttons)>;
+        using ClickHook = std::function<bool(const std::string& button)>;
+        static void setHooks(ButtonsHook buttons, ClickHook click);
 
     private:
         const VFS::Manager* mVFS;

@@ -60,10 +60,16 @@ namespace Multiplayer::Net
 
             ~GnsEndpoint() override
             {
-                for (HSteamNetConnection connection : mConnections)
+                // Connections still being made too
+                for (auto it = sOwners.begin(); it != sOwners.end();)
                 {
-                    mSockets->CloseConnection(connection, 0, "shutdown", false);
-                    sOwners.erase(connection);
+                    if (it->second != this)
+                    {
+                        ++it;
+                        continue;
+                    }
+                    mSockets->CloseConnection(it->first, 0, "shutdown", false);
+                    it = sOwners.erase(it);
                 }
                 if (mListenSocket != k_HSteamListenSocket_Invalid)
                 {

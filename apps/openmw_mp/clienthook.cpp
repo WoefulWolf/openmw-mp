@@ -1,4 +1,5 @@
 #include "clienthook.hpp"
+#include "joinwindow.hpp"
 #include "remotedialogue.hpp"
 #include "../openmw/mwclass/creaturelevlist.hpp"
 #include "../openmw/mwclass/door.hpp"
@@ -20,6 +21,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include <chrono>
+#include <fstream>
 
 #include <osg/Timer>
 #include <cmath>
@@ -39,6 +41,9 @@
 #include <components/misc/strings/algorithm.hpp>
 #include <components/multiplayer/protocol/codec.hpp>
 #include <components/settings/values.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/vfs/manager.hpp>
+#include <components/vfs/pathutil.hpp>
 
 #include "../openmw/mwbase/environment.hpp"
 #include "../openmw/mwbase/inputmanager.hpp"
@@ -49,6 +54,7 @@
 #include "../openmw/mwbase/windowmanager.hpp"
 #include "../openmw/mwbase/world.hpp"
 #include "../openmw/mwgui/levelupdialog.hpp"
+#include "../openmw/mwgui/mainmenu.hpp"
 #include "../openmw/mwgui/mode.hpp"
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwgui/pickpocketitemmodel.hpp"
@@ -233,6 +239,15 @@ namespace OMWMp
             return result;
         }
 
+        std::string accountText(const Protocol::AccountInfo& info, const std::string& account)
+        {
+            std::string characters;
+            for (const std::string& character : info.mCharacters)
+                characters += (characters.empty() ? "" : ", ") + character;
+            return (info.mNotice.empty() ? "" : info.mNotice + ". ") + "Characters of " + account + ": "
+                + (characters.empty() ? "none" : characters);
+        }
+
         MWWorld::CellStore* activeExteriorCellAt(const osg::Vec3f& position)
         {
             const ESM::ExteriorCellLocation location
@@ -243,17 +258,51 @@ namespace OMWMp
 
     }
 
-    ClientHook::ClientHook(std::string address, Login login, std::vector<std::string> contentFiles)
+    ClientHook::ClientHook(std::string address, Login login, std::vector<std::string> contentFiles,
+        std::filesystem::path userConfig)
         : mAddress(std::move(address))
+        , mFromMenu(mAddress.empty())
+        , mUserConfig(std::move(userConfig))
         , mName(login.mCharacter)
         , mLogin(std::move(login))
         , mContentFiles(std::move(contentFiles))
     {
         MWWorld::Class::setToolTipExtra([this](const MWWorld::ConstPtr& object) { return respawnLine(object); });
+        // No single-player games while joined; Multiplayer before a game starts
+        MWGui::MainMenu::setHooks(
+            [this](std::vector<std::string>& buttons) {
+                if (mWelcomed)
+                {
+                    std::erase_if(buttons, [](const std::string& id) {
+                        return id == "newgame" || id == "savegame" || id == "loadgame";
+                    });
+                    return;
+                }
+                if (!mFromMenu
+                    || MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame)
+                    return;
+                if (!MWBase::Environment::get().getResourceSystem()->getVFS()->exists(
+                        VFS::Path::NormalizedView("textures/menu_multiplayer.dds")))
+                {
+                    Log(Debug::Error) << "Multiplayer: textures/menu_multiplayer.dds is missing; no Multiplayer button";
+                    return;
+                }
+                buttons.insert(std::find(buttons.begin(), buttons.end(), "options"), "multiplayer");
+            },
+            [this](const std::string& button) {
+                if (button != "multiplayer")
+                    return false;
+                openJoinWindow();
+                return true;
+            });
     }
 
     ClientHook::~ClientHook()
     {
+        MWGui::MainMenu::setHooks({}, {});
+        if (mJoinWindow && mJoinWindow->isVisible())
+            mJoinWindow->setVisible(false);
+        mJoinWindow.reset();
         if (mWelcomed && mEndpoint && !mDisconnected
             && MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame)
         {
@@ -331,30 +380,179 @@ namespace OMWMp
 
     bool ClientHook::startGame()
     {
-        std::string error;
-        mEndpoint = Net::Endpoint::connect(mAddress, error);
-        if (!mEndpoint)
-            throw std::runtime_error("Could not connect to " + mAddress + ": " + error);
-        Log(Debug::Info) << "Multiplayer: connecting to " << mAddress << " as " << mName;
-
-        auto deadline = std::chrono::steady_clock::now() + joinTimeout;
-        std::size_t mapSeen = 0;
+        // From the menu, the join window connects
+        if (mFromMenu)
+            return false;
+        beginJoin();
         while (!mWelcomed)
         {
             // The stored map comes first; the wait restarts with each piece
-            if (mMapIn.size() != mapSeen)
+            if (mMapIn.size() != mJoinMapSeen)
             {
-                mapSeen = mMapIn.size();
-                deadline = std::chrono::steady_clock::now() + joinTimeout;
+                mJoinMapSeen = mMapIn.size();
+                mJoinDeadline = std::chrono::steady_clock::now() + joinTimeout;
             }
-            if (std::chrono::steady_clock::now() > deadline)
+            if (std::chrono::steady_clock::now() > mJoinDeadline)
                 throw std::runtime_error("The server at " + mAddress + " did not answer");
             poll();
+            if (mRejected)
+                throw std::runtime_error("The server refused to let you join: " + *mRejected);
+            // Only listing or deleting characters
+            if (mAccountInfo && (mName.empty() || !mLogin.mDeleteCharacter.empty()))
+                throw std::runtime_error(accountText(*mAccountInfo, mLogin.mAccount));
             if (mDisconnected)
                 throw std::runtime_error("Disconnected from " + mAddress + " while joining");
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        enterGame();
+        return true;
+    }
 
+    void ClientHook::beginJoin()
+    {
+        mEndpoint.reset();
+        mConnection = 0;
+        mDisconnected = false;
+        mDisconnectReason.clear();
+        mWelcomed = false;
+        mRejected.reset();
+        mAccountInfo.reset();
+        mMapIn.clear();
+        mEarlyMessages.clear();
+        mJoinClock.reset();
+        std::string error;
+        mEndpoint = Net::Endpoint::connect(mAddress, error);
+        if (!mEndpoint)
+            throw std::runtime_error("Could not connect to " + mAddress + ": " + error);
+        Log(Debug::Info) << "Multiplayer: connecting to " << mAddress << " as "
+                         << (mName.empty() ? "account " + mLogin.mAccount : mName);
+        mJoinDeadline = std::chrono::steady_clock::now() + joinTimeout;
+        mJoinMapSeen = 0;
+    }
+
+    void ClientHook::openJoinWindow()
+    {
+        if (!mJoinWindow)
+        {
+            // The last server and account joined
+            std::string server = "127.0.0.1:" + std::to_string(Net::defaultPort);
+            std::string account = mLogin.mAccount;
+            std::ifstream remembered(mUserConfig / "multiplayer.cfg");
+            for (std::string line; std::getline(remembered, line);)
+            {
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                if (line.starts_with("server="))
+                    server = line.substr(7);
+                else if (line.starts_with("account=") && account.empty())
+                    account = line.substr(8);
+            }
+            JoinWindow::Callbacks callbacks;
+            const auto start = [this](const std::string& busy) {
+                try
+                {
+                    beginJoin();
+                    mJoining = true;
+                    mJoinWindow->setBusy(busy);
+                }
+                catch (const std::exception& e)
+                {
+                    endJoin();
+                    if (mLogin.mCharacter.empty())
+                        mJoinWindow->showLogin(e.what());
+                    else
+                        mJoinWindow->showCharacters(mLogin.mAccount, mListed, e.what());
+                }
+            };
+            callbacks.mConnect = [this, start](const std::string& server, const std::string& account,
+                                     const std::string& password) {
+                mAddress = server;
+                mLogin = Login{ account, password, {}, {} };
+                mName.clear();
+                start("Connecting to " + server + "...");
+            };
+            callbacks.mPlay = [this, start](const std::string& character) {
+                mLogin.mCharacter = character;
+                mLogin.mDeleteCharacter.clear();
+                mName = character;
+                start("Joining as " + character + "...");
+            };
+            callbacks.mDelete = [this, start](const std::string& character) {
+                mLogin.mCharacter = character;
+                mLogin.mDeleteCharacter = character;
+                mName = character;
+                start("Deleting " + character + "...");
+            };
+            callbacks.mCancel = [this] { endJoin(); };
+            mJoinWindow = std::make_unique<JoinWindow>(std::move(callbacks), server, account);
+        }
+        else
+            mJoinWindow->showLogin({});
+        mJoinWindow->setVisible(true);
+    }
+
+    void ClientHook::endJoin()
+    {
+        mJoining = false;
+        mEndpoint.reset();
+        mConnection = 0;
+    }
+
+    void ClientHook::updateJoin()
+    {
+        poll();
+        const bool playing = !mName.empty() && mLogin.mDeleteCharacter.empty();
+        const auto fail = [&](const std::string& reason) {
+            endJoin();
+            Log(Debug::Warning) << "Multiplayer: " << reason;
+            if (mLogin.mCharacter.empty())
+                mJoinWindow->showLogin(reason);
+            else
+                mJoinWindow->showCharacters(mLogin.mAccount, mListed, reason);
+        };
+        if (mRejected)
+            return fail(*mRejected);
+        if (mAccountInfo && !playing)
+        {
+            mListed = mAccountInfo->mCharacters;
+            const std::string notice = mAccountInfo->mNotice.empty() ? std::string() : mAccountInfo->mNotice + ".";
+            endJoin();
+            rememberLogin();
+            mLogin.mCharacter.clear();
+            mLogin.mDeleteCharacter.clear();
+            mName.clear();
+            mJoinWindow->showCharacters(mLogin.mAccount, mListed, notice);
+            return;
+        }
+        if (mWelcomed)
+        {
+            mJoining = false;
+            rememberLogin();
+            mJoinWindow->setVisible(false);
+            MWBase::Environment::get().getWindowManager()->removeGuiMode(MWGui::GM_MainMenu);
+            enterGame();
+            return;
+        }
+        if (mDisconnected)
+            return fail(mConnection == 0 ? "Could not reach " + mAddress + ": " + mDisconnectReason
+                                         : "The server closed the connection: " + mDisconnectReason);
+        if (mMapIn.size() != mJoinMapSeen)
+        {
+            mJoinMapSeen = mMapIn.size();
+            mJoinDeadline = std::chrono::steady_clock::now() + joinTimeout;
+        }
+        if (std::chrono::steady_clock::now() > mJoinDeadline)
+            return fail("The server at " + mAddress + " did not answer");
+    }
+
+    void ClientHook::rememberLogin() const
+    {
+        std::ofstream file(mUserConfig / "multiplayer.cfg");
+        file << "server=" << mAddress << "\naccount=" << mLogin.mAccount << "\n";
+    }
+
+    void ClientHook::enterGame()
+    {
         // The server spawns levelled creatures; never roll them here, even in the first cells
         MWClass::CreatureLevList::setSpawning(false);
 
@@ -596,7 +794,6 @@ namespace OMWMp
             handle(std::move(message));
         mEarlyMessages.clear();
         Log(Debug::Info) << "Multiplayer: joined as player " << mWelcome.mPlayerId;
-        return true;
     }
 
     void ClientHook::poll()
@@ -622,6 +819,7 @@ namespace OMWMp
                 }
                 case Net::Event::Type::Disconnected:
                     mDisconnected = true;
+                    mDisconnectReason = event.mReason;
                     Log(Debug::Error) << "Multiplayer: disconnected: " << event.mReason;
                     if (mWelcomed)
                         MWBase::Environment::get().getWindowManager()->messageBox(
@@ -640,18 +838,15 @@ namespace OMWMp
                         break;
                     }
                     if (const auto* reject = std::get_if<Protocol::Reject>(&message))
-                        throw std::runtime_error("The server refused to let you join: " + reject->mReason);
+                    {
+                        Log(Debug::Error) << "Multiplayer: refused: " << reject->mReason;
+                        mRejected = reject->mReason;
+                        continue;
+                    }
                     if (const auto* account = std::get_if<Protocol::AccountInfo>(&message))
                     {
-                        std::string characters;
-                        for (const std::string& character : account->mCharacters)
-                            characters += (characters.empty() ? "" : ", ") + character;
-                        const std::string text = (account->mNotice.empty() ? "" : account->mNotice + ". ")
-                            + "Characters of " + mLogin.mAccount + ": " + (characters.empty() ? "none" : characters);
-                        Log(Debug::Info) << "Multiplayer: " << text;
-                        // Only listing or deleting characters
-                        if (mName.empty() || !mLogin.mDeleteCharacter.empty())
-                            throw std::runtime_error(text);
+                        Log(Debug::Info) << "Multiplayer: " << accountText(*account, mLogin.mAccount);
+                        mAccountInfo = *account;
                         continue;
                     }
                     if (const auto* welcome = std::get_if<Protocol::Welcome>(&message))
@@ -1046,6 +1241,8 @@ namespace OMWMp
 
     void ClientHook::beforeSimulation(float dt)
     {
+        if (mJoining && mJoinWindow)
+            updateJoin();
         if (!mWelcomed || mDisconnected)
             return;
         // The server's scripts wait while character creation's menus are open

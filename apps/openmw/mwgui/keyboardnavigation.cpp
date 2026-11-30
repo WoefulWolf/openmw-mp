@@ -243,8 +243,9 @@ namespace MWGui
             index = std::clamp<std::ptrdiff_t>(index, 0, keyFocusList.size() - 1);
 
         MyGUI::Widget* next = keyFocusList[index];
-        int vertdiff = next->getTop() - focus->getTop();
-        int horizdiff = next->getLeft() - focus->getLeft();
+        // Centres, so buttons of different sizes in a column stay above one another
+        int vertdiff = (next->getTop() + next->getHeight() / 2) - (focus->getTop() + focus->getHeight() / 2);
+        int horizdiff = (next->getLeft() + next->getWidth() / 2) - (focus->getLeft() + focus->getWidth() / 2);
         bool isVertical = std::abs(vertdiff) > std::abs(horizdiff);
         if (direction == D_Right && (horizdiff <= 0 || isVertical))
             return false;

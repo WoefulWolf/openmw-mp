@@ -3,6 +3,7 @@
 
 #include <array>
 #include <deque>
+#include <filesystem>
 #include <cstdint>
 #include <chrono>
 #include <map>
@@ -30,6 +31,7 @@ namespace MWWorld
 
 namespace OMWMp
 {
+    class JoinWindow;
     class RemoteDialogueManager;
 
     /// Runs the engine as a client. Own movement is predicted with engine physics and
@@ -45,7 +47,9 @@ namespace OMWMp
             std::string mDeleteCharacter; // must repeat mCharacter
         };
 
-        ClientHook(std::string address, Login login, std::vector<std::string> contentFiles);
+        /// Without an address the main menu's Multiplayer button joins; userConfig keeps the last server
+        ClientHook(std::string address, Login login, std::vector<std::string> contentFiles,
+            std::filesystem::path userConfig);
         ~ClientHook() override;
 
         bool startGame() override;
@@ -68,6 +72,12 @@ namespace OMWMp
         };
 
         void poll();
+        void enterGame(); // once welcomed
+        void openJoinWindow();
+        void beginJoin(); // connects with mAddress and mLogin
+        void updateJoin(); // the join window's connection, each frame
+        void endJoin(); // drops its connection
+        void rememberLogin() const;
         void handle(Multiplayer::Protocol::ServerMessage&& message);
         void ingestSnapshot(const Multiplayer::Protocol::Snapshot& snapshot);
         void correctSelf(const Multiplayer::Protocol::Snapshot& snapshot);
@@ -162,6 +172,16 @@ namespace OMWMp
         double now() const;
 
         std::string mAddress;
+        const bool mFromMenu; // joins from the main menu, not --connect
+        std::filesystem::path mUserConfig;
+        std::unique_ptr<JoinWindow> mJoinWindow;
+        bool mJoining = false; // the join window's connection is open
+        std::chrono::steady_clock::time_point mJoinDeadline;
+        std::size_t mJoinMapSeen = 0;
+        std::optional<std::string> mRejected; // the server's reason
+        std::optional<Multiplayer::Protocol::AccountInfo> mAccountInfo;
+        std::string mDisconnectReason;
+        std::vector<std::string> mListed; // the account's characters, as last listed
         std::string mName;
         Login mLogin;
         std::unique_ptr<RemoteDialogueManager> mDialogue;

@@ -50,7 +50,7 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
     bpo::options_description desc = OpenMW::makeOptionsDescription();
     bpo::options_description multiplayer("Multiplayer");
     multiplayer.add_options()("connect", bpo::value<std::string>()->default_value(""),
-        "join the multiplayer server at HOST:PORT")(
+        "join the multiplayer server at HOST:PORT at once (without it, the main menu's Multiplayer button joins)")(
         "account", bpo::value<std::string>()->default_value(""),
         "your account on the server (registered the first time you log in; default: the character's name)")(
         "password", bpo::value<std::string>()->default_value(""), "your account's password")(
@@ -102,6 +102,10 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
                                                              // build on MSVC 14.26 due to implementation bugs.
     if (!local.empty())
         dataDirs.push_back(std::move(local));
+
+    // The client's own menus and textures, under everything else
+    dataDirs.insert(dataDirs.begin(),
+        std::filesystem::path(variables["resources"].as<Files::MaybeQuotedPath>()) / "vfs-mp");
 
     cfgMgr.filterOutNonExistingPaths(dataDirs);
 
@@ -176,12 +180,8 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
     engine.enableFontExport(variables["export-fonts"].as<bool>());
     engine.setRandomSeed(variables["random-seed"].as<unsigned int>());
 
+    // Without --connect the main menu has a Multiplayer button
     const std::string server = variables["connect"].as<std::string>();
-    if (server.empty())
-    {
-        Log(Debug::Error) << "openmw-mp needs --connect HOST:PORT (use openmw to play alone)";
-        return false;
-    }
     OMWMp::ClientHook::Login login;
     login.mCharacter = variables["name"].as<std::string>();
     login.mAccount = variables["account"].as<std::string>();
@@ -189,13 +189,17 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
         login.mAccount = login.mCharacter;
     login.mPassword = variables["password"].as<std::string>();
     login.mDeleteCharacter = variables["delete-character"].as<std::string>();
-    if (login.mAccount.empty() || login.mPassword.empty())
+    if (!server.empty())
     {
-        Log(Debug::Error) << "openmw-mp needs --account (or --name) and --password";
-        return false;
+        if (login.mAccount.empty() || login.mPassword.empty())
+        {
+            Log(Debug::Error) << "openmw-mp --connect needs --account (or --name) and --password";
+            return false;
+        }
+        engine.setSkipMenu(true, false);
     }
-    engine.setSkipMenu(true, false);
-    engine.setFrameHook(std::make_unique<OMWMp::ClientHook>(server, std::move(login), std::move(loadOrder)));
+    engine.setFrameHook(std::make_unique<OMWMp::ClientHook>(
+        server, std::move(login), std::move(loadOrder), cfgMgr.getUserConfigPath()));
 
     return true;
 }

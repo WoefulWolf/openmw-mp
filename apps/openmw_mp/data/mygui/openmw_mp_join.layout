@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MyGUI type="Layout">
+    <Widget type="Window" skin="MW_Dialog" layer="Modal" position="0 0 420 300" align="Center" name="_Main">
+
+        <!-- Server and account -->
+        <Widget type="Widget" skin="" position="0 0 404 288" align="Stretch" name="LoginPanel">
+            <Widget type="TextBox" skin="NormalText" position="8 8 88 23" align="Left Top">
+                <Property key="Caption" value="Server:"/>
+                <Property key="TextAlign" value="Left VCenter"/>
+            </Widget>
+            <Widget type="EditBox" skin="MW_TextEdit" position="104 8 292 23" name="ServerEdit" align="HStretch Top"/>
+
+            <Widget type="TextBox" skin="NormalText" position="8 38 88 23" align="Left Top">
+                <Property key="Caption" value="Account:"/>
+                <Property key="TextAlign" value="Left VCenter"/>
+            </Widget>
+            <Widget type="EditBox" skin="MW_TextEdit" position="104 38 292 23" name="AccountEdit" align="HStretch Top"/>
+
+            <Widget type="TextBox" skin="NormalText" position="8 68 88 23" align="Left Top">
+                <Property key="Caption" value="Password:"/>
+                <Property key="TextAlign" value="Left VCenter"/>
+            </Widget>
+            <Widget type="EditBox" skin="MW_TextEdit" position="104 68 292 23" name="PasswordEdit" align="HStretch Top">
+                <Property key="Password" value="true"/>
+            </Widget>
+
+            <Widget type="EditBox" skin="SandText" position="8 104 388 140" name="LoginStatus" align="Stretch">
+                <Property key="Static" value="true"/>
+                <Property key="MultiLine" value="true"/>
+                <Property key="WordWrap" value="true"/>
+                <Property key="NeedKey" value="false"/>
+            </Widget>
+
+            <Widget type="HBox" position="0 250 396 28" align="HStretch Bottom">
+                <Widget type="Spacer"/>
+                <Widget type="AutoSizedButton" skin="MW_Button" name="CancelButton">
+                    <Property key="Caption" value="#{Interface:Cancel}"/>
+                </Widget>
+                <Widget type="AutoSizedButton" skin="MW_Button" name="ConnectButton">
+                    <Property key="Caption" value="Connect"/>
+                </Widget>
+            </Widget>
+        </Widget>
+
+        <!-- The account's characters -->
+        <Widget type="Widget" skin="" position="0 0 404 288" align="Stretch" name="CharacterPanel">
+            <Widget type="TextBox" skin="HeaderText" position="8 8 388 18" name="CharactersTitle" align="HStretch Top">
+                <Property key="TextAlign" value="Left Top"/>
+            </Widget>
+            <Widget type="ListBox" skin="MW_List" position="8 30 388 128" name="CharacterList" align="Stretch"/>
+
+            <Widget type="TextBox" skin="NormalText" position="8 166 88 23" align="Left Bottom">
+                <Property key="Caption" value="New:"/>
+                <Property key="TextAlign" value="Left VCenter"/>
+            </Widget>
+            <Widget type="EditBox" skin="MW_TextEdit" position="104 166 292 23" name="NameEdit" align="HStretch Bottom"/>
+
+            <Widget type="EditBox" skin="SandText" position="8 196 388 48" name="CharacterStatus" align="HStretch Bottom">
+                <Property key="Static" value="true"/>
+                <Property key="MultiLine" value="true"/>
+                <Property key="WordWrap" value="true"/>
+                <Property key="NeedKey" value="false"/>
+            </Widget>
+
+            <Widget type="HBox" position="0 250 396 28" align="HStretch Bottom">
+                <Widget type="AutoSizedButton" skin="MW_Button" name="DeleteButton">
+                    <Property key="Caption" value="Delete"/>
+                </Widget>
+                <Widget type="Spacer"/>
+                <Widget type="AutoSizedButton" skin="MW_Button" name="BackButton">
+                    <Property key="Caption" value="#{sBack}"/>
+                </Widget>
+                <Widget type="AutoSizedButton" skin="MW_Button" name="PlayButton">
+                    <Property key="Caption" value="Play"/>
+                </Widget>
+            </Widget>
+        </Widget>
+
+    </Widget>
+</MyGUI>
