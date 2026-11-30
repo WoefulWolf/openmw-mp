@@ -1211,7 +1211,7 @@ namespace MWMechanics
         }
     }
 
-    bool MechanicsManager::commitCrime(const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type,
+    bool MechanicsManager::commitCrime(const MWWorld::Ptr& player, const MWWorld::Ptr& victimFound, OffenseType type,
         const ESM::RefId& factionId, int arg, bool victimAware)
     {
         // NOTE: victim may be empty
@@ -1220,6 +1220,21 @@ namespace MWMechanics
         const RemotePlayerScope offender(player);
         if (player != getPlayer())
             return false;
+
+        // Multiplayer: an owner found by its id may be another character's own copy; the offender's is the victim
+        MWWorld::Ptr victim = victimFound;
+        if (!victim.isEmpty() && areApart(player, victim))
+        {
+            std::vector<MWWorld::Ptr> near;
+            mActors.getObjectsInRange(player.getRefData().getPosition().asVec3(),
+                MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat(),
+                near);
+            const ESM::RefId id = victim.getCellRef().getRefId();
+            victim = MWWorld::Ptr();
+            for (const MWWorld::Ptr& actor : near)
+                if (actor.getCellRef().getRefId() == id && !areApart(player, actor))
+                    victim = actor;
+        }
 
         if (type == OT_Assault)
             victimAware = true;
@@ -1245,7 +1260,7 @@ namespace MWMechanics
         bool crimeSeen = false;
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
-            if (!canReportCrime(neighbor, victim, playerFollowers))
+            if (!canReportCrime(neighbor, victim, playerFollowers) || areApart(player, neighbor))
                 continue;
 
             if ((neighbor == victim && victimAware)
@@ -1396,7 +1411,7 @@ namespace MWMechanics
         // Tell everyone (including the original reporter) in alarm range
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, playerFollowers))
+            if (!canReportCrime(actor, victim, playerFollowers) || areApart(player, actor))
                 continue;
 
             // Will the witness report the crime?
@@ -1411,7 +1426,7 @@ namespace MWMechanics
 
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, playerFollowers))
+            if (!canReportCrime(actor, victim, playerFollowers) || areApart(player, actor))
                 continue;
 
             NpcStats& observerStats = actor.getClass().getNpcStats(actor);
