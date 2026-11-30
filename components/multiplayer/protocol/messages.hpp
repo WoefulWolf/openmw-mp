@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 50;
+    constexpr std::uint16_t protocolVersion = 51;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -42,6 +42,7 @@ namespace Multiplayer::Protocol
     constexpr std::size_t maxSnapshotDoors = 512;
     constexpr std::size_t maxCellIdLength = 256;
     constexpr std::size_t maxInventoryItems = 1024;
+    constexpr std::size_t maxRegions = 1024; // weather regions (Tamriel Rebuilt adds many)
     constexpr std::size_t maxCharacterStats = 128; // Each for attributes and skills
     constexpr std::size_t maxEquipmentSlots = 32;
     constexpr std::size_t maxPathLength = 260;
@@ -576,6 +577,23 @@ namespace Multiplayer::Protocol
         std::vector<std::vector<std::byte>> mRecords;
     };
 
+    /// The world's date and time and each region's weather: before Welcome, every few seconds and when weather changes
+    struct WorldClock
+    {
+        std::int32_t mYear = 0;
+        std::int32_t mMonth = 0;
+        std::int32_t mDay = 0;
+        std::int32_t mDaysPassed = 0;
+        float mHour = 0.f;
+        float mTimeScale = 0.f;
+        struct RegionWeather
+        {
+            std::string mRegion;
+            std::string mWeather;
+        };
+        std::vector<RegionWeather> mWeather;
+    };
+
     /// What a sneaking character sees to steal from an NPC (its unequipped stacks it noticed), as a pickpocket opens
     /// and after each take; closed when it is caught. Takes and the close are ContainerMove and ContainerClose
     struct PickpocketState
@@ -715,7 +733,7 @@ namespace Multiplayer::Protocol
         WorldSound, WorldEffect, ActorEffect, PlayerActiveSpells, ActorEquipment, AccountInfo, DialogueReply, Notice,
         JournalState, PhaseState, LockStates, ObjectsRestored, ResetTimes, JailSentence, Choice, ObjectMoves,
         RestMenu, LevelUpReady, SkillRaised, CastOutcome, MapPiece, Rested, ServiceOpen, TradeResult, ServiceDone,
-        Records, PickpocketState>;
+        Records, PickpocketState, WorldClock>;
 
     std::vector<std::byte> encode(const ClientMessage& message);
     std::vector<std::byte> encode(const ServerMessage& message);

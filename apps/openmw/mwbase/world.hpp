@@ -237,6 +237,9 @@ namespace MWBase
 
         virtual void changeWeather(ESM::RefId region, ESM::RefId id) = 0;
 
+        /// Multiplayer: a region's weather, chosen now if it has none
+        virtual ESM::RefId getRegionWeather(ESM::RefId region) = 0;
+
         virtual MWWorld::WeatherStore& getAllWeather() const = 0;
 
         virtual int getCurrentWeatherScriptId() const = 0;

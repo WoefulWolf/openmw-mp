@@ -68,6 +68,7 @@ namespace Multiplayer::Protocol
             ServiceDone = 136,
             Records = 137,
             PickpocketState = 138,
+            WorldClock = 139,
         };
 
         void writeItemState(Writer& w, const InventoryItem& item)
@@ -434,6 +435,23 @@ namespace Multiplayer::Protocol
                 w.write(m.mService);
                 w.write(m.mDone);
                 w.writeString(m.mId);
+            }
+
+            void operator()(const WorldClock& m) const
+            {
+                w.write(static_cast<std::uint8_t>(Type::WorldClock));
+                w.write(m.mYear);
+                w.write(m.mMonth);
+                w.write(m.mDay);
+                w.write(m.mDaysPassed);
+                w.write(m.mHour);
+                w.write(m.mTimeScale);
+                w.write(static_cast<std::uint16_t>(m.mWeather.size()));
+                for (const WorldClock::RegionWeather& weather : m.mWeather)
+                {
+                    w.writeString(weather.mRegion);
+                    w.writeString(weather.mWeather);
+                }
             }
 
             void operator()(const PickpocketState& m) const
@@ -1193,6 +1211,26 @@ namespace Multiplayer::Protocol
                 m.mService = r.read<std::uint8_t>();
                 m.mDone = r.read<std::uint8_t>();
                 m.mId = r.readString(maxCellIdLength);
+                result = std::move(m);
+                break;
+            }
+            case Type::WorldClock:
+            {
+                WorldClock m;
+                m.mYear = r.read<std::int32_t>();
+                m.mMonth = r.read<std::int32_t>();
+                m.mDay = r.read<std::int32_t>();
+                m.mDaysPassed = r.read<std::int32_t>();
+                m.mHour = r.read<float>();
+                m.mTimeScale = r.read<float>();
+                if (!(m.mHour >= 0.f && m.mHour < 24.f) || !(m.mTimeScale >= 0.f && m.mTimeScale <= 10000.f))
+                    throw DecodeError("clock out of range");
+                m.mWeather.resize(r.readCount(maxRegions));
+                for (WorldClock::RegionWeather& weather : m.mWeather)
+                {
+                    weather.mRegion = r.readString(maxRecordIdLength);
+                    weather.mWeather = r.readString(maxRecordIdLength);
+                }
                 result = std::move(m);
                 break;
             }

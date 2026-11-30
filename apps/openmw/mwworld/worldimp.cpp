@@ -1929,6 +1929,11 @@ namespace MWWorld
         mWeatherManager->changeWeather(region, id);
     }
 
+    ESM::RefId World::getRegionWeather(ESM::RefId region)
+    {
+        return mWeatherManager->getRegionWeather(region);
+    }
+
     void World::modRegion(ESM::RefId regionid, const std::map<ESM::RefId, uint8_t>& chances)
     {
         mWeatherManager->modRegion(regionid, chances);

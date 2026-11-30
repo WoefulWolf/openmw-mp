@@ -405,6 +405,11 @@ namespace MWWorld
         const std::map<ESM::RefId, uint8_t>& getRegionChances(ESM::RefId regionID) const;
         void playerTeleported(const ESM::RefId& playerRegion, bool isExterior);
 
+        /// Multiplayer: a region's weather, chosen now if it has none
+        ESM::RefId getRegionWeather(ESM::RefId regionID);
+        /// Multiplayer: regions' weather changes only by changeWeather (another process decides it)
+        static void setChangesHeld(bool held);
+
         /**
          * Per-frame update
          * @param duration

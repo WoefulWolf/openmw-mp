@@ -661,6 +661,7 @@ namespace OMWServer
                     mNetServer->syncLoops(mPresentation);
                 }
                 mNetServer->syncInventories();
+                mNetServer->syncClock();
                 mNetServer->endTick();
                 mLuaWorker->gc();
             }

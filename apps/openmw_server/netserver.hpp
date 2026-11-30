@@ -87,6 +87,8 @@ namespace OMWServer
 
         /// Call at the end of a tick
         void syncInventories();
+        /// The date, time and regions' weather to each client: every few seconds, and when weather changes
+        void syncClock();
 
         /// Call before mechanics
         void applyInputs();
@@ -271,6 +273,8 @@ namespace OMWServer
             bool mWelcomed = false; // the body is placed and the client knows it
             bool mMapLoading = false; // its explored map is being read; sent before Welcome
             bool mRecordsSent = false; // the created records, before Welcome
+            std::vector<std::pair<std::string, std::string>> mSentWeather; // region and weather as last sent
+            std::chrono::steady_clock::time_point mClockSentAt; // when the clock was last sent
             std::optional<std::vector<std::byte>> mStoredMap;
             std::size_t mStoredMapSent = 0; // bytes of it sent
             std::vector<std::byte> mIncomingMap; // pieces so far
@@ -487,6 +491,9 @@ namespace OMWServer
         void freeTakenRefNum(const PendingRemoval& removal);
         void carryLocals(std::uint32_t playerId, const ESM::RefNum& from, const ESM::RefNum& to);
         void sendRecords(Multiplayer::Net::ConnectionId connection);
+        Multiplayer::Protocol::WorldClock worldClock() const;
+        std::chrono::steady_clock::time_point mWeatherCheckedAt;
+        std::vector<std::pair<std::string, std::string>> mWeather; // each region's, as last checked
         /// Stores the records made since made.begin() and sends them to everyone
         void publishCreated(CreatedRecords& made);
         /// In the story scope: the merchant's gold for that character, as vanilla resets it

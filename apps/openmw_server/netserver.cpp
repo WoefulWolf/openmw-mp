@@ -1498,6 +1498,8 @@ namespace OMWServer
             player.mToolTarget.reset();
             player.mRestBed.reset();
             player.mPickpocket.reset();
+            player.mSentWeather.clear();
+            player.mClockSentAt = {};
             player.mThisTick.clear();
             player.mHeld.clear();
             player.mReturning = true;
@@ -1617,6 +1619,10 @@ namespace OMWServer
             if (!player.mRecordsSent)
             {
                 sendRecords(connection);
+                // The sky the client starts under
+                send(connection, worldClock(), Net::Delivery::Reliable);
+                player.mSentWeather = mWeather;
+                player.mClockSentAt = std::chrono::steady_clock::now();
                 player.mRecordsSent = true;
             }
             if (!sendMap(connection, player))
@@ -2084,6 +2090,52 @@ namespace OMWServer
                 }
             }
             return reply;
+        }
+    }
+
+    Protocol::WorldClock NetServer::worldClock() const
+    {
+        MWWorld::DateTimeManager& time = *MWBase::Environment::get().getWorld()->getTimeManager();
+        const ESM::EpochTimeStamp date = time.getEpochTimeStamp();
+        Protocol::WorldClock clock;
+        clock.mYear = date.mYear;
+        clock.mMonth = date.mMonth;
+        clock.mDay = date.mDay;
+        clock.mDaysPassed = time.getTimeStamp().getDay();
+        clock.mHour = std::clamp(date.mGameHour, 0.f, 23.999f);
+        clock.mTimeScale = time.getGameTimeScale();
+        for (const auto& [region, weather] : mWeather)
+            clock.mWeather.push_back({ region, weather });
+        return clock;
+    }
+
+    void NetServer::syncClock()
+    {
+        // Each region's weather, as the world's weather manager has it (it rolls a new one every few game hours)
+        const auto now = std::chrono::steady_clock::now();
+        if (mWeather.empty() || now - mWeatherCheckedAt >= std::chrono::seconds(1))
+        {
+            mWeatherCheckedAt = now;
+            MWBase::World& world = *MWBase::Environment::get().getWorld();
+            std::vector<std::pair<std::string, std::string>> weather;
+            for (const ESM::Region& region : world.getStore().get<ESM::Region>())
+            {
+                const ESM::RefId current = world.getRegionWeather(region.mId);
+                if (!current.empty() && weather.size() < Protocol::maxRegions)
+                    weather.emplace_back(region.mId.serializeText(), current.serializeText());
+            }
+            mWeather = std::move(weather);
+        }
+        std::optional<Protocol::WorldClock> clock;
+        for (auto& [connection, player] : mPlayers)
+        {
+            if (!player.mWelcomed || (player.mSentWeather == mWeather && now - player.mClockSentAt < std::chrono::seconds(5)))
+                continue;
+            if (!clock)
+                clock = worldClock();
+            send(connection, *clock, Net::Delivery::Reliable);
+            player.mSentWeather = mWeather;
+            player.mClockSentAt = now;
         }
     }
 

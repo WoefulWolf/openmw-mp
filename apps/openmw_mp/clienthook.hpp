@@ -129,6 +129,7 @@ namespace OMWMp
         Multiplayer::Protocol::RefNum serverRef(const MWWorld::Ptr& object) const;
         void openService(const Multiplayer::Protocol::ServiceOpen& service);
         void applyPickpocket(const Multiplayer::Protocol::PickpocketState& state);
+        void applyClock(const Multiplayer::Protocol::WorldClock& clock, bool joining);
         static MWWorld::Ptr ownTool(const Multiplayer::Protocol::InventoryItem& wanted);
         void serviceDone(const Multiplayer::Protocol::ServiceDone& done);
         /// Loops the server keeps play whenever their object is in the scene
@@ -255,6 +256,7 @@ namespace OMWMp
         std::optional<Multiplayer::Protocol::RefNum> mReopenRepair; // once the repaired item's state arrives
         std::optional<Multiplayer::Protocol::InventoryItem> mReopenTool; // the repair tool or soul gem in use
         std::optional<Multiplayer::Protocol::RefNum> mPickpocketVictim; // whose pockets the open window shows
+        std::optional<Multiplayer::Protocol::WorldClock> mJoinClock; // sent before Welcome, set as the game starts
         std::vector<Multiplayer::Net::Event> mEvents;
     };
 }

@@ -52,6 +52,8 @@
 #include "../openmw/mwgui/mode.hpp"
 #include "../openmw/mwmechanics/alchemy.hpp"
 #include "../openmw/mwgui/pickpocketitemmodel.hpp"
+#include "../openmw/mwworld/globals.hpp"
+#include "../openmw/mwworld/weather.hpp"
 #include "../openmw/mwgui/servicehook.hpp"
 #include "../openmw_server/createdrecords.hpp"
 #include "../openmw/mwgui/tradewindow.hpp"
@@ -267,6 +269,7 @@ namespace OMWMp
             }
         }
         MWWorld::Class::setToolTipExtra({});
+        MWWorld::WeatherManager::setChangesHeld(false);
         MWGui::Console::setCommandHook({});
         MWMechanics::setToolHooks({}, {});
         MWGui::WaitDialog::setRestHook({});
@@ -355,6 +358,13 @@ namespace OMWMp
 
         // The server decides where the character starts
         MWBase::Environment::get().getStateManager()->newGame(true);
+        // The server's date and weather before the first cell, so the sky starts as it is there
+        MWWorld::WeatherManager::setChangesHeld(true);
+        if (mJoinClock)
+        {
+            applyClock(*mJoinClock, true);
+            mJoinClock.reset();
+        }
         ESM::Position position;
         position.pos[0] = mWelcome.mPosition.mX;
         position.pos[1] = mWelcome.mPosition.mY;
@@ -611,6 +621,11 @@ namespace OMWMp
                         if (!mWelcomed && piece->mOffset == mMapIn.size())
                             mMapIn.insert(mMapIn.end(), piece->mData.begin(), piece->mData.end());
                     }
+                    else if (const auto* clock = std::get_if<Protocol::WorldClock>(&message);
+                        clock != nullptr
+                        && MWBase::Environment::get().getStateManager()->getState()
+                            == MWBase::StateManager::State_NoGame)
+                        mJoinClock = *clock;
                     else if (MWBase::Environment::get().getStateManager()->getState()
                         == MWBase::StateManager::State_NoGame)
                         mEarlyMessages.push_back(std::move(message)); // the game hasn't started yet
@@ -650,6 +665,11 @@ namespace OMWMp
         if (const auto* pickpocket = std::get_if<Protocol::PickpocketState>(&message))
         {
             applyPickpocket(*pickpocket);
+            return;
+        }
+        if (const auto* clock = std::get_if<Protocol::WorldClock>(&message))
+        {
+            applyClock(*clock, false);
             return;
         }
         if (const auto* records = std::get_if<Protocol::Records>(&message))
@@ -1545,6 +1565,33 @@ namespace OMWMp
         if (!ref.getSoul().empty())
             wire.mSoul = ref.getSoul().serializeText();
         return wire;
+    }
+
+    void ClientHook::applyClock(const Protocol::WorldClock& clock, bool joining)
+    {
+        // The time runs here too; set it only when it has drifted (a paused menu, a slow frame)
+        MWBase::World& world = *MWBase::Environment::get().getWorld();
+        MWWorld::DateTimeManager& time = *world.getTimeManager();
+        const double serverHours = clock.mDaysPassed * 24.0 + clock.mHour;
+        const double hereHours = time.getGameTime() / 3600.0;
+        if (joining || std::abs(serverHours - hereHours) > 0.05)
+        {
+            world.setGlobalInt(MWWorld::Globals::sYear, clock.mYear);
+            world.setGlobalInt(MWWorld::Globals::sMonth, clock.mMonth);
+            world.setGlobalInt(MWWorld::Globals::sDay, clock.mDay);
+            world.setGlobalInt(MWWorld::Globals::sDaysPassed, clock.mDaysPassed);
+            world.setGlobalFloat(MWWorld::Globals::sGameHour, clock.mHour);
+        }
+        if (time.getGameTimeScale() != clock.mTimeScale)
+            world.setGlobalFloat(MWWorld::Globals::sTimeScale, clock.mTimeScale);
+        // Each region's weather; the one here changes as ChangeWeather changes it
+        for (const Protocol::WorldClock::RegionWeather& weather : clock.mWeather)
+        {
+            const ESM::RefId region = ESM::RefId::deserializeText(weather.mRegion);
+            const ESM::RefId id = ESM::RefId::deserializeText(weather.mWeather);
+            if (world.getRegionWeather(region) != id)
+                world.changeWeather(region, id);
+        }
     }
 
     void ClientHook::applyPickpocket(const Protocol::PickpocketState& state)

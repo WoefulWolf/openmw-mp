@@ -763,6 +763,24 @@ namespace MWWorld
         }
     }
 
+    namespace
+    {
+        bool sChangesHeld = false;
+    }
+
+    void WeatherManager::setChangesHeld(bool held)
+    {
+        sChangesHeld = held;
+    }
+
+    ESM::RefId WeatherManager::getRegionWeather(ESM::RefId regionID)
+    {
+        auto it = mRegions.find(regionID);
+        if (it == mRegions.end())
+            return {};
+        return it->second.getWeather(*mWeatherStore);
+    }
+
     void WeatherManager::modRegion(ESM::RefId regionID, const std::map<ESM::RefId, uint8_t>& chances)
     {
         // Sets the region's probability for various weather patterns. Note that this appears to be saved permanently.
@@ -1158,7 +1176,9 @@ namespace MWWorld
     {
         mWeatherUpdateTime -= mTimePassed;
         mTimePassed = 0.0f;
-        if (mWeatherUpdateTime <= 0.0f)
+        if (mWeatherUpdateTime <= 0.0f && sChangesHeld)
+            mWeatherUpdateTime = mHoursBetweenWeatherChanges;
+        else if (mWeatherUpdateTime <= 0.0f)
         {
             // Expire all regional weather, so that any call to getWeather() will return a new weather ID.
             auto it = mRegions.begin();

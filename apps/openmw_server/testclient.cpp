@@ -841,6 +841,14 @@ int main(int argc, char** argv)
                     if (++effectsSeen <= 6)
                         std::printf("%s: sees effect %s at (%.0f, %.0f, %.0f); I am at (%.0f, %.0f, %.0f)\n", name.c_str(), we->mModel.c_str(), we->mPosition.mX, we->mPosition.mY, we->mPosition.mZ, last.mPosition.mX, last.mPosition.mY, last.mPosition.mZ);
                 }
+                else if (const auto* clock = std::get_if<Protocol::WorldClock>(&message))
+                {
+                    std::string weather;
+                    for (const Protocol::WorldClock::RegionWeather& each : clock->mWeather)
+                        weather += " " + each.mRegion + "=" + each.mWeather;
+                    std::printf("%s: CLOCK day %d hour %.2f scale %.0f;%s\n", name.c_str(), clock->mDaysPassed,
+                        clock->mHour, clock->mTimeScale, weather.c_str());
+                }
                 else if (const auto* pp = std::get_if<Protocol::PickpocketState>(&message))
                 {
                     std::string items;

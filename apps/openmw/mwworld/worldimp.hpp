@@ -339,6 +339,8 @@ namespace MWWorld
 
         void changeWeather(ESM::RefId region, ESM::RefId id) override;
 
+        ESM::RefId getRegionWeather(ESM::RefId region) override;
+
         MWWorld::WeatherStore& getAllWeather() const override;
 
         int getCurrentWeatherScriptId() const override;
