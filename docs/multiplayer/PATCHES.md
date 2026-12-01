@@ -124,6 +124,7 @@
 | `apps/openmw/mwworld/weather.hpp` | `getRegionWeather`: the server reads each region's weather<br>`setChangesHeld`: the client takes weather from the server |
 | `apps/openmw/mwworld/worldimp.cpp` | remote player registry; `searchPtr("Player")` and dialogue globals follow `getPlayer()`<br>cast, bolt, transform, adjust, jail and effect hooks<br>`getClosestMarker` from the actor; `getRegionWeather` |
 | `apps/openmw/mwworld/worldimp.hpp` | `setTransformHook`: objects moved by scripts are sent to clients<br>`setCastHook`, `setBoltHook`: the server decides casts<br>`setAdjustHook`, `setJailHook`, `setEffectListener`, `setGlobalVariablesOverride` |
+| `apps/openmw/mwworld/worldmodel.cpp` | `getExteriorPtrs` searches only listed cells and those the reference index names, so finding markers doesn't list every exterior and slow each later lookup by id |
 | `components/detournavigator/asyncnavmeshupdater.cpp` | jobs ordered by the nearest player |
 | `components/detournavigator/asyncnavmeshupdater.hpp` | `PlayerTiles` overloads of `pop` and `update` |
 | `components/detournavigator/makenavmesh.hpp` | `PlayerTiles`: tiles around each player, sharing the limit |

@@ -423,12 +423,19 @@ MWWorld::Ptr MWWorld::WorldModel::getPtrByRefId(const ESM::RefId& name)
 
 void MWWorld::WorldModel::getExteriorPtrs(const ESM::RefId& name, std::vector<MWWorld::Ptr>& out)
 {
-    const MWWorld::Store<ESM::Cell>& cells = mStore.get<ESM::Cell>();
-    for (MWWorld::Store<ESM::Cell>::iterator iter = cells.extBegin(); iter != cells.extEnd(); ++iter)
-    {
-        CellStore& cellStore = getOrInsertCellStore(*iter);
+    // Multiplayer: a cell not listed yet holds only content references, which the reference index finds. Listing
+    // every exterior would make each later lookup by id go through all of them.
+    std::vector<CellStore*> cellStores;
+    for (const auto& [location, cellStore] : mExteriors)
+        if (location.mWorldspace == ESM::Cell::sDefaultWorldspaceId)
+            cellStores.push_back(cellStore);
+    for (const ESM::Cell* cell : mStore.getRefCells(name))
+        if (cell->isExterior() && !mCells.contains(cell->mId))
+            cellStores.push_back(&getOrInsertCellStore(*cell));
 
-        Ptr ptr = getPtrAndCache(name, cellStore);
+    for (CellStore* cellStore : cellStores)
+    {
+        Ptr ptr = getPtrAndCache(name, *cellStore);
 
         if (!ptr.isEmpty())
             out.push_back(ptr);
