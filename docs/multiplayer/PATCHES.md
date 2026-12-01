@@ -7,7 +7,7 @@
 | `apps/openmw/engine.cpp` | `FrameHook` calls: `startGame` instead of the main menu, `beforeSimulation`, `afterMechanics` |
 | `apps/openmw/engine.hpp` | `OMW::FrameHook`, `Engine::setFrameHook`: client code runs inside the stock frame |
 | `apps/openmw/mwbase/mechanicsmanager.hpp` | `setDeathCount`: a respawned NPC can be alive again<br>`getObjectsInRange`, `getActorsInRange`, `isAnyActorInRange`: take a worldspace, since interiors share coordinates<br>stolen goods kept per remote player |
-| `apps/openmw/mwbase/scriptmanager.hpp` | `setGlobalScriptsOverride`: global scripts run for one character's story |
+| `apps/openmw/mwbase/scriptmanager.hpp` | `setGlobalScriptsOverride`: global scripts run for one character's story; `getProgram`: a script's compiled code |
 | `apps/openmw/mwbase/windowmanager.hpp` | `isDraggingItem`, `finishDragging`, `consumeDraggedItem`: the item on the cursor, for server-side uses |
 | `apps/openmw/mwbase/world.hpp` | `addRemotePlayer`, `removeRemotePlayer`, `getRemotePlayers`, `isRemotePlayer`: the world simulates around remote players<br>`setGlobalVariablesOverride`: one character's globals<br>`getClosestMarker` public, measured from the actor<br>`getRegionWeather`: a region's current weather |
 | `apps/openmw/mwclass/container.cpp` | key-used message goes to the actor's player (`messageFor`)<br>tooltip extra line (respawn time) |
@@ -92,8 +92,8 @@
 | `apps/openmw/mwscript/interpretercontext.hpp` | `setMemberLocalsHook`: a character's copy of an NPC's script variables<br>`PhaseHook`: a character's own enable, disable, lock and copies of objects<br>`resolvePhase`, `setActionBindingHook` |
 | `apps/openmw/mwscript/miscextensions.cpp` | `Enable`, `Disable`, `GetDisabled`, `Lock`, `Unlock`, `GetLocked` ask the phase hook<br>crime commands pay off the script's player |
 | `apps/openmw/mwscript/ref.cpp` | an explicit reference gets the phase's copy |
-| `apps/openmw/mwscript/scriptmanagerimp.cpp` | `getGlobalScripts` returns the override |
-| `apps/openmw/mwscript/scriptmanagerimp.hpp` | `setGlobalScriptsOverride` |
+| `apps/openmw/mwscript/scriptmanagerimp.cpp` | `getGlobalScripts` returns the override; `getProgram` |
+| `apps/openmw/mwscript/scriptmanagerimp.hpp` | `setGlobalScriptsOverride`, `getProgram` |
 | `apps/openmw/mwscript/soundextensions.cpp` | `setSayHook` |
 | `apps/openmw/mwscript/soundextensions.hpp` | `MWScript::Sound::setSayHook`: the server sends voice lines with their subtitles |
 | `apps/openmw/mwscript/statsextensions.cpp` | crime level commands act on the script's player |

@@ -84,6 +84,8 @@ namespace MWScript
 
         void setGlobalScriptsOverride(GlobalScripts* scripts) override { mGlobalScriptsOverride = scripts; }
 
+        const Interpreter::Program* getProgram(const ESM::RefId& name) override;
+
         const Compiler::Extensions& getExtensions() const override;
     };
 }

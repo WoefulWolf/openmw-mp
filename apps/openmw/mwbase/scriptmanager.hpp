@@ -6,6 +6,7 @@
 namespace Interpreter
 {
     class Context;
+    struct Program;
 }
 
 namespace ESM
@@ -60,6 +61,9 @@ namespace MWBase
 
         /// Multiplayer: replaces getGlobalScripts() with one character's; null clears it
         virtual void setGlobalScriptsOverride(MWScript::GlobalScripts* scripts) = 0;
+
+        /// Multiplayer: the compiled script (compiled first if not yet), null if it does not compile
+        virtual const Interpreter::Program* getProgram(const ESM::RefId& name) = 0;
 
         virtual const Compiler::Extensions& getExtensions() const = 0;
     };

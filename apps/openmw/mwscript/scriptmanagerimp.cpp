@@ -152,6 +152,21 @@ namespace MWScript
         return std::make_pair(count, success);
     }
 
+    const Interpreter::Program* ScriptManager::getProgram(const ESM::RefId& name)
+    {
+        auto iter = mScripts.find(name);
+        if (iter == mScripts.end())
+        {
+            if (!compile(name))
+            {
+                mScripts.emplace(name, CompiledScript({}, Compiler::Locals()));
+                return nullptr;
+            }
+            iter = mScripts.find(name);
+        }
+        return iter->second.mProgram.mInstructions.empty() ? nullptr : &iter->second.mProgram;
+    }
+
     const Compiler::Locals& ScriptManager::getLocals(const ESM::RefId& name)
     {
         {

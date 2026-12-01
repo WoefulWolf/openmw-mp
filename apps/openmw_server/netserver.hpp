@@ -119,8 +119,10 @@ namespace OMWServer
         void endActivationStates();
 
         /// Runs each local script once per character in view, with that character's locals.
-        /// The activator goes first. Replaces the engine's local script run.
+        /// The activator goes first. Replaces the engine's local script run. A script that runs the same for
+        /// every character runs once, on the world's locals, for those whose story never changed them.
         void runLocalScripts();
+        bool runsOnceForAll(const ESM::RefId& script);
 
         /// Lingering bodies leave once their time is up; the character is kept
         void expireLingering();
@@ -434,6 +436,7 @@ namespace OMWServer
         std::vector<std::unique_ptr<ActorSwap>> mCrimeSwaps; // while a crime's witnesses react
         // Body and object pairs kept apart by phase, as last given to the engine
         std::set<std::pair<ESM::RefNum, ESM::RefNum>> mApart;
+        std::unordered_map<ESM::RefId, bool> mRunsOnceForAll; // by local script
         std::vector<Storage::Write> mPendingWrites; // checkpoint saves waiting for the next commit
         std::uint32_t mTicksSinceCommit = 0;
         std::set<MWWorld::CellStore*> mActiveCells; // as of the last tick

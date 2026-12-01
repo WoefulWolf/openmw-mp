@@ -1,6 +1,7 @@
 #include "netserver.hpp"
 
 #include "containers.hpp"
+#include "sharedscripts.hpp"
 #include <components/multiplayer/auth/password.hpp>
 #include <thread>
 #include "worldstore.hpp"
@@ -4110,6 +4111,16 @@ namespace OMWServer
             run(lingering.mPlayer);
     }
 
+    bool NetServer::runsOnceForAll(const ESM::RefId& script)
+    {
+        const auto [found, added] = mRunsOnceForAll.try_emplace(script, false);
+        if (added)
+            if (const Interpreter::Program* program
+                = MWBase::Environment::get().getScriptManager()->getProgram(script))
+                found->second = OMWServer::runsOnceForAll(*program);
+        return found->second;
+    }
+
     void NetServer::runLocalScripts()
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -4163,6 +4174,54 @@ namespace OMWServer
             }
             if (characters.empty())
                 continue; // nobody's: it waits, as in an inactive cell
+
+            // The same for everyone: one run on the world's locals, the player being the nearest character.
+            // A story's own copy of them stays its own, unless it is no different.
+            if (runsOnceForAll(scriptId))
+            {
+                const ESM::Script* record = world.getStore().get<ESM::Script>().search(scriptId);
+                if (record != nullptr)
+                    object.getRefData().setLocals(*record);
+                const MWScript::Locals& worldLocals = object.getRefData().getLocals();
+                const osg::Vec3f position = object.getRefData().getPosition().asVec3();
+                MWWorld::Ptr nearest;
+                float nearestDistance = 0;
+                std::erase_if(characters, [&](Player* player) {
+                    std::map<ESM::RefNum, Story::ObjectLocals>& copies = player->mStory->objectLocals();
+                    if (const auto copy = copies.find(refNum); copy != copies.end() && copy->second.mScript == scriptId)
+                    {
+                        const MWScript::Locals& own = copy->second.mLocals;
+                        if (own.mShorts != worldLocals.mShorts || own.mLongs != worldLocals.mLongs
+                            || own.mFloats != worldLocals.mFloats)
+                            return false;
+                        copies.erase(copy);
+                    }
+                    const MWWorld::Ptr body = mBodies.find(player->mBody);
+                    const float distance = (body.getRefData().getPosition().asVec3() - position).length2();
+                    if (nearest.isEmpty() || distance < nearestDistance)
+                    {
+                        nearest = body;
+                        nearestDistance = distance;
+                    }
+                    return true;
+                });
+                if (!nearest.isEmpty())
+                {
+                    try
+                    {
+                        MWMechanics::RemotePlayerScope player(nearest);
+                        MWScript::InterpreterContext context(&object.getRefData().getLocals(), object);
+                        scripts.run(scriptId, context);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Error) << "Story: shared run of " << scriptId << " on "
+                                          << object.getCellRef().getRefId() << ": " << e.what();
+                    }
+                }
+                if (characters.empty())
+                    continue;
+            }
 
             // Every run sees a death; a player's kill only the killer's, so one story can't move another
             bool died = false;

@@ -18,6 +18,7 @@ set(OPENMW_SERVER_SOURCES
     containers.cpp
     lootrules.cpp
     presentation.cpp
+    sharedscripts.cpp
     doortest.cpp
     tickstats.cpp
     testwalker.cpp
@@ -42,6 +43,7 @@ set(OPENMW_SERVER_HEADERS
     worldstore.hpp
     containers.hpp
     presentation.hpp
+    sharedscripts.hpp
     doortest.hpp
     tickstats.hpp
     testwalker.hpp
