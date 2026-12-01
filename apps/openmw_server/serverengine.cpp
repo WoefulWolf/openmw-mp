@@ -381,7 +381,10 @@ namespace OMWServer
 
         try
         {
-            mLuaWorker->finishGc();
+            {
+                TickStats::ScopedPhase phase(stats, TickPhase::Lua);
+                mLuaWorker->finishGc();
+            }
 
             {
                 TickStats::ScopedPhase phase(stats, TickPhase::Lua);
@@ -485,11 +488,10 @@ namespace OMWServer
             Log(Debug::Error) << "Error in tick: " << e.what();
         }
 
-        mUnrefQueue->flush(*mWorkQueue);
-
         {
             // Update callbacks still drive gameplay; cull and draw never run
             TickStats::ScopedPhase phase(stats, TickPhase::SceneGraph);
+            mUnrefQueue->flush(*mWorkQueue);
             mViewer->advance(mWorld->getTimeManager()->getRenderingSimulationTime());
             mViewer->updateTraversal();
         }
@@ -504,8 +506,8 @@ namespace OMWServer
             if (mNetServer)
                 mNetServer->endActivationStates();
             mPresentation.setCapturing(false);
+            mLuaWorker->gc();
         }
-        mLuaWorker->gc();
     }
 
     void ServerEngine::run()
@@ -645,8 +647,11 @@ namespace OMWServer
         {
             const Clock::duration lateness = Clock::now() - deadline;
             mTickStats->beginTick();
-            if (mHeadlessContext->pumpEvents())
-                requestStop();
+            {
+                TickStats::ScopedPhase phase(*mTickStats, TickPhase::Server);
+                if (mHeadlessContext->pumpEvents())
+                    requestStop();
+            }
             const std::vector<ESM::RefId> before = activeCellIds();
 
             tick(dt, tickNumber);
