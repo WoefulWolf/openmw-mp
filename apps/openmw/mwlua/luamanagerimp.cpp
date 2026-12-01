@@ -267,7 +267,7 @@ namespace MWLua
         mObjectLists.update();
 
         // Multiplayer: past the budget, objects waiting to be activated start in a later update. Each counts with
-        // its activation, which runs later in this update.
+        // its activation (handlers and due timers), which runs later in this update.
         const auto startBegin = std::chrono::steady_clock::now();
         mActivatedThisUpdate = 0;
         bool startedAny = false;
@@ -287,7 +287,8 @@ namespace MWLua
                 notStarted.push_back(std::move(ptr));
                 continue;
             }
-            scripts->addAutoStartedScripts();
+            if (!scripts->isLoaded())
+                scripts->addAutoStartedScripts();
             startedAny = true;
             if (!waiting)
                 continue;
@@ -319,8 +320,10 @@ namespace MWLua
         // paused
         mMenuScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
         mGlobalScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
+        const auto timersBegin = std::chrono::steady_clock::now();
         forEachActive(mActiveLocalScripts,
             [&](LocalScripts* scripts) { scripts->processTimers(simulationTime, gameTime, realTime, timersPaused); });
+        const auto timersDuration = std::chrono::steady_clock::now() - timersBegin;
 
         // Run event handlers for events that were sent before `finalizeEventBatch`.
         mLuaEvents.callEventHandlers();
@@ -336,9 +339,11 @@ namespace MWLua
             mEngineEvents.callEngineHandlers();
             if (mActivatedThisUpdate > 0)
             {
-                const auto perObject = (std::chrono::steady_clock::now() - handlersBegin)
+                // Its timers due while it was away fire now too
+                const auto perObject = (std::chrono::steady_clock::now() - handlersBegin + timersDuration)
                     / static_cast<std::chrono::steady_clock::rep>(mActivatedThisUpdate);
-                mActivationCost = (mActivationCost + perObject) / 2;
+                // Rises at once and falls slowly, so a burst of costly objects isn't let through at once
+                mActivationCost = perObject > mActivationCost ? perObject : (mActivationCost * 7 + perObject) / 8;
             }
             bool isPaused = timeManager.isPaused();
 
@@ -826,8 +831,9 @@ namespace MWLua
     void LuaManager::objectAddedToScene(const MWWorld::Ptr& ptr)
     {
         mObjectLists.objectAddedToScene(ptr); // assigns generated RefNum if it is not set yet.
-        // Multiplayer: its scripts may still wait to start
+        // Multiplayer: its scripts may still wait to start. A player's body is never held back.
         bool activateAfterStart = mActivateAfterStart.contains(getId(ptr));
+        const bool budgeted = mAutoStartBudget > std::chrono::steady_clock::duration::zero() && !isPlayerBody(ptr);
 
         LocalScripts* localScripts = ptr.getRefData().getLuaScripts();
         if (isPlayerBody(ptr))
@@ -851,17 +857,16 @@ namespace MWLua
             {
                 localScripts = createLocalScripts(ptr, std::move(autoStartConf));
                 mQueuedAutoStartedScripts.push_back(localScripts->getWeakPointer());
-                if (mAutoStartBudget > std::chrono::steady_clock::duration::zero())
+                if (budgeted)
                 {
                     mActivateAfterStart.insert(getId(ptr));
                     activateAfterStart = true;
                 }
             }
         }
-        else if (mAutoStartBudget > std::chrono::steady_clock::duration::zero() && !activateAfterStart
-            && !localScripts->isLoaded())
+        else if (budgeted && !activateAfterStart)
         {
-            // Unloaded while away: reloads within the budget too
+            // Back in the scene: reloads if unloaded meanwhile, and activates, within the budget too
             mQueuedAutoStartedScripts.push_back(localScripts->getWeakPointer());
             mActivateAfterStart.insert(getId(ptr));
             activateAfterStart = true;
