@@ -780,6 +780,20 @@ namespace LuaUtil
 
     void ScriptsContainer::processTimers(double simulationTime, double gameTime, double realTime, bool isPaused)
     {
+        // Multiplayer: with no timer due, skip entering Lua; a server has thousands of active containers
+        if (const LoadedData* data = std::get_if<LoadedData>(&mData))
+        {
+            const auto due = [](const std::vector<Timer>& queue, double time) {
+                return !queue.empty() && queue.front().mTime <= time;
+            };
+            const bool gameDue = !isPaused
+                && (due(data->mSimulationTimersQueue, simulationTime) || due(data->mGameTimersQueue, gameTime));
+            if (!gameDue && !due(data->mRealTimeTimersQueue, realTime))
+            {
+                mRequiredLoading = true;
+                return;
+            }
+        }
         mLua.protectedCall([&](LuaView& view) {
             LoadedData& data = ensureLoaded();
             if (!isPaused)

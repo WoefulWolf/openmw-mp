@@ -133,4 +133,5 @@
 | `components/detournavigator/navigatorimpl.hpp` | declares `setCentres`, `takesWorldspace`, `setQueriesFor` |
 | `components/detournavigator/navmeshmanager.cpp` | bounds and updates around each player, sharing the tiles; an update walks only the tiles around each player |
 | `components/detournavigator/navmeshmanager.hpp` | `update` with several player positions |
+| `components/lua/scriptscontainer.cpp` | `processTimers` skips a loaded container with no timer due without entering Lua |
 | `components/lua/scriptscontainer.hpp` | `isLoaded`: the Lua manager reloads an object's unloaded scripts within its start budget |
