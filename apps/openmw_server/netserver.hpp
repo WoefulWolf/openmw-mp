@@ -118,8 +118,9 @@ namespace OMWServer
         void beginActivationStates();
         void endActivationStates();
 
-        /// Runs each local script once per character in view, with that character's locals.
-        /// The activator goes first. Replaces the engine's local script run. A script that runs the same for
+        /// Runs each local script once per character in view, with that character's locals, all of a character's
+        /// runs in one story scope; characters who activated something go first. Replaces the engine's local
+        /// script run. A script that runs the same for
         /// every character runs once, on the world's locals, for those whose story never changed them.
         void runLocalScripts();
         bool runsOnceForAll(const ESM::RefId& script);

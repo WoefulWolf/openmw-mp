@@ -4139,6 +4139,19 @@ namespace OMWServer
                 objects.emplace_back(script.first, refNum);
         }
 
+        // What each character runs, in object order, each in one scope a tick; the activators go first
+        struct Run
+        {
+            ESM::RefId mScript;
+            ESM::RefNum mRefNum;
+            bool mDied = false;
+            bool mMurdered = false;
+            std::string mKiller;
+        };
+        std::vector<Run> runs;
+        std::vector<std::pair<Player*, std::vector<std::size_t>>> perCharacter;
+        std::set<Player*> activators;
+
         std::vector<Player*> characters;
         for (const auto& [scriptId, refNum] : objects)
         {
@@ -4224,42 +4237,60 @@ namespace OMWServer
             }
 
             // Every run sees a death; a player's kill only the killer's, so one story can't move another
-            bool died = false;
-            bool murdered = false;
-            std::string killer;
+            Run& run = runs.emplace_back(Run{ scriptId, refNum });
             if (object.getClass().isActor())
             {
                 const MWMechanics::CreatureStats& stats = object.getClass().getCreatureStats(object);
-                died = stats.hasDied();
-                murdered = stats.hasBeenMurdered();
-                if (died || murdered)
-                    killer = characterWithBody(stats.getKiller());
+                run.mDied = stats.hasDied();
+                run.mMurdered = stats.hasBeenMurdered();
+                if (run.mDied || run.mMurdered)
+                    run.mKiller = characterWithBody(stats.getKiller());
             }
             for (Player* player : characters)
             {
+                auto own = std::find_if(perCharacter.begin(), perCharacter.end(),
+                    [&](const auto& entry) { return entry.first == player; });
+                if (own == perCharacter.end())
+                    own = perCharacter.insert(perCharacter.end(), { player, {} });
+                own->second.push_back(runs.size() - 1);
+            }
+            if (activation != mActivations.end() && characters.front()->mId == activation->second.first)
+                activators.insert(characters.front());
+        }
+        std::stable_partition(perCharacter.begin(), perCharacter.end(),
+            [&](const auto& entry) { return activators.contains(entry.first); });
+
+        for (auto& [player, indices] : perCharacter)
+        {
+            const MWWorld::Ptr body = mBodies.find(player->mBody);
+            if (body.isEmpty())
+                continue;
+            NoticeCapture notices(player->mNotices, player->mChoices);
+            StoryScope scope(mStories.mEnvironment, *player->mStory, body);
+            for (const std::size_t index : indices)
+            {
+                const Run& run = runs[index];
+                const ESM::RefNum& refNum = run.mRefNum;
                 const MWWorld::Ptr current = worldModel.getPtr(refNum); // a run before may have moved it
-                const MWWorld::Ptr body = mBodies.find(player->mBody);
-                if (current.isEmpty() || body.isEmpty() || current.getClass().getScript(current) != scriptId)
-                    break;
+                if (current.isEmpty() || current.getClass().getScript(current) != run.mScript)
+                    continue;
                 // In character creation, the people who see it through are its own: they walk, talk and unlock
                 // doors for this character alone (vanilla's chargen actors run CharGen scripts)
                 if (player->mStory->inChargen() && refNum.hasContentFile() && current.getClass().isActor()
-                    && Misc::StringUtils::ciStartsWith(scriptId.getRefIdString(), "chargen"))
+                    && Misc::StringUtils::ciStartsWith(run.mScript.getRefIdString(), "chargen"))
                 {
-                    NoticeCapture notices(player->mNotices, player->mChoices);
-                    StoryScope scope(mStories.mEnvironment, *player->mStory, body);
                     const MWWorld::Ptr copy = scope.own(current);
                     if (copy != current)
                         Log(Debug::Info) << "Chargen: " << player->mName << " has its own "
                                          << current.getCellRef().getRefId();
                     continue;
                 }
-                if (current.getClass().isActor() && (killer.empty() || killer == player->mName))
+                if (current.getClass().isActor() && (run.mKiller.empty() || run.mKiller == player->mName))
                 {
                     MWMechanics::CreatureStats& stats = current.getClass().getCreatureStats(current);
-                    if (died)
+                    if (run.mDied)
                         stats.notifyDied();
-                    if (murdered)
+                    if (run.mMurdered)
                         stats.notifyMurder();
                 }
                 // Only the activator sees OnActivate; each run keeps its own hold-back decision
@@ -4271,16 +4302,14 @@ namespace OMWServer
                         : MWWorld::RefData::withoutPendingActivation(worldActivation));
                 try
                 {
-                    NoticeCapture notices(player->mNotices, player->mChoices);
-                    StoryScope scope(mStories.mEnvironment, *player->mStory, body);
                     scope.useLocals(current);
                     scope.useActor(current);
                     MWScript::InterpreterContext context(&current.getRefData().getLocals(), current);
-                    scripts.run(scriptId, context);
+                    scripts.run(run.mScript, context);
                 }
                 catch (const std::exception& e)
                 {
-                    Log(Debug::Error) << "Story: " << player->mName << "'s run of " << scriptId << " on "
+                    Log(Debug::Error) << "Story: " << player->mName << "'s run of " << run.mScript << " on "
                                       << current.getCellRef().getRefId() << ": " << e.what();
                 }
                 if (const MWWorld::Ptr after = worldModel.getPtr(refNum); !after.isEmpty())
