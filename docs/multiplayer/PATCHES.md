@@ -45,8 +45,8 @@
 | `apps/openmw/mwgui/windowmanagerimp.hpp` | `isDraggingItem`, `finishDragging`, `consumeDraggedItem` |
 | `apps/openmw/mwgui/worlditemmodel.hpp` | drops into the world are reported (`Player::notifyDropped`) |
 | `apps/openmw/mwlua/animationbindings.cpp` | `addVfx`: skipped for a remote player's body that has no animation yet |
-| `apps/openmw/mwlua/luamanagerimp.cpp` | `setClientScriptsEnabled`: no PLAYER or MENU scripts on the server<br>`setPlayerBodies`: remote player bodies run the player scripts (skill progression)<br>`useItem`: goes through the use interceptor<br>`addTeleportActorAction`: moves a body after the other delayed actions |
-| `apps/openmw/mwlua/luamanagerimp.hpp` | declares `setClientScriptsEnabled`, `setPlayerBodies`, `addTeleportActorAction` |
+| `apps/openmw/mwlua/luamanagerimp.cpp` | `setClientScriptsEnabled`: no PLAYER or MENU scripts on the server<br>`setPlayerBodies`: remote player bodies run the player scripts (skill progression)<br>`useItem`: goes through the use interceptor<br>`addTeleportActorAction`: moves a body after the other delayed actions<br>`setAutoStartBudget`: scripts of objects entering the scene start over several updates, each object's `onActive` after its scripts |
+| `apps/openmw/mwlua/luamanagerimp.hpp` | declares `setClientScriptsEnabled`, `setPlayerBodies`, `addTeleportActorAction`, `setAutoStartBudget` |
 | `apps/openmw/mwlua/objectbindings.cpp` | `ShowMessage` sent to a remote player's body goes to that player |
 | `apps/openmw/mwlua/types/actor.cpp` | `isInActorsProcessingRange`: measured to the nearest player |
 | `apps/openmw/mwlua/worldbindings.cpp` | `getObjectsInRange`: any worldspace |
@@ -133,3 +133,4 @@
 | `components/detournavigator/navigatorimpl.hpp` | declares `setCentres`, `takesWorldspace`, `setQueriesFor` |
 | `components/detournavigator/navmeshmanager.cpp` | bounds and updates around each player, sharing the tiles |
 | `components/detournavigator/navmeshmanager.hpp` | `update` with several player positions |
+| `components/lua/scriptscontainer.hpp` | `isLoaded`: the Lua manager reloads an object's unloaded scripts within its start budget |

@@ -189,6 +189,9 @@ namespace LuaUtil
 
         virtual bool isActive() const { return false; }
 
+        // Multiplayer: false while its scripts are unloaded; they load when next needed
+        bool isLoaded() const { return std::holds_alternative<LoadedData>(mData); }
+
         ScriptsContainerWeakPtr getWeakPointer() const;
 
     protected:

@@ -1,6 +1,7 @@
 #ifndef MWLUA_LUAMANAGERIMP_H
 #define MWLUA_LUAMANAGERIMP_H
 
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -141,6 +142,10 @@ namespace MWLua
         /// Multiplayer: remote player bodies also start these player scripts
         static void setPlayerBodies(std::function<bool(const MWWorld::Ptr&)> isBody, std::vector<std::string> scripts);
 
+        /// Multiplayer: scripts of objects entering the scene start for at most this long per update, the rest in
+        /// later ones, each object's onActive after its scripts start; zero starts them all at once
+        void setAutoStartBudget(double seconds);
+
         // Used only in Lua bindings
         void addCustomLocalScript(const MWWorld::Ptr&, int scriptId, std::string_view initData);
         void addUIMessage(
@@ -239,6 +244,10 @@ namespace MWLua
         // Sorted by container address; a duplicate would dispatch its handlers twice.
         std::vector<LuaUtil::ScriptsContainerWeakPtr> mActiveLocalScripts;
         std::vector<LuaUtil::ScriptsContainerWeakPtr> mQueuedAutoStartedScripts;
+        std::chrono::steady_clock::duration mAutoStartBudget{};
+        std::chrono::steady_clock::duration mActivationCost{}; // engine handlers per object activated, measured
+        std::size_t mActivatedThisUpdate = 0;
+        std::set<ObjectId> mActivateAfterStart;
         ObjectLists mObjectLists;
 
         MWWorld::Ptr mPlayer;

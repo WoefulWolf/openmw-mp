@@ -266,12 +266,37 @@ namespace MWLua
 
         mObjectLists.update();
 
-        for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mQueuedAutoStartedScripts)
+        // Multiplayer: past the budget, objects waiting to be activated start in a later update. Each counts with
+        // its activation, which runs later in this update.
+        const auto startBegin = std::chrono::steady_clock::now();
+        mActivatedThisUpdate = 0;
+        bool startedAny = false;
+        std::vector<LuaUtil::ScriptsContainerWeakPtr> notStarted;
+        for (LuaUtil::ScriptsContainerWeakPtr& ptr : mQueuedAutoStartedScripts)
         {
-            if (LocalScripts* scripts = asLocal(ptr))
-                scripts->addAutoStartedScripts();
+            LocalScripts* scripts = asLocal(ptr);
+            if (scripts == nullptr)
+                continue;
+            const MWWorld::Ptr object = scripts->getPtrOrEmpty();
+            const bool waiting = !object.isEmpty() && mActivateAfterStart.contains(getId(object));
+            if (waiting && startedAny
+                && std::chrono::steady_clock::now() - startBegin
+                        + static_cast<std::chrono::steady_clock::rep>(mActivatedThisUpdate) * mActivationCost
+                    > mAutoStartBudget)
+            {
+                notStarted.push_back(std::move(ptr));
+                continue;
+            }
+            scripts->addAutoStartedScripts();
+            startedAny = true;
+            if (!waiting)
+                continue;
+            mActivateAfterStart.erase(getId(object));
+            ++mActivatedThisUpdate;
+            insertActive(mActiveLocalScripts, ptr);
+            mEngineEvents.addToQueue(EngineEvents::OnActive{ getId(object) });
         }
-        mQueuedAutoStartedScripts.clear();
+        mQueuedAutoStartedScripts = std::move(notStarted);
 
         std::erase_if(mActiveLocalScripts, [](const LuaUtil::ScriptsContainerWeakPtr& ptr) {
             LocalScripts* l = asLocal(ptr);
@@ -307,7 +332,14 @@ namespace MWLua
             mQueuedCallbacks.clear();
 
             // Run engine handlers
+            const auto handlersBegin = std::chrono::steady_clock::now();
             mEngineEvents.callEngineHandlers();
+            if (mActivatedThisUpdate > 0)
+            {
+                const auto perObject = (std::chrono::steady_clock::now() - handlersBegin)
+                    / static_cast<std::chrono::steady_clock::rep>(mActivatedThisUpdate);
+                mActivationCost = (mActivationCost + perObject) / 2;
+            }
             bool isPaused = timeManager.isPaused();
 
             float frameDuration = MWBase::Environment::get().getFrameDuration();
@@ -463,6 +495,7 @@ namespace MWLua
         mInputActions.clear();
         mInputTriggers.clear();
         mQueuedAutoStartedScripts.clear();
+        mActivateAfterStart.clear();
         clearObjectCaches(mLua.unsafeState());
         for (int i = 0; i < 5; ++i)
             lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
@@ -793,7 +826,8 @@ namespace MWLua
     void LuaManager::objectAddedToScene(const MWWorld::Ptr& ptr)
     {
         mObjectLists.objectAddedToScene(ptr); // assigns generated RefNum if it is not set yet.
-        mEngineEvents.addToQueue(EngineEvents::OnActive{ getId(ptr) });
+        // Multiplayer: its scripts may still wait to start
+        bool activateAfterStart = mActivateAfterStart.contains(getId(ptr));
 
         LocalScripts* localScripts = ptr.getRefData().getLuaScripts();
         if (isPlayerBody(ptr))
@@ -817,15 +851,39 @@ namespace MWLua
             {
                 localScripts = createLocalScripts(ptr, std::move(autoStartConf));
                 mQueuedAutoStartedScripts.push_back(localScripts->getWeakPointer());
+                if (mAutoStartBudget > std::chrono::steady_clock::duration::zero())
+                {
+                    mActivateAfterStart.insert(getId(ptr));
+                    activateAfterStart = true;
+                }
             }
         }
+        else if (mAutoStartBudget > std::chrono::steady_clock::duration::zero() && !activateAfterStart
+            && !localScripts->isLoaded())
+        {
+            // Unloaded while away: reloads within the budget too
+            mQueuedAutoStartedScripts.push_back(localScripts->getWeakPointer());
+            mActivateAfterStart.insert(getId(ptr));
+            activateAfterStart = true;
+        }
+        if (activateAfterStart)
+            return; // active once its scripts start
         if (localScripts)
             insertActive(mActiveLocalScripts, localScripts->getWeakPointer());
+        mEngineEvents.addToQueue(EngineEvents::OnActive{ getId(ptr) });
+    }
+
+    void LuaManager::setAutoStartBudget(double seconds)
+    {
+        mAutoStartBudget = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(seconds));
     }
 
     void LuaManager::objectRemovedFromScene(const MWWorld::Ptr& ptr)
     {
         mObjectLists.objectRemovedFromScene(ptr);
+        // Multiplayer: never activated; its scripts start as queued, without onActive
+        mActivateAfterStart.erase(getId(ptr));
         LocalScripts* localScripts = ptr.getRefData().getLuaScripts();
         if (localScripts)
         {

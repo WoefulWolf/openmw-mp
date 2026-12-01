@@ -207,6 +207,8 @@ namespace OMWServer
 
         mLuaManager = std::make_unique<MWLua::LuaManager>(mVFS.get(), mResDir / "lua_libs");
         mLuaManager->setClientScriptsEnabled(false);
+        // A city cell brings hundreds of objects with scripts (40 to 60 ms to start); spread them over ticks
+        mLuaManager->setAutoStartBudget(0.005);
         mEnvironment.setLuaManager(*mLuaManager);
 
         mResourceSystem->getSceneManager()->setShaderPath(mResDir / "shaders");
