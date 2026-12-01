@@ -255,16 +255,30 @@ namespace DetourNavigator
         {
             const auto locked = cached->lockConst();
             const auto& navMesh = locked->getImpl();
-            getTilesPositions(range, [&](const TilePosition& tile) {
-                if (changedTiles.find(tile) != changedTiles.end() || locked->isEmptyTile(tile))
-                    return;
-                const bool shouldAdd = shouldAddTile(tile, players);
-                const bool presentInNavMesh = navMesh.getTileAt(tile.x(), tile.y(), 0) != nullptr;
-                if (shouldAdd && !presentInNavMesh)
-                    tilesToPost.emplace(tile, ChangeType::add);
-                else if (!shouldAdd && presentInNavMesh)
-                    tilesToPost.emplace(tile, ChangeType::remove);
-            });
+            // Multiplayer: only the tiles around each centre, not all of the range between distant ones; a tile
+            // outside them still in the navmesh is removed below
+            const int radius = getMaxRadius(players.mMaxTiles);
+            for (std::size_t i = 0; i < players.mCentres.size(); ++i)
+            {
+                const TilesPositionsRange around = getIntersection(DetourNavigator::makeRange(players.mCentres[i], radius), range);
+                getTilesPositions(around, [&](const TilePosition& tile) {
+                    for (std::size_t j = 0; j < i; ++j)
+                    {
+                        const TilesPositionsRange earlier = DetourNavigator::makeRange(players.mCentres[j], radius);
+                        if (tile.x() >= earlier.mBegin.x() && tile.x() < earlier.mEnd.x()
+                            && tile.y() >= earlier.mBegin.y() && tile.y() < earlier.mEnd.y())
+                            return;
+                    }
+                    if (changedTiles.find(tile) != changedTiles.end() || locked->isEmptyTile(tile))
+                        return;
+                    const bool shouldAdd = shouldAddTile(tile, players);
+                    const bool presentInNavMesh = navMesh.getTileAt(tile.x(), tile.y(), 0) != nullptr;
+                    if (shouldAdd && !presentInNavMesh)
+                        tilesToPost.emplace(tile, ChangeType::add);
+                    else if (!shouldAdd && presentInNavMesh)
+                        tilesToPost.emplace(tile, ChangeType::remove);
+                });
+            }
             locked->forEachTilePosition([&](const TilePosition& tile) {
                 if (!shouldAddTile(tile, players))
                     tilesToPost.emplace(tile, ChangeType::remove);

@@ -131,6 +131,6 @@
 | `components/detournavigator/navigator.hpp` | `setCentres`: navmesh around several positions in one worldspace<br>`takesWorldspace`, `setQueriesFor`: other worldspaces get no navmesh |
 | `components/detournavigator/navigatorimpl.cpp` | `setCentres`, `takesWorldspace`, `setQueriesFor` |
 | `components/detournavigator/navigatorimpl.hpp` | declares `setCentres`, `takesWorldspace`, `setQueriesFor` |
-| `components/detournavigator/navmeshmanager.cpp` | bounds and updates around each player, sharing the tiles |
+| `components/detournavigator/navmeshmanager.cpp` | bounds and updates around each player, sharing the tiles; an update walks only the tiles around each player |
 | `components/detournavigator/navmeshmanager.hpp` | `update` with several player positions |
 | `components/lua/scriptscontainer.hpp` | `isLoaded`: the Lua manager reloads an object's unloaded scripts within its start budget |
