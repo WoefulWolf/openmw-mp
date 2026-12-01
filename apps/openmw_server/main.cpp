@@ -99,6 +99,17 @@ namespace
             return false;
         }
 
+        // A server config folder stands alone, so the client's user config isn't read as well
+        if (!variables["config"].empty() && !variables["config"].as<Files::MaybeQuotedPathContainer>().empty())
+        {
+            std::vector<std::string> replace;
+            if (!variables["replace"].empty())
+                replace = variables["replace"].as<std::vector<std::string>>();
+            replace.push_back("config");
+            variables.erase("replace");
+            variables.emplace("replace", bpo::variable_value(replace, false));
+        }
+
         cfgMgr.processPaths(variables, std::filesystem::current_path());
         cfgMgr.readConfiguration(variables, desc);
         Debug::setupLogging(cfgMgr.getLogPath(), "OpenMW-Server");
