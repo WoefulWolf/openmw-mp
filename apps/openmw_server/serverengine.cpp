@@ -489,14 +489,17 @@ namespace OMWServer
             mViewer->updateTraversal();
         }
 
-        mPresentation.setCapturing(true);
-        if (mNetServer)
-            mNetServer->beginActivationStates();
-        mLuaWorker->allowUpdate(statsEpoch, tickNumber, frameStats);
-        mLuaWorker->finishUpdate(statsEpoch, tickNumber, frameStats);
-        if (mNetServer)
-            mNetServer->endActivationStates();
-        mPresentation.setCapturing(false);
+        {
+            TickStats::ScopedPhase phase(stats, TickPhase::Lua);
+            mPresentation.setCapturing(true);
+            if (mNetServer)
+                mNetServer->beginActivationStates();
+            mLuaWorker->allowUpdate(statsEpoch, tickNumber, frameStats);
+            mLuaWorker->finishUpdate(statsEpoch, tickNumber, frameStats);
+            if (mNetServer)
+                mNetServer->endActivationStates();
+            mPresentation.setCapturing(false);
+        }
         mLuaWorker->gc();
     }
 
@@ -587,6 +590,16 @@ namespace OMWServer
                 MWBase::Environment::get().getWorldModel()->getExteriorPtrs(ESM::RefId::stringRefId(id), markers);
             Log(Debug::Info) << "startup: " << markers.size() << " temple and shrine markers found in "
                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - markersStart)
+                                    .count()
+                             << " ms";
+        }
+
+        // A script compiles on its first run; a city's cells start dozens at once (150 ms in one tick)
+        {
+            const auto compileStart = std::chrono::steady_clock::now();
+            const auto [count, compiled] = mScriptManager->compileAll();
+            Log(Debug::Info) << "startup: " << compiled << " of " << count << " scripts compiled in "
+                             << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compileStart)
                                     .count()
                              << " ms";
         }
