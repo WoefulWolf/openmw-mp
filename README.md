@@ -26,6 +26,8 @@ A party system that shares quest progress between its members is planned.
 
 Content mods such as Tamriel Rebuilt and Project Tamriel are a high priority. Since the server is still OpenMW underneath, they should need little to no mod-specific work.
 
+**Tamriel Rebuilt is the first proof of that. With Tamriel Data, the mainland and its faction integration loaded, players can join a server in the city of Narsis, talk and trade with its people, and loot the world around them. Its scripts, both mwscript and Lua, run on the server just as they would in single-player, and the project contains no code written specifically for Tamriel Rebuilt.** Loading its densest city cells still causes a brief hitch on the server, which is being worked on.
+
 ## Long term
 
 Scaling a single server up, and later out across several servers, towards much larger player counts.
