@@ -51,8 +51,8 @@
 | `apps/openmw/mwlua/objectbindings.cpp` | `ShowMessage` sent to a remote player's body goes to that player |
 | `apps/openmw/mwlua/types/actor.cpp` | `isInActorsProcessingRange`: measured to the nearest player |
 | `apps/openmw/mwlua/worldbindings.cpp` | `getObjectsInRange`: any worldspace |
-| `apps/openmw/mwmechanics/actors.cpp` | actors processing range measured to the nearest player<br>`engageCombat`: hostiles attack remote players on sight<br>`updateCrimePursuit`: guards pursue every wanted player within range<br>`setNoticeGate`: an actor that gave up a chase notices nobody<br>remote players keep combat targets; death interceptor; range queries per worldspace |
-| `apps/openmw/mwmechanics/actors.hpp` | declares `setNoticeGate`, `setDeathCount`, worldspace range queries |
+| `apps/openmw/mwmechanics/actors.cpp` | actors processing range measured to the nearest player<br>`engageCombat`: hostiles attack remote players on sight<br>`updateCrimePursuit`: guards pursue every wanted player within range<br>`setNoticeGate`: an actor that gave up a chase notices nobody<br>remote players keep combat targets; death interceptor; range queries per worldspace<br>head tracking skipped when switched off |
+| `apps/openmw/mwmechanics/actors.hpp` | declares `setNoticeGate`, `setDeathCount`, worldspace range queries, `setHeadTracking` |
 | `apps/openmw/mwmechanics/actorutil.cpp` | implements the hooks declared in `actorutil.hpp` |
 | `apps/openmw/mwmechanics/actorutil.hpp` | `setPlayerContext`, `RemotePlayerScope`: `getPlayer()` becomes the character a story or crime is for<br>`isPlayerControlled`, `PlayerAnchors`: remote players treated as the player, processing range around every player<br>`setLocalHitsEnabled`: the client decides no hits<br>`setApart`, `areApart`: objects in different phases ignore each other<br>`messageFor`, `setActorMessageHook`: messages go to the actor's player<br>`setToolHooks`, `setMarkHooks`, `setCrimeWitnessesHook`, `PresentedSounds`, `getWorldspace` |
 | `apps/openmw/mwmechanics/aiavoiddoor.cpp` | range query in the actor's worldspace |
@@ -67,7 +67,7 @@
 | `apps/openmw/mwmechanics/creaturestats.hpp` | `getKiller`, `setKiller`: who killed an actor, also by spell |
 | `apps/openmw/mwmechanics/disease.hpp` | remote players are told about diseases and pass none on |
 | `apps/openmw/mwmechanics/mechanicsmanagerimp.cpp` | crimes are the offender's own: `RemotePlayerScope` in `itemTaken`, `commitCrime`, `actorAttacked`, `actorKilled`<br>witnesses use the offender's disposition (`setCrimeWitnessesHook`) and ignore what is apart<br>stolen goods per remote player; `setDeathCount`; `startCombat` skips player bodies<br>`buildCharacter`, `setChargenHook`; range queries per worldspace |
-| `apps/openmw/mwmechanics/mechanicsmanagerimp.hpp` | `buildCharacter`: `buildPlayer` for any character<br>`setChargenHook`: each character creation choice is reported<br>declares `setDeathCount` and stolen goods per remote player |
+| `apps/openmw/mwmechanics/mechanicsmanagerimp.hpp` | `buildCharacter`: `buildPlayer` for any character<br>`setChargenHook`: each character creation choice is reported<br>declares `setDeathCount` and stolen goods per remote player<br>`setHeadTracking`: the server turns head tracking off |
 | `apps/openmw/mwmechanics/objects.cpp` | range query in one worldspace |
 | `apps/openmw/mwmechanics/objects.hpp` | worldspace argument for range queries |
 | `apps/openmw/mwmechanics/pathfinding.cpp` | straight line when there is no path |

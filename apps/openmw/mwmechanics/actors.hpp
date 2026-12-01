@@ -172,6 +172,9 @@ namespace MWMechanics
         float getAngleToPlayer(const MWWorld::Ptr& ptr) const;
         GreetingState getGreetingState(const MWWorld::Ptr& ptr) const;
 
+        /// Multiplayer: a server draws no heads to turn
+        void setHeadTracking(bool enabled) { mHeadTracking = enabled; }
+
     private:
         std::map<ESM::RefId, int> mDeathCount;
         std::list<Actor> mActors;
@@ -183,6 +186,7 @@ namespace MWMechanics
         float mTimerUpdateHello = 0;
         float mSneakTimer = 0; // Times update of sneak icon
         float mSneakSkillTimer = 0; // Times sneak skill progress from "avoid notice"
+        bool mHeadTracking = true;
 
         void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const;
 

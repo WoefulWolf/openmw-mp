@@ -272,6 +272,7 @@ namespace OMWServer
         mEnvironment.setScriptManager(*mScriptManager);
 
         mMechanicsManager = std::make_unique<MWMechanics::MechanicsManager>();
+        mMechanicsManager->setHeadTracking(false);
         mEnvironment.setMechanicsManager(*mMechanicsManager);
 
         mJournal = std::make_unique<MWDialogue::Journal>();

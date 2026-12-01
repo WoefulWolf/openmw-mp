@@ -211,6 +211,9 @@ namespace MWMechanics
         bool toggleAI() override;
         bool isAIActive() override;
 
+        /// Multiplayer: a server draws no heads to turn
+        void setHeadTracking(bool enabled) { mActors.setHeadTracking(enabled); }
+
         void playerLoaded() override;
 
         bool onOpen(const MWWorld::Ptr& ptr) override;
