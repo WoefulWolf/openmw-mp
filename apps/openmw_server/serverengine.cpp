@@ -178,6 +178,9 @@ namespace OMWServer
         // Plants open a container window as in vanilla. Graphic herbalism would make the server
         // harvest them into the body while the client loots them.
         Settings::game().mGraphicHerbalism.set(false);
+        // Each character runs the start scripts, which look up over a hundred objects by id; a lookup that
+        // misses the cache goes through every listed cell, and a server lists many
+        Settings::cells().mPointersCacheSize.set(1000);
         mStereoManager = std::make_unique<Stereo::Manager>(
             mViewer, false, Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
@@ -594,10 +597,14 @@ namespace OMWServer
                              << " ms";
         }
 
-        // A script compiles on its first run; a city's cells start dozens at once (150 ms in one tick)
+        // A script compiles on its first run; a city's cells start dozens at once. Quietly: one that fails
+        // reports it when it runs, as before
         {
             const auto compileStart = std::chrono::steady_clock::now();
+            const Debug::Level level = Log::sMinDebugLevel;
+            Log::sMinDebugLevel = static_cast<Debug::Level>(0);
             const auto [count, compiled] = mScriptManager->compileAll();
+            Log::sMinDebugLevel = level;
             Log(Debug::Info) << "startup: " << compiled << " of " << count << " scripts compiled in "
                              << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - compileStart)
                                     .count()
