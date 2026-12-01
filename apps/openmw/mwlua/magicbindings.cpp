@@ -682,23 +682,32 @@ namespace MWLua
         };
 
         // pairs(types.Actor.activeSpells(o))
-        activeSpellsT["__pairs"] = [](sol::this_state ts, ActorActiveSpells& self) {
-            sol::state_view lua(ts);
-            self.reset();
-            return sol::as_function([lua, self]() mutable -> std::pair<sol::object, sol::object> {
-                if (!self.isEnd())
-                {
-                    auto id = sol::make_object(lua, self.mIterator->getSourceSpellId().serializeText());
-                    auto params = sol::make_object(lua, ActiveSpell{ self.mActor, *self.mIterator });
-                    self.advance();
-                    return { id, params };
-                }
-                else
-                {
-                    return { sol::lua_nil, sol::lua_nil };
-                }
-            });
+        // Multiplayer: a Lua closure stepping by index; a C++ closure per call cost more than most loops it ran
+        auto activeSpellAt = [](const ActorActiveSpells& self, size_t index)
+            -> std::tuple<sol::optional<std::string>, sol::optional<ActiveSpell>> {
+            if (auto* store = self.getStore())
+            {
+                auto it = store->begin();
+                for (size_t i = 1; i < index && it != store->end(); ++i)
+                    ++it;
+                if (it != store->end())
+                    return { it->getSourceSpellId().serializeText(), ActiveSpell{ self.mActor, *it } };
+            }
+            return { sol::nullopt, sol::nullopt };
         };
+        activeSpellsT["__pairs"] = state
+                                       .safe_script(R"(
+            return function(at)
+                return function(self)
+                    local i = 0
+                    return function()
+                        i = i + 1
+                        return at(self, i)
+                    end
+                end
+            end)")
+                                       .get<sol::function>()(sol::as_function(activeSpellAt))
+                                       .get<sol::function>();
 
         // types.Actor.activeSpells(o):isSpellActive(id)
         activeSpellsT["isSpellActive"]

@@ -47,6 +47,7 @@
 | `apps/openmw/mwlua/animationbindings.cpp` | `addVfx`: skipped for a remote player's body that has no animation yet |
 | `apps/openmw/mwlua/luamanagerimp.cpp` | `setClientScriptsEnabled`: no PLAYER or MENU scripts on the server<br>`setPlayerBodies`: remote player bodies run the player scripts (skill progression)<br>`useItem`: goes through the use interceptor<br>`addTeleportActorAction`: moves a body after the other delayed actions<br>`setAutoStartBudget`: objects entering the scene start or reactivate their scripts over several updates, each object's `onActive` after its scripts |
 | `apps/openmw/mwlua/luamanagerimp.hpp` | declares `setClientScriptsEnabled`, `setPlayerBodies`, `addTeleportActorAction`, `setAutoStartBudget` |
+| `apps/openmw/mwlua/magicbindings.cpp` | `pairs` over active spells steps by index in a Lua closure instead of building a C++ closure per call |
 | `apps/openmw/mwlua/objectbindings.cpp` | `ShowMessage` sent to a remote player's body goes to that player |
 | `apps/openmw/mwlua/types/actor.cpp` | `isInActorsProcessingRange`: measured to the nearest player |
 | `apps/openmw/mwlua/worldbindings.cpp` | `getObjectsInRange`: any worldspace |
