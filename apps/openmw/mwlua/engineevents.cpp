@@ -109,7 +109,7 @@ namespace MWLua
             MWWorld::Ptr actor = getPtr(event.mActor);
             if (actor.isEmpty())
                 return;
-            if (auto* scripts = getLocalScripts(actor))
+            if (auto* scripts = getStartedLocalScripts(actor))
                 scripts->onAnimationTextKey(event.mGroupname, event.mKey);
         }
 
@@ -118,7 +118,7 @@ namespace MWLua
             MWWorld::Ptr actor = getPtr(event.mActor);
             if (actor.isEmpty())
                 return;
-            if (auto* scripts = getLocalScripts(actor))
+            if (auto* scripts = getStartedLocalScripts(actor))
                 scripts->onAnimationEnded(
                     event.mGroupname, event.mStartKey, event.mStopKey, event.mTime, event.mCompletion);
         }
@@ -168,6 +168,13 @@ namespace MWLua
         }
 
         LocalScripts* getLocalScripts(ESM::RefNum id) const { return getLocalScripts(getPtr(id)); }
+
+        // Multiplayer: scripts still waiting to start have no handlers yet; calling them would load them at once
+        LocalScripts* getStartedLocalScripts(const MWWorld::Ptr& ptr) const
+        {
+            LocalScripts* scripts = getLocalScripts(ptr);
+            return scripts != nullptr && scripts->isLoaded() ? scripts : nullptr;
+        }
 
         GlobalScripts& mGlobalScripts;
         MWWorld::WorldModel* mWorldModel = MWBase::Environment::get().getWorldModel();
