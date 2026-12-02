@@ -857,11 +857,6 @@ namespace OMWServer
 
     void NetServer::endTick()
     {
-        const bool checkpoint
-            = ++mTicksSinceCheckpoint >= static_cast<std::uint32_t>(mSettings.mCheckpointSeconds * mSettings.mTickRate);
-        if (checkpoint)
-            mTicksSinceCheckpoint = 0;
-
         std::vector<Storage::Write> writes;
         std::set<MWWorld::CellStore*> cells; // to save with this tick's commit
         const auto saveCell = [&](MWWorld::CellStore* cell) {
@@ -893,10 +888,58 @@ namespace OMWServer
             mReleasedCells.pop_front();
         }
 
+        // Characters are saved evenly over the round, so no tick saves them all
+        const std::size_t ticksPerCheckpoint
+            = std::max<std::size_t>(1, static_cast<std::size_t>(mSettings.mCheckpointSeconds * mSettings.mTickRate));
+        if (mCheckpointTick == 0)
+        {
+            mCheckpointNames.clear();
+            for (const auto& [connection, player] : mPlayers)
+                mCheckpointNames.push_back(Misc::StringUtils::lowerCase(player.mName));
+            for (const auto& [key, lingering] : mLingering)
+                mCheckpointNames.push_back(key);
+            mCheckpointRoundSize = mCheckpointNames.size();
+        }
+        ++mCheckpointTick;
+        const std::size_t dueBy = (mCheckpointRoundSize * mCheckpointTick + ticksPerCheckpoint - 1) / ticksPerCheckpoint;
+        bool characterSaved = false;
+        while (!mCheckpointNames.empty() && mCheckpointRoundSize - mCheckpointNames.size() < dueBy)
+        {
+            const std::string name = std::move(mCheckpointNames.front());
+            mCheckpointNames.pop_front();
+            Player* player = nullptr;
+            for (auto& [connection, online] : mPlayers)
+            {
+                if (Misc::StringUtils::ciEqual(online.mName, name))
+                    player = &online;
+            }
+            if (player == nullptr)
+            {
+                if (const auto it = mLingering.find(name); it != mLingering.end())
+                    player = &it->second.mPlayer;
+            }
+            if (player == nullptr)
+                continue; // gone; saved when it left
+            try
+            {
+                if (std::optional<Storage::Write> write = saveIfChanged(*player))
+                {
+                    writes.push_back(std::move(*write));
+                    characterSaved = true;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Error) << "Storage: cannot save " << player->mName << ": " << e.what();
+            }
+        }
+        if (mCheckpointTick >= ticksPerCheckpoint)
+            mCheckpointTick = 0;
+
         std::vector<Player*> waiting;
         for (auto& [connection, player] : mPlayers)
         {
-            if (!player.mSaveBeforeTelling && !checkpoint)
+            if (!player.mSaveBeforeTelling)
                 continue;
             try
             {
@@ -922,8 +965,6 @@ namespace OMWServer
         // A share of the active cells per tick (a quarter millisecond each to encode)
         if (mCheckpointCells.empty())
             mCheckpointCells.assign(active.begin(), active.end());
-        const std::size_t ticksPerCheckpoint
-            = std::max<std::size_t>(1, static_cast<std::size_t>(mSettings.mCheckpointSeconds * mSettings.mTickRate));
         for (std::size_t share = std::max<std::size_t>(1, (active.size() + ticksPerCheckpoint - 1) / ticksPerCheckpoint);
              share > 0 && !mCheckpointCells.empty(); --share)
         {
@@ -932,28 +973,13 @@ namespace OMWServer
             if (active.contains(cell))
                 saveCell(cell);
         }
-        if (checkpoint)
-        {
-            for (auto& [key, lingering] : mLingering)
-            {
-                try
-                {
-                    if (std::optional<Storage::Write> write = saveIfChanged(lingering.mPlayer))
-                        writes.push_back(std::move(*write));
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Error) << "Storage: cannot save " << lingering.mPlayer.mName << ": " << e.what();
-                }
-            }
-        }
         // Cell checkpoint saves alone wait up to a second, so the disk syncs about once a second
         for (Storage::Write& write : writes)
             mPendingWrites.push_back(std::move(write));
         ++mTicksSinceCommit;
         std::uint64_t commit = 0;
         if (!mPendingWrites.empty()
-            && (!waiting.empty() || checkpoint || mTicksSinceCommit >= static_cast<std::uint32_t>(mSettings.mTickRate)))
+            && (!waiting.empty() || characterSaved || mTicksSinceCommit >= static_cast<std::uint32_t>(mSettings.mTickRate)))
         {
             commit = commitWithWorld(std::move(mPendingWrites));
             mPendingWrites.clear();

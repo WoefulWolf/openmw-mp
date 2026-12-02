@@ -397,7 +397,9 @@ namespace OMWServer
         RemotePlayers& mBodies;
         Storage& mStorage;
         StoryServices mStories;
-        std::uint32_t mTicksSinceCheckpoint = 0;
+        std::uint32_t mCheckpointTick = 0; // ticks into the current round of character saves
+        std::deque<std::string> mCheckpointNames; // lower-case names of characters still to save this round
+        std::size_t mCheckpointRoundSize = 0;
         struct HeldSpeaker
         {
             ESM::RefNum mRefNum;
