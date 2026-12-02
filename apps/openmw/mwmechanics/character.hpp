@@ -292,6 +292,11 @@ namespace MWMechanics
         void skipAnim();
         bool isAnimPlaying(std::string_view groupName) const;
         bool isScriptedAnimPlaying() const;
+        /// Multiplayer: an object with nothing queued or playing has nothing to update
+        bool isIdleObject() const
+        {
+            return mAnimQueue.empty() && !mSkipAnim && !mAnimation->isAnimating();
+        }
         void clearAnimQueue(bool clearScriptedAnims = false);
 
         enum KillResult

@@ -419,6 +419,9 @@ namespace MWRender
         /** Returns true if the named animation group is playing. */
         bool isPlaying(std::string_view groupname) const;
 
+        /// Multiplayer: false when running the animation would change nothing
+        bool isAnimating() const;
+
         /// Returns true if no important animations are currently playing on the upper body.
         bool upperBodyReady() const;
 

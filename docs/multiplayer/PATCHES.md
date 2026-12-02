@@ -61,6 +61,7 @@
 | `apps/openmw/mwmechanics/aisequence.cpp` | remote player bodies get no AI packages<br>navmesh queries for the actor's worldspace |
 | `apps/openmw/mwmechanics/aiwander.cpp` | range queries in the actor's worldspace |
 | `apps/openmw/mwmechanics/character.cpp` | remote players move and attack like the player<br>no Lua controls on a body is not an error<br>lockpick and probe through the tool hooks; landing and pick sounds marked as presented<br>skill uses count for every player |
+| `apps/openmw/mwmechanics/character.hpp` | `isIdleObject`: nothing queued, skipped or playing |
 | `apps/openmw/mwmechanics/combat.cpp` | players can hit any actor in reach; nothing apart is hit<br>`setFightTermHook`; range queries per worldspace; messages and skill uses per player |
 | `apps/openmw/mwmechanics/combat.hpp` | `setFightTermHook`: disposition and Fight towards a target are that character's |
 | `apps/openmw/mwmechanics/creaturestats.cpp` | `setKiller`; remote player bodies get the player's magicka multiplier |
@@ -68,7 +69,7 @@
 | `apps/openmw/mwmechanics/disease.hpp` | remote players are told about diseases and pass none on |
 | `apps/openmw/mwmechanics/mechanicsmanagerimp.cpp` | crimes are the offender's own: `RemotePlayerScope` in `itemTaken`, `commitCrime`, `actorAttacked`, `actorKilled`<br>witnesses use the offender's disposition (`setCrimeWitnessesHook`) and ignore what is apart<br>stolen goods per remote player; `setDeathCount`; `startCombat` skips player bodies<br>`buildCharacter`, `setChargenHook`; range queries per worldspace |
 | `apps/openmw/mwmechanics/mechanicsmanagerimp.hpp` | `buildCharacter`: `buildPlayer` for any character<br>`setChargenHook`: each character creation choice is reported<br>declares `setDeathCount` and stolen goods per remote player<br>`setHeadTracking`: the server turns head tracking off |
-| `apps/openmw/mwmechanics/objects.cpp` | range query in one worldspace |
+| `apps/openmw/mwmechanics/objects.cpp` | range query in one worldspace<br>idle objects are not updated |
 | `apps/openmw/mwmechanics/objects.hpp` | worldspace argument for range queries |
 | `apps/openmw/mwmechanics/pathfinding.cpp` | straight line when there is no path |
 | `apps/openmw/mwmechanics/pathfinding.hpp` | `PathFinder::setStraightWhenUnpathed`: AI near remote players without navmesh still moves |
@@ -85,8 +86,8 @@
 | `apps/openmw/mwphysics/projectile.hpp` | `forgetTarget`: the hit object left the scene before the hit was handled |
 | `apps/openmw/mwphysics/projectileconvexcallback.cpp` | projectiles pass through what is apart from the caster |
 | `apps/openmw/mwphysics/ptrholder.hpp` | reference number for `areApart` checks |
-| `apps/openmw/mwrender/animation.cpp` | `setEffectListener` |
-| `apps/openmw/mwrender/animation.hpp` | `Animation::setEffectListener`: the server forwards effects on actors |
+| `apps/openmw/mwrender/animation.cpp` | `setEffectListener`<br>`isAnimating` |
+| `apps/openmw/mwrender/animation.hpp` | `Animation::setEffectListener`: the server forwards effects on actors<br>`isAnimating`: whether running the animation would change anything |
 | `apps/openmw/mwscript/aiextensions.cpp` | `AiEscort`, `AiFollow` bind their target when given<br>actors named by id resolve to the phase's copy |
 | `apps/openmw/mwscript/containerextensions.cpp` | `AddItem`, `RemoveItem` on a container use the phase's own copy<br>inventory messages without MyGUI, for the script's player |
 | `apps/openmw/mwscript/interpretercontext.cpp` | member locals, phase and action binding hooks<br>PC name, race and class follow `getPlayer()` |

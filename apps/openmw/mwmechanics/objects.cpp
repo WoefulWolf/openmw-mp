@@ -61,7 +61,8 @@ namespace MWMechanics
         if (!paused)
         {
             for (CharacterController& object : mObjects)
-                object.update(duration);
+                if (!object.isIdleObject())
+                    object.update(duration);
         }
         else
         {

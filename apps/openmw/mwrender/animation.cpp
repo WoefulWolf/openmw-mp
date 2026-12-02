@@ -1205,6 +1205,16 @@ namespace MWRender
         return false;
     }
 
+    bool Animation::isAnimating() const
+    {
+        if (mHasMagicEffects)
+            return true;
+        for (const auto& [group, state] : mStates)
+            if (state.mPlaying || state.mAutoDisable)
+                return true;
+        return false;
+    }
+
     bool Animation::getInfo(std::string_view groupname, float* complete, float* speedmult, uint32_t* loopcount) const
     {
         AnimStateMap::const_iterator iter = mStates.find(groupname);
