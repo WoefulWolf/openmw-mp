@@ -124,6 +124,10 @@ namespace MWRender
             float firstPersonFieldOfView = 55.f);
         virtual ~NpcAnimation();
 
+        /// Multiplayer: whether parts only seen (body, clothing, armour, carried lights) get models; the weapon
+        /// always does, since projectiles launch from it
+        static void setSeenPartsEnabled(bool enabled);
+
         void enableHeadAnimation(bool enable) override;
 
         /// 1: the first person meshes follow the camera's rotation completely

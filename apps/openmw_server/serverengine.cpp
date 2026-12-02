@@ -42,6 +42,7 @@
 #include "../openmw/mwscript/scriptmanagerimp.hpp"
 #include "../openmw/mwscript/soundextensions.hpp"
 #include "../openmw/mwrender/animation.hpp"
+#include "../openmw/mwrender/npcanimation.hpp"
 #include "../openmw/mwworld/worldmodel.hpp"
 #include "../openmw/mwsound/soundmanagerimp.hpp"
 #include "../openmw/mwstate/statemanagerimp.hpp"
@@ -178,6 +179,8 @@ namespace OMWServer
         // Plants open a container window as in vanilla. Graphic herbalism would make the server
         // harvest them into the body while the client loots them.
         Settings::game().mGraphicHerbalism.set(false);
+        // Nothing is drawn, so NPCs skip the models of parts that are only seen
+        MWRender::NpcAnimation::setSeenPartsEnabled(false);
         // Each character runs the start scripts, which look up over a hundred objects by id; a lookup that
         // misses the cache goes through every listed cell, and a server lists many
         Settings::cells().mPointersCacheSize.set(1000);

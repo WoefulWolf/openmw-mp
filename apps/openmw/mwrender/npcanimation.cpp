@@ -94,6 +94,16 @@ namespace
 
 namespace MWRender
 {
+    namespace
+    {
+        bool sSeenPartsEnabled = true;
+    }
+
+    void NpcAnimation::setSeenPartsEnabled(bool enabled)
+    {
+        sSeenPartsEnabled = enabled;
+    }
+
     class HeadAnimationTime : public SceneUtil::ControllerSource
     {
     private:
@@ -800,7 +810,9 @@ namespace MWRender
             // PRT_Hair seems to be the only type that breaks consistency and uses a filter that's different from the
             // attachment bone
             const std::string_view bonefilter = (type == ESM::PRT_Hair) ? std::string_view{ "hair" } : bonename;
-            mObjectParts[type] = insertBoundedPart(mesh, bonename, bonefilter, enchantedGlow, glowColor, isLight);
+            if (sSeenPartsEnabled || type == ESM::PRT_Weapon)
+                mObjectParts[type]
+                    = insertBoundedPart(mesh, bonename, bonefilter, enchantedGlow, glowColor, isLight);
         }
         catch (std::exception& e)
         {
@@ -822,6 +834,9 @@ namespace MWRender
                 }
             }
         }
+
+        if (!mObjectParts[type])
+            return true;
 
         osg::Node* node = mObjectParts[type]->getNode();
         if (node->getNumChildrenRequiringUpdateTraversal() > 0)

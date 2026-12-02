@@ -88,6 +88,8 @@
 | `apps/openmw/mwphysics/ptrholder.hpp` | reference number for `areApart` checks |
 | `apps/openmw/mwrender/animation.cpp` | `setEffectListener`<br>`isAnimating` |
 | `apps/openmw/mwrender/animation.hpp` | `Animation::setEffectListener`: the server forwards effects on actors<br>`isAnimating`: whether running the animation would change anything |
+| `apps/openmw/mwrender/npcanimation.cpp` | parts only seen get no model when `setSeenPartsEnabled(false)`; the weapon always does |
+| `apps/openmw/mwrender/npcanimation.hpp` | `NpcAnimation::setSeenPartsEnabled`: the server builds no body, clothing, armour or carried-light models |
 | `apps/openmw/mwscript/aiextensions.cpp` | `AiEscort`, `AiFollow` bind their target when given<br>actors named by id resolve to the phase's copy |
 | `apps/openmw/mwscript/containerextensions.cpp` | `AddItem`, `RemoveItem` on a container use the phase's own copy<br>inventory messages without MyGUI, for the script's player |
 | `apps/openmw/mwscript/interpretercontext.cpp` | member locals, phase and action binding hooks<br>PC name, race and class follow `getPlayer()` |
