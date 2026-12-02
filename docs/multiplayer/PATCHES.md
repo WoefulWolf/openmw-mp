@@ -80,8 +80,8 @@
 | `apps/openmw/mwphysics/mtphysics.cpp` | actor movement queries run in the actor's space |
 | `apps/openmw/mwphysics/physicsspace.cpp` | broadphase wrapper that hides objects in other spaces |
 | `apps/openmw/mwphysics/physicsspace.hpp` | physics spaces: interiors share coordinates, so each worldspace's objects collide only with each other<br>player bodies pass through each other |
-| `apps/openmw/mwphysics/physicssystem.cpp` | objects tagged with their space; rays cast for an object stay in its space<br>`setPlayerBody`; remote players move as the player does<br>`remove`: projectiles forget a target that left the scene |
-| `apps/openmw/mwphysics/physicssystem.hpp` | `setPlayerBody`: player bodies pass through each other |
+| `apps/openmw/mwphysics/physicssystem.cpp` | objects tagged with their space; rays cast for an object stay in its space<br>`setPlayerBody`; remote players move as the player does<br>`remove`: projectiles forget a target that left the scene<br>the broadphase keeps no overlapping pairs: nothing read them, and each removal scanned them all |
+| `apps/openmw/mwphysics/physicssystem.hpp` | `setPlayerBody`: player bodies pass through each other<br>`mPairCache` |
 | `apps/openmw/mwphysics/projectile.cpp` | `getTarget`: none once forgotten |
 | `apps/openmw/mwphysics/projectile.hpp` | `forgetTarget`: the hit object left the scene before the hit was handled |
 | `apps/openmw/mwphysics/projectileconvexcallback.cpp` | projectiles pass through what is apart from the caster |

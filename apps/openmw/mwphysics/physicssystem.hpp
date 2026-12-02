@@ -31,6 +31,7 @@ namespace Resource
 class btCollisionWorld;
 class btIDebugDraw;
 class btBroadphaseInterface;
+class btOverlappingPairCache;
 class btDefaultCollisionConfiguration;
 class btCollisionDispatcher;
 class btCollisionObject;
@@ -293,6 +294,8 @@ namespace MWPhysics
 
         void prepareSimulation(bool willSimulate, std::vector<Simulation>& simulations);
 
+        // Multiplayer: outlives the broadphase that uses it
+        std::unique_ptr<btOverlappingPairCache> mPairCache;
         std::unique_ptr<btBroadphaseInterface> mBroadphase;
         std::unique_ptr<btDefaultCollisionConfiguration> mCollisionConfiguration;
         std::unique_ptr<btCollisionDispatcher> mDispatcher;

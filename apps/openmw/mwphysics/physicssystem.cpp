@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <BulletCollision/BroadphaseCollision/btDbvtBroadphase.h>
+#include <BulletCollision/BroadphaseCollision/btOverlappingPairCache.h>
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 #include <BulletCollision/CollisionDispatch/btDefaultCollisionConfiguration.h>
@@ -107,7 +108,12 @@ namespace MWPhysics
 
         mCollisionConfiguration = std::make_unique<btDefaultCollisionConfiguration>();
         mDispatcher = std::make_unique<btCollisionDispatcher>(mCollisionConfiguration.get());
-        mBroadphase = makeSpaceFilteringBroadphase(std::make_unique<btDbvtBroadphase>());
+        // Multiplayer: queries walk the trees and nothing reads overlapping pairs; kept, they piled up stale
+        // and each removal scanned them all
+        mPairCache = std::make_unique<btNullPairCache>();
+        auto broadphase = std::make_unique<btDbvtBroadphase>(mPairCache.get());
+        broadphase->m_deferedcollide = true;
+        mBroadphase = makeSpaceFilteringBroadphase(std::move(broadphase));
 
         mCollisionWorld
             = std::make_unique<btCollisionWorld>(mDispatcher.get(), mBroadphase.get(), mCollisionConfiguration.get());
