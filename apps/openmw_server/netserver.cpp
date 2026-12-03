@@ -113,6 +113,8 @@
 
 #include "remoteplayers.hpp"
 
+#include <components/esm3/esmreader.hpp>
+
 namespace OMWServer
 {
     namespace Net = Multiplayer::Net;
@@ -410,6 +412,9 @@ namespace OMWServer
             message.mCount = placed.getCellRef().getCount();
             message.mPosition = toWire(placed.getRefData().getPosition().asVec3());
             message.mYaw = placed.getRefData().getPosition().rot[2];
+            message.mRotX = placed.getRefData().getPosition().rot[0];
+            message.mRotY = placed.getRefData().getPosition().rot[1];
+            message.mScale = placed.getCellRef().getScale();
             if (!placed.getCell()->isExterior())
                 message.mCell = placed.getCell()->getCell()->getId().serializeText();
             message.mCharge = placed.getCellRef().getCharge();
@@ -421,6 +426,40 @@ namespace OMWServer
 
         // Slack over the activation distance for client-server latency
         constexpr float activationSlack = 128.f;
+
+        // The towns a character's explored map marks (its global map record's markers); the map image is skipped
+        void readMapMarkers(const std::vector<std::byte>& map, std::set<std::pair<int, int>>& into)
+        {
+            ESM::ESMReader reader;
+            reader.open(
+                std::make_unique<std::istringstream>(std::string(reinterpret_cast<const char*>(map.data()), map.size())),
+                "map");
+            while (reader.hasMoreRecs())
+            {
+                const std::uint32_t type = reader.getRecName().toInt();
+                reader.getRecHeader();
+                if (type != ESM::REC_GMAP)
+                {
+                    reader.skipRecord();
+                    continue;
+                }
+                while (reader.hasMoreSubs())
+                {
+                    if (!reader.isNextSub("MRK_"))
+                    {
+                        reader.getSubName();
+                        reader.skipHSub();
+                        continue;
+                    }
+                    reader.getSubHeader();
+                    std::int32_t x = 0;
+                    std::int32_t y = 0;
+                    reader.getT(x);
+                    reader.getT(y);
+                    into.insert({ x, y });
+                }
+            }
+        }
     }
 
     namespace
@@ -1302,7 +1341,11 @@ namespace OMWServer
                 if (answer.mFailed)
                     Log(Debug::Warning) << "Storage: cannot read " << player.mName << "'s map";
                 else
+                {
+                    if (answer.mData)
+                        noteMapMarkers(player, *answer.mData);
                     player.mStoredMap = std::move(answer.mData);
+                }
                 continue;
             }
             if (answer.mKind == "character")
@@ -1735,6 +1778,24 @@ namespace OMWServer
         return true;
     }
 
+    void NetServer::noteMapMarkers(Player& player, const std::vector<std::byte>& map)
+    {
+        if (map.empty())
+            return;
+        const std::size_t before = player.mFound.size();
+        try
+        {
+            readMapMarkers(map, player.mFound);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Network: cannot read the places " << player.mName << "'s map marks: " << e.what();
+            return;
+        }
+        if (player.mFound.size() != before)
+            Log(Debug::Info) << "Network: " << player.mName << "'s map marks " << player.mFound.size() << " places";
+    }
+
     void NetServer::handleMapPiece(Player& player, const Protocol::MapPiece& piece)
     {
         if (piece.mOffset == 0)
@@ -1746,6 +1807,7 @@ namespace OMWServer
             return;
         Log(Debug::Info) << "Network: " << player.mName << "'s map is saved (" << player.mIncomingMap.size() / 1024
                          << " KiB)";
+        noteMapMarkers(player, player.mIncomingMap);
         mStorage.commit(
             { Storage::Write{ "map", Misc::StringUtils::lowerCase(player.mName), std::move(player.mIncomingMap) } });
         player.mIncomingMap.clear();
@@ -6022,15 +6084,64 @@ namespace OMWServer
         Log(Debug::Info) << "Rest: " << player.mName << " is now level " << stats.getLevel();
     }
 
+    const Towns& NetServer::towns() const
+    {
+        if (!mTowns)
+        {
+            mTowns = std::make_unique<Towns>(*MWBase::Environment::get().getESMStore());
+            std::string names;
+            for (const Town& town : mTowns->all())
+                names += (names.empty() ? "" : ", ") + town.mName;
+            Log(Debug::Info) << "Respawn: " << mTowns->all().size() << " towns to wake in: " << names;
+        }
+        return *mTowns;
+    }
+
     NetServer::WakePlace NetServer::wakePlace(const Player& player, const MWWorld::Ptr& body) const
     {
         MWBase::World& world = *MWBase::Environment::get().getWorld();
-        // Nearer of the closest Temple and Imperial Cult markers (intervention targets)
-        // Inside, from where its door out leads: the character may never have been outside
-        osg::Vec3f from = body.getRefData().getPosition().asVec3();
-        if (!body.getCell()->isExterior())
-            from = exteriorExit(*body.getCell()).value_or(player.mLastExterior);
         WakePlace wake;
+        static const int wantedBounty = MWBase::Environment::get()
+                                            .getESMStore()
+                                            ->get<ESM::GameSetting>()
+                                            .find("iCrimeThreshold")
+                                            ->mValue.getInteger();
+        const bool wanted = body.getClass().getNpcStats(body).getBounty() >= wantedBounty;
+        // Inside, from where its door out leads: the character may never have been outside
+        const std::optional<osg::Vec3f> from = body.getCell()->isExterior()
+            ? std::optional<osg::Vec3f>(body.getRefData().getPosition().asVec3())
+            : exteriorExit(*body.getCell());
+        if (from && (!body.getCell()->isExterior()
+                || body.getCell()->getCell()->getWorldSpace() == ESM::Cell::sDefaultWorldspaceId))
+        {
+            // Only a town it has been to, as its map marks them; with none, the nearest
+            const osg::Vec2f at(from->x(), from->y());
+            Towns::Nearest nearest = towns().nearest(at, [&](const Town& town) {
+                return std::any_of(town.mCells.begin(), town.mCells.end(),
+                    [&](const std::pair<int, int>& cell) { return player.mFound.contains(cell); });
+            });
+            wake.mFound = nearest.mTown != nullptr;
+            if (!wake.mFound)
+                nearest = towns().nearest(at);
+            if (nearest.mTown != nullptr)
+            {
+                wake.mTown = nearest.mTown->mName;
+                const osg::Vec3f flat(nearest.mPoint.x(), nearest.mPoint.y(), 0.f);
+                wake.mAnchor = osg::Vec3f(nearest.mPoint.x(), nearest.mPoint.y(),
+                    world.getTerrainHeightAt(flat, ESM::Cell::sDefaultWorldspaceId) + 64.f);
+                // Guards would arrest or attack it on sight; people in town would attack it, like crime
+                // witnesses (creatures are avoided in town)
+                if (!wanted)
+                    for (const auto& [where, reach] : activeHostiles(body, player.mStory.get(), true))
+                        if ((where - nearest.mPoint).length() < reach - respawnHostileMargin)
+                            wake.mHostileNear = true;
+                wake.mOutside = wanted || wake.mHostileNear;
+                wake.mInTown = !wake.mOutside;
+                return wake;
+            }
+        }
+        // No way out to a town (Mournhold): nearer of the closest Temple and Imperial Cult markers
+        const osg::Vec3f markerFrom = from.value_or(player.mLastExterior);
         float bestDistance = std::numeric_limits<float>::max();
         for (const std::string_view id : { "templemarker", "divinemarker" })
         {
@@ -6038,38 +6149,14 @@ namespace OMWServer
             if (marker.isEmpty())
                 continue;
             // A marker found inside, through doors, is nearer than any outside.
-            const float distance
-                = marker.mCell->isExterior() ? (marker.getRefData().getPosition().asVec3() - from).length() : 0.f;
+            const float distance = marker.mCell->isExterior()
+                ? (marker.getRefData().getPosition().asVec3() - markerFrom).length()
+                : 0.f;
             if (distance < bestDistance)
             {
                 bestDistance = distance;
                 wake.mMarker = marker;
             }
-        }
-        // Characters guards would arrest or attack on sight come back just outside town
-        static const int wantedBounty = MWBase::Environment::get()
-                                            .getESMStore()
-                                            ->get<ESM::GameSetting>()
-                                            .find("iCrimeThreshold")
-                                            ->mValue.getInteger();
-        const MWWorld::ConstPtr& best = wake.mMarker;
-        if (best.isEmpty() || !best.mCell->isExterior()
-            || best.mCell->getCell()->getWorldSpace() != ESM::Cell::sDefaultWorldspaceId)
-            return wake;
-        // Nor in reach of anyone who'd attack it there, like crime witnesses: it would die again
-        if (body.getClass().getNpcStats(body).getBounty() < wantedBounty)
-        {
-            const osg::Vec3f at = best.getRefData().getPosition().asVec3();
-            for (const auto& [where, reach] : activeHostiles(body, player.mStory.get()))
-                if ((where - osg::Vec2f(at.x(), at.y())).length() < reach - respawnHostileMargin)
-                    wake.mHostileNear = true;
-        }
-        if (body.getClass().getNpcStats(body).getBounty() >= wantedBounty || wake.mHostileNear)
-        {
-            const ESM::Cell* town = MWBase::Environment::get().getESMStore()->get<ESM::Cell>().search(
-                best.mCell->getCell()->getGridX(), best.mCell->getCell()->getGridY());
-            wake.mOutside = true;
-            wake.mTown = town != nullptr && !town->mName.empty() ? town->mName : std::string("the town");
         }
         return wake;
     }
@@ -6088,7 +6175,14 @@ namespace OMWServer
                 continue;
             const osg::Vec3f position = body.getRefData().getPosition().asVec3();
             if (body.getCell()->isExterior())
+            {
                 player.mLastExterior = position;
+                // As the client's map marks a named cell it enters
+                const MWWorld::Cell& cell = *body.getCell()->getCell();
+                if (!cell.getNameId().empty() && cell.getWorldSpace() == ESM::Cell::sDefaultWorldspaceId
+                    && player.mFound.insert({ cell.getGridX(), cell.getGridY() }).second)
+                    Log(Debug::Info) << "Network: " << player.mName << " finds " << cell.getNameId();
+            }
             if (!body.getClass().getCreatureStats(body).isDead())
             {
                 player.mDiedAt.reset();
@@ -6117,11 +6211,12 @@ namespace OMWServer
                 // Decided as the respawn below decides it
                 const WakePlace wake = wakePlace(player, body);
                 player.mNotices.push_back(wake.mHostileNear
-                        ? "You have died. Those who would attack you are near the nearest temple or shrine; you will "
-                          "wake in the wilds outside " + wake.mTown + "."
+                        ? "You have died. Those who would attack you are in " + wake.mTown
+                            + "; you will wake in the wilds outside it."
                         : wake.mOutside
                         ? "You have died. With a price on your head, you will wake in the wilds outside " + wake.mTown
                             + "."
+                        : wake.mInTown ? "You have died. You will wake in " + wake.mTown + "."
                         : wake.mMarker.isEmpty() ? std::string("You have died. You will wake where you fell.")
                                                  : std::string("You have died. You will wake at the nearest temple or shrine."));
                 continue;
@@ -6129,10 +6224,10 @@ namespace OMWServer
             if (now - *player.mDiedAt < respawnDelay)
                 continue;
 
-            // Wanted: dead at the marker until the cells outside town load, away from the guards
-            if (player.mRespawnOutside)
+            // Dead at the town until its cells load; outside, away from the guards
+            if (player.mTownRespawn)
             {
-                Player::RespawnOutside& outside = *player.mRespawnOutside;
+                Player::TownRespawn& outside = *player.mTownRespawn;
                 const bool waited = now - outside.mSince >= respawnOutsideWait;
                 MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
                 const auto cellAt = [&](const ESM::Position& at) {
@@ -6145,11 +6240,14 @@ namespace OMWServer
                 // First count the guards and aim past their sight; moving the dead body there loads the cells
                 if (!outside.mAimed)
                 {
-                    if (!cellsReadyAround(outside.mMarker) && !waited)
+                    if (!cellsReadyAround(outside.mAnchor) && !waited)
                         continue;
                     outside.mAimed = true;
-                    outside.mGuards = activeGuards();
-                    outside.mAim = aimOutsideTown(outside);
+                    if (outside.mOutside)
+                    {
+                        outside.mGuards = activeGuards();
+                        outside.mAim = aimOutsideTown(outside);
+                    }
                     if (outside.mAim && !cellsReadyAround(*outside.mAim) && !waited)
                     {
                         ESM::Position at{};
@@ -6160,31 +6258,40 @@ namespace OMWServer
                         continue;
                     }
                 }
-                const osg::Vec3f around = outside.mAim.value_or(outside.mMarker);
+                const osg::Vec3f around = outside.mAim.value_or(outside.mAnchor);
                 if (!cellsReadyAround(around) && !waited)
                     continue;
                 float nearestGuard = 0.f;
                 std::string nearestHostile;
                 const std::optional<ESM::Position> spot
-                    = spotOutsideTown(player, body, outside, around, nearestGuard, nearestHostile);
+                    = spotForTownRespawn(player, body, outside, around, nearestGuard, nearestHostile);
                 const std::string town = outside.mTown;
-                const osg::Vec3f marker = outside.mMarker;
-                player.mRespawnOutside.reset();
+                const osg::Vec3f anchor = outside.mAnchor;
+                const bool inTown = !outside.mOutside;
+                player.mTownRespawn.reset();
                 MWBase::Environment::get().getMechanicsManager()->resurrect(body);
                 player.mDiedAt.reset();
                 if (!spot)
                 {
                     ESM::Position at{};
-                    at.pos[0] = marker.x();
-                    at.pos[1] = marker.y();
-                    at.pos[2] = marker.z();
+                    at.pos[0] = anchor.x();
+                    at.pos[1] = anchor.y();
+                    at.pos[2] = anchor.z();
                     MWWorld::ActionTeleport(cellAt(at), at, false).execute(body);
-                    Log(Debug::Warning) << "Crime: no spot outside " << town << " for " << player.mName
-                                        << "; respawned at the marker";
+                    Log(Debug::Warning) << (inTown ? "Network: no spot in " : "Crime: no spot outside ") << town
+                                        << " for " << player.mName << "; respawned at the town's nearest point";
                     continue;
                 }
                 const ESM::RefId cell = cellAt(*spot);
                 MWWorld::ActionTeleport(cell, *spot, false).execute(body);
+                if (inTown)
+                {
+                    Log(Debug::Info) << "Network: " << player.mName << " respawned in " << town << " at ("
+                                     << static_cast<int>(spot->pos[0]) << ", " << static_cast<int>(spot->pos[1])
+                                     << ", " << static_cast<int>(spot->pos[2]) << ") in " << cell
+                                     << (nearestHostile.empty() ? std::string() : ", " + nearestHostile);
+                    continue;
+                }
                 Log(Debug::Info) << "Crime: " << player.mName << " respawned outside " << town << " at ("
                                  << static_cast<int>(spot->pos[0]) << ", " << static_cast<int>(spot->pos[1]) << ", "
                                  << static_cast<int>(spot->pos[2]) << ") in " << cell << ", "
@@ -6195,17 +6302,34 @@ namespace OMWServer
 
             const WakePlace wake = wakePlace(player, body);
             const MWWorld::ConstPtr& best = wake.mMarker;
-            if (wake.mOutside)
+            if (wake.mInTown || wake.mOutside)
             {
-                player.mRespawnOutside = Player::RespawnOutside{ best.getRefData().getPosition().asVec3(),
-                    wake.mTown, now };
-                MWWorld::ActionTeleport(best.mCell->getCell()->getId(), best.getRefData().getPosition(), false)
+                Player::TownRespawn respawn;
+                respawn.mAnchor = wake.mAnchor;
+                respawn.mTown = wake.mTown;
+                respawn.mSince = now;
+                respawn.mOutside = wake.mOutside;
+                player.mTownRespawn = std::move(respawn);
+                // The dead body goes first, which loads the town
+                ESM::Position at{};
+                at.pos[0] = wake.mAnchor.x();
+                at.pos[1] = wake.mAnchor.y();
+                at.pos[2] = wake.mAnchor.z();
+                const ESM::ExteriorCellLocation location = ESM::positionToExteriorCellLocation(
+                    at.pos[0], at.pos[1], ESM::Cell::sDefaultWorldspaceId);
+                MWWorld::ActionTeleport(
+                    MWBase::Environment::get().getWorldModel()->getExterior(location).getCell()->getId(), at, false)
                     .execute(body);
-                Log(Debug::Info) << "Crime: " << player.mName
-                                 << (wake.mHostileNear ? " died with hostiles in reach of the marker (bounty "
-                                                       : " died wanted (bounty ")
-                                 << body.getClass().getNpcStats(body).getBounty() << "); comes back outside "
-                                 << wake.mTown;
+                Log(Debug::Info) << "Network: " << player.mName << " wakes "
+                                 << (wake.mOutside ? "outside " : "in ") << wake.mTown
+                                 << (wake.mFound ? ", the nearest town it has found"
+                                                 : ", the nearest town; it has found none");
+                if (wake.mOutside)
+                    Log(Debug::Info) << "Crime: " << player.mName
+                                     << (wake.mHostileNear ? " died with hostiles in reach in town (bounty "
+                                                           : " died wanted (bounty ")
+                                     << body.getClass().getNpcStats(body).getBounty() << "); comes back outside "
+                                     << wake.mTown;
                 continue;
             }
             MWBase::Environment::get().getMechanicsManager()->resurrect(body);
@@ -6436,7 +6560,8 @@ namespace OMWServer
         }
     }
 
-    std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles(const MWWorld::Ptr& body, Story* story) const
+    std::vector<std::pair<osg::Vec2f, float>> NetServer::activeHostiles(
+        const MWWorld::Ptr& body, Story* story, bool npcsOnly) const
     {
         // As vanilla isAggressive: Fight plus iFightDistanceBase minus fFightDistanceMultiplier per unit
         // reaches 100 (NPC disposition taken as neutral). Nothing beyond the processing range.
@@ -6473,17 +6598,18 @@ namespace OMWServer
         for (MWWorld::CellStore* cell : MWBase::Environment::get().getWorldScene()->getActiveCells())
         {
             cell->forEachType<ESM::NPC>(judge);
-            cell->forEachType<ESM::Creature>(judge);
+            if (!npcsOnly)
+                cell->forEachType<ESM::Creature>(judge);
         }
         return hostiles;
     }
 
-    std::optional<osg::Vec3f> NetServer::aimOutsideTown(const Player::RespawnOutside& respawn) const
+    std::optional<osg::Vec3f> NetServer::aimOutsideTown(const Player::TownRespawn& respawn) const
     {
         const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
         const float cellSize = static_cast<float>(ESM::getCellSize(worldspace));
-        const std::set<std::pair<int, int>> town = townCellsAt(respawn.mMarker);
-        const osg::Vec2f from(respawn.mMarker.x(), respawn.mMarker.y());
+        const std::set<std::pair<int, int>> town = townCellsAt(respawn.mAnchor);
+        const osg::Vec2f from(respawn.mAnchor.x(), respawn.mAnchor.y());
         // Wilderness cells up to three from the town's.
         std::set<std::pair<int, int>> around;
         for (const auto& [x, y] : town)
@@ -6503,8 +6629,13 @@ namespace OMWServer
                         = corner + osg::Vec2f((i + 0.5f) * cellSize / steps, (j + 0.5f) * cellSize / steps);
                     if (nearestOf(respawn.mGuards, point) < respawnGuardClearance)
                         continue;
-                    if (!best || (point - from).length2() < (*best - from).length2())
-                        best = point;
+                    if (best && (point - from).length2() >= (*best - from).length2())
+                        continue;
+                    // Not out at sea (Seyda Neen): the spot is looked for around it
+                    const osg::Vec3f flat(point.x(), point.y(), 0.f);
+                    if (MWBase::Environment::get().getWorld()->getTerrainHeightAt(flat, worldspace) < 48.f)
+                        continue;
+                    best = point;
                 }
         }
         if (!best)
@@ -6514,17 +6645,17 @@ namespace OMWServer
             MWBase::Environment::get().getWorld()->getTerrainHeightAt(flat, worldspace) + 64.f);
     }
 
-    std::optional<ESM::Position> NetServer::spotOutsideTown(const Player& player, const MWWorld::Ptr& body,
-        const Player::RespawnOutside& respawn, const osg::Vec3f& around, float& nearestGuard,
+    std::optional<ESM::Position> NetServer::spotForTownRespawn(const Player& player, const MWWorld::Ptr& body,
+        const Player::TownRespawn& respawn, const osg::Vec3f& around, float& nearestGuard,
         std::string& nearestHostile) const
     {
         const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
         MWWorld::WorldModel& model = *MWBase::Environment::get().getWorldModel();
         MWWorld::Scene& scene = *MWBase::Environment::get().getWorldScene();
-        const osg::Vec3f& marker = respawn.mMarker;
+        const osg::Vec3f& marker = respawn.mAnchor;
         const std::set<std::pair<int, int>> town = townCellsAt(marker);
 
-        // Grid points in the loaded wilderness cells, nearest the marker first
+        // Grid points in the loaded town or wilderness cells, nearest the anchor first
         const float cellSize = static_cast<float>(ESM::getCellSize(worldspace));
         const ESM::ExteriorCellLocation centre
             = ESM::positionToExteriorCellLocation(around.x(), around.y(), worldspace);
@@ -6534,7 +6665,8 @@ namespace OMWServer
             {
                 const int x = centre.mX + dx;
                 const int y = centre.mY + dy;
-                if (!isWild(x, y, town) || !scene.isCellActive(model.getExterior({ x, y, worldspace }, false)))
+                const bool wanted = respawn.mOutside ? isWild(x, y, town) : town.contains({ x, y });
+                if (!wanted || !scene.isCellActive(model.getExterior({ x, y, worldspace }, false)))
                     continue;
                 const osg::Vec2f corner = ESM::indexToPosition({ x, y, worldspace }, false);
                 constexpr int steps = 12;
@@ -6568,7 +6700,9 @@ namespace OMWServer
             if (!good.empty()
                 && (good.size() >= respawnChoices || (point - from).length() > firstGood + respawnSpread))
                 break;
-            const float guard = nearestOf(guards, point);
+            // In town the guards don't matter: it is not wanted
+            const float guard
+                = respawn.mOutside ? nearestOf(guards, point) : std::numeric_limits<float>::max();
             if (guard < respawnGuardClearance && (!good.empty() || (farthest && guard <= farthestGuard)))
                 continue; // not far enough, and no better than what there is
             if (std::any_of(hostiles.begin(), hostiles.end(),

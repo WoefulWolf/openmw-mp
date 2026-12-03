@@ -19,6 +19,7 @@ set(OPENMW_SERVER_SOURCES
     lootrules.cpp
     presentation.cpp
     sharedscripts.cpp
+    towns.cpp
     doortest.cpp
     tickstats.cpp
     testwalker.cpp
@@ -44,6 +45,7 @@ set(OPENMW_SERVER_HEADERS
     containers.hpp
     presentation.hpp
     sharedscripts.hpp
+    towns.hpp
     doortest.hpp
     tickstats.hpp
     testwalker.hpp

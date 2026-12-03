@@ -12,7 +12,7 @@
 namespace Multiplayer::Protocol
 {
     /// Client and server must match exactly
-    constexpr std::uint16_t protocolVersion = 53;
+    constexpr std::uint16_t protocolVersion = 54;
 
     constexpr std::size_t maxNameLength = 32;
     constexpr std::size_t maxPasswordLength = 128;
@@ -567,6 +567,9 @@ namespace Multiplayer::Protocol
         std::int32_t mCount = 0;
         Vec3 mPosition;
         float mYaw = 0;
+        float mRotX = 0; // ESM::Position rot[0] and rot[1]: a content object's copy keeps its tilt
+        float mRotY = 0;
+        float mScale = 1;
         std::string mCell; // Serialized cell id
         std::uint8_t mYours = 0; // 1: the client already has it as mLocalObject
         RefNum mLocalObject;

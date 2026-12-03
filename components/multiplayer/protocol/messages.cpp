@@ -844,6 +844,9 @@ namespace Multiplayer::Protocol
                 w.write(m.mCount);
                 writeVec3(w, m.mPosition);
                 w.write(m.mYaw);
+                w.write(m.mRotX);
+                w.write(m.mRotY);
+                w.write(m.mScale);
                 w.writeString(m.mCell);
                 w.write(m.mYours);
                 writeRefNum(w, m.mLocalObject);
@@ -1762,6 +1765,13 @@ namespace Multiplayer::Protocol
                     throw DecodeError("placed count out of range");
                 m.mPosition = readVec3(r);
                 m.mYaw = r.read<float>();
+                m.mRotX = r.read<float>();
+                m.mRotY = r.read<float>();
+                m.mScale = r.read<float>();
+                if (!std::isfinite(m.mYaw) || !std::isfinite(m.mRotX) || !std::isfinite(m.mRotY))
+                    throw DecodeError("placed rotation out of range");
+                if (!std::isfinite(m.mScale) || m.mScale <= 0 || m.mScale > 100)
+                    throw DecodeError("placed scale out of range");
                 m.mCell = r.readString(maxCellIdLength);
                 m.mYours = r.read<std::uint8_t>();
                 m.mLocalObject = readRefNum(r);

@@ -161,6 +161,7 @@ int main(int argc, char** argv)
     std::uint8_t attacks = 0;
     std::set<std::string> heardSounds;
     std::size_t mapBytes = 0; // --map-bytes: a made-up map this size to send once joined
+    std::string mapMarks; // --map-marks "x,y;x,y": a map in the save's format marking these cells
     std::vector<std::byte> mapIn; // pieces of the map the server sent
     std::map<std::uint32_t, std::vector<std::string>> seenContents; // by container index, as last sent
     std::map<std::string, Protocol::RefNum> placedByRecord; // the last placed of each record, lower case
@@ -260,6 +261,8 @@ int main(int argc, char** argv)
             equip = value;
         else if (key == "--map-bytes")
             mapBytes = static_cast<std::size_t>(std::strtoull(value.c_str(), nullptr, 10));
+        else if (key == "--map-marks")
+            mapMarks = value;
         else if (key == "--tap")
             tap = value == "1";
         else if (key == "--fight-players")
@@ -455,6 +458,39 @@ int main(int argc, char** argv)
                     std::vector<std::byte> map(mapBytes);
                     for (std::size_t i = 0; i < map.size(); ++i)
                         map[i] = static_cast<std::byte>((i * 7 + mapBytes) & 0xff);
+                    if (!mapMarks.empty())
+                    {
+                        // An empty TES3 header record, then a global map record with only its markers
+                        map.clear();
+                        const auto put = [](std::vector<std::byte>& out, const void* data, std::size_t size) {
+                            const auto* bytes = static_cast<const std::byte*>(data);
+                            out.insert(out.end(), bytes, bytes + size);
+                        };
+                        const auto record = [&](const char* name, const std::vector<std::byte>& body) {
+                            const std::uint32_t size = static_cast<std::uint32_t>(body.size());
+                            const std::uint32_t zero = 0;
+                            put(map, name, 4);
+                            put(map, &size, 4);
+                            put(map, &zero, 4);
+                            put(map, &zero, 4);
+                            put(map, body.data(), body.size());
+                        };
+                        std::vector<std::byte> marks;
+                        std::istringstream list(mapMarks);
+                        std::string cell;
+                        while (std::getline(list, cell, ';'))
+                        {
+                            std::int32_t xy[2] = { 0, 0 };
+                            if (std::sscanf(cell.c_str(), "%d,%d", &xy[0], &xy[1]) != 2)
+                                continue;
+                            const std::uint32_t size = sizeof(xy);
+                            put(marks, "MRK_", 4);
+                            put(marks, &size, 4);
+                            put(marks, xy, sizeof(xy));
+                        }
+                        record("TES3", {});
+                        record("GMAP", marks);
+                    }
                     // Paced as the client does
                     for (std::size_t offset = 0; offset < map.size(); offset += Protocol::maxMapPiece)
                     {
@@ -848,10 +884,14 @@ int main(int argc, char** argv)
                     std::printf("%s: told %zu objects are gone\n", name.c_str(), gone->mObjects.size());
                 else if (const auto* placed = std::get_if<Protocol::ObjectPlaced>(&message))
                 {
-                    std::printf("%s: sees %s placed as %u (%s)%s%s\n", name.c_str(), placed->mRecord.c_str(),
+                    char shape[96] = "";
+                    if (placed->mScale != 1.f || placed->mRotX != 0.f || placed->mRotY != 0.f)
+                        std::snprintf(shape, sizeof(shape), " scale %.2f tilt %.2f %.2f", placed->mScale,
+                            placed->mRotX, placed->mRotY);
+                    std::printf("%s: sees %s placed as %u (%s)%s%s%s\n", name.c_str(), placed->mRecord.c_str(),
                         placed->mRefNum.mIndex, placed->mYours ? "its own" : "someone else's",
                         placed->mCharge != -1 ? (" [" + std::to_string(placed->mCharge) + "]").c_str() : "",
-                        placed->mSoul.empty() ? "" : (" {" + placed->mSoul + "}").c_str());
+                        placed->mSoul.empty() ? "" : (" {" + placed->mSoul + "}").c_str(), shape);
                     placedByRecord[Misc::StringUtils::lowerCase(placed->mRecord)] = placed->mRefNum;
                     if (picker && !placed->mYours)
                     {

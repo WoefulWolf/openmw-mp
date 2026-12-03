@@ -2528,8 +2528,8 @@ namespace OMWMp
         position.pos[0] = placed.mPosition.mX;
         position.pos[1] = placed.mPosition.mY;
         position.pos[2] = placed.mPosition.mZ;
-        position.rot[0] = 0;
-        position.rot[1] = 0;
+        position.rot[0] = placed.mRotX;
+        position.rot[1] = placed.mRotY;
         position.rot[2] = placed.mYaw;
         MWWorld::CellStore* cell = nullptr;
         if (placed.mCell.empty())
@@ -2538,6 +2538,7 @@ namespace OMWMp
         else
             cell = &worldModel.getCell(ESM::RefId::deserializeText(placed.mCell));
         MWWorld::ManualRef ref(world.getStore(), record, placed.mCount);
+        ref.getPtr().getCellRef().setScale(placed.mScale);
         ref.getPtr().getCellRef().setCharge(placed.mCharge);
         ref.getPtr().getCellRef().setEnchantmentCharge(placed.mEnchantCharge);
         if (!placed.mSoul.empty())
@@ -3143,6 +3144,7 @@ namespace OMWMp
             body = world.placeObject(ref.getPtr(), cell, position);
             ++mSceneEvents.mPuppetsMade;
             puppet.mRefNum = body.getCellRef().getRefNum();
+            puppet.mPlacedAt.reset();
             world.addRemotePlayer(body); // players pass through players
             puppet.mEquipmentChanged = true; // dress the new body
         }
@@ -3173,8 +3175,15 @@ namespace OMWMp
             }
         }
 
+        // Only the server's track moves it: local physics would walk it on and snap it to the ground, and the
+        // next frame put it back. Others still bump into it.
+        world.setActorCollisionMode(body, false, true);
+        if (puppet.mPlacedAt)
+            noteDrift(body.getRefData().getPosition().asVec3() - *puppet.mPlacedAt);
         // Movement settings only pick the walk or run animation
         place(body, sample->mPosition, sample->mYaw, puppet.mLastState.mPitch);
+        puppet.mPlacedAt = body.getRefData().getPosition().asVec3();
+        mFollowing.push_back(body.getCellRef().getRefNum());
         const Protocol::PlayerState& state = puppet.mLastState;
         MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
         movement.mPosition[0] = state.mRight;
@@ -3335,6 +3344,21 @@ namespace OMWMp
                              << ", equipment " << e.mEquipment;
         mSceneEvents = SceneEvents();
         mSceneEventsSince = at;
+        if (mDrift.mMax > 1.f)
+            Log(Debug::Info) << "Multiplayer: remote players moved between frames by something other than the "
+                                "server, mean "
+                             << mDrift.mSum / mDrift.mFrames << " (vertical " << mDrift.mVertical / mDrift.mFrames
+                             << "), max " << mDrift.mMax << " units over " << mDrift.mFrames << " frames";
+        mDrift = Drift();
+    }
+
+    void ClientHook::noteDrift(const osg::Vec3f& moved)
+    {
+        const float length = moved.length();
+        ++mDrift.mFrames;
+        mDrift.mSum += length;
+        mDrift.mVertical += std::abs(moved.z());
+        mDrift.mMax = std::max(mDrift.mMax, length);
     }
 
     void ClientHook::drawActors(double renderTime)
@@ -3369,6 +3393,8 @@ namespace OMWMp
                 const auto status = mActorStatus.find(it->first);
                 const float pitch = status != mActorStatus.end() ? status->second.mPitch : 0.f;
                 const osg::Vec3f here = actor.getRefData().getPosition().asVec3();
+                MWBase::Environment::get().getWorld()->setActorCollisionMode(actor, false, true);
+                mFollowing.push_back(actor.getCellRef().getRefNum());
                 // Idling near the server's spot: its own idle moves it a little, as in vanilla,
                 // so the shift matches the animation.
                 if (status != mActorStatus.end() && status->second.mIdle >= 2
@@ -3385,6 +3411,14 @@ namespace OMWMp
 
     void ClientHook::afterMechanics(float /*dt*/)
     {
+        // The animations ran; what they would move, the server moves
+        for (const ESM::RefNum& refNum : mFollowing)
+        {
+            const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
+            if (!ptr.isEmpty() && ptr.isInCell())
+                MWBase::Environment::get().getWorld()->queueMovement(ptr, osg::Vec3f());
+        }
+        mFollowing.clear();
         if (!mWelcomed || mDisconnected)
             return;
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();

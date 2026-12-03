@@ -195,9 +195,13 @@ namespace
         placed.mRecord = "\"iron dagger\"";
         placed.mCount = 2;
         placed.mYours = 1;
+        placed.mRotX = 0.25f;
+        placed.mScale = 0.5f;
         const auto decodedPlaced
             = std::get<Protocol::ObjectPlaced>(Protocol::decodeServer(Protocol::encode(Protocol::ServerMessage(placed))));
-        check(decodedPlaced.mRefNum.mIndex == 99 && decodedPlaced.mYours == 1, "placed round trip");
+        check(decodedPlaced.mRefNum.mIndex == 99 && decodedPlaced.mYours == 1 && decodedPlaced.mRotX == 0.25f
+                && decodedPlaced.mScale == 0.5f,
+            "placed round trip");
 
         Protocol::CharacterStats character;
         character.mLevel = 3;

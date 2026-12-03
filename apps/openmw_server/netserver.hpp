@@ -32,6 +32,7 @@
 #include "respawn.hpp"
 #include "storage.hpp"
 #include "story.hpp"
+#include "towns.hpp"
 
 namespace OMWServer
 {
@@ -212,17 +213,20 @@ namespace OMWServer
             std::optional<Multiplayer::Protocol::CharacterStats> mSentCharacter;
             std::optional<std::vector<Multiplayer::Protocol::InventoryItem>> mSentEquipment;
             std::optional<std::chrono::steady_clock::time_point> mDiedAt; // set while dead
-            osg::Vec3f mLastExterior; // for finding the nearest temple
-            struct RespawnOutside
+            osg::Vec3f mLastExterior; // for finding the nearest town
+            // Named exterior cells it has been in or its map shows, as the map marks them: it wakes in those towns
+            std::set<std::pair<int, int>> mFound;
+            struct TownRespawn
             {
-                osg::Vec3f mMarker; // temple or shrine marker
+                osg::Vec3f mAnchor; // the town's point nearest where it died
                 std::string mTown;
                 std::chrono::steady_clock::time_point mSince;
+                bool mOutside = false; // in the wilds outside, away from its guards
                 bool mAimed = false; // guards counted, body on its way
-                std::optional<osg::Vec3f> mAim; // waits here for the cells to load; empty: at the marker
+                std::optional<osg::Vec3f> mAim; // waits here for the cells to load; empty: at the anchor
                 std::vector<osg::Vec3f> mGuards;
             };
-            std::optional<RespawnOutside> mRespawnOutside; // wanted: dead at the marker until a spot is found
+            std::optional<TownRespawn> mTownRespawn; // dead at the town until a spot is found
             std::set<std::uint64_t> mFoes; // as last logged
             bool mInventorySent = false;
             std::set<const void*> mKnownCells; // cells whose removed objects the client knows
@@ -357,12 +361,16 @@ namespace OMWServer
         // Nearest temple or shrine marker, or outside its town if wanted
         struct WakePlace
         {
-            MWWorld::ConstPtr mMarker; // empty: wakes where it fell
+            MWWorld::ConstPtr mMarker; // no town to reach: temple or shrine; empty: wakes where it fell
+            bool mInTown = false;
             bool mOutside = false;
-            bool mHostileNear = false; // outside because someone at the marker would attack
+            bool mHostileNear = false; // outside because people in town would attack
             std::string mTown;
+            osg::Vec3f mAnchor;
+            bool mFound = false; // a town the character has found; else none was, and it is the nearest
         };
         WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;
+        void noteMapMarkers(Player& player, const std::vector<std::byte>& map);
         Player* playerWithBody(const MWWorld::Ptr& actor);
         // Rest and wait for this character alone; world time does not move
         void handleRest(
@@ -563,13 +571,14 @@ namespace OMWServer
         void serveSentence(Multiplayer::Net::ConnectionId connection, Player& player);
         /// Once the screen is dark
         void moveToPrisons();
-        /// Nearest dry, level wilderness spot out of hostiles' reach and guards' sight, else the farthest.
+        /// Nearest dry, level spot out of hostiles' reach: in the town, or in the wilds outside it and out of the
+        /// guards' sight (else the farthest from them).
         /// nearestGuard: distance to the nearest guard; nearestHostile: which hostile and how far (empty: none).
-        std::optional<ESM::Position> spotOutsideTown(const Player& player, const MWWorld::Ptr& body,
-            const Player::RespawnOutside& respawn, const osg::Vec3f& around,
+        std::optional<ESM::Position> spotForTownRespawn(const Player& player, const MWWorld::Ptr& body,
+            const Player::TownRespawn& respawn, const osg::Vec3f& around,
             float& nearestGuard, std::string& nearestHostile) const;
         /// From content data only, since the cells there may not be loaded
-        std::optional<osg::Vec3f> aimOutsideTown(const Player::RespawnOutside& respawn) const;
+        std::optional<osg::Vec3f> aimOutsideTown(const Player::TownRespawn& respawn) const;
         /// All cells around the point are loaded
         bool cellsReadyAround(const osg::Vec3f& at) const;
         /// Actors walking home after a fight (AiInternalTravel), put back if their cell unloads first.
@@ -583,7 +592,10 @@ namespace OMWServer
         std::vector<osg::Vec3f> activeGuards() const;
         /// Non-guard, non-player actors that would attack a character, with their aggro radius
         /// Where actors would attack the body, and how far they reach, by how they stand with its character
-        std::vector<std::pair<osg::Vec2f, float>> activeHostiles(const MWWorld::Ptr& body, Story* story) const;
+        std::vector<std::pair<osg::Vec2f, float>> activeHostiles(
+            const MWWorld::Ptr& body, Story* story, bool npcsOnly = false) const;
+        const Towns& towns() const;
+        mutable std::unique_ptr<Towns> mTowns; // built at the first death
         /// Crimes and stolen goods go into the story to save and back onto each new body
         void keepCrimes(Player& player, const MWWorld::Ptr& body);
         void restoreCrimes(Player& player, const MWWorld::Ptr& body);
