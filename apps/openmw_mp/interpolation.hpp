@@ -22,10 +22,19 @@ namespace OMWMp
             float mYaw;
         };
 
+        /// After a gap (out of view) or a jump no walk makes (a teleport) it starts over, so nothing is drawn
+        /// gliding from where it was last seen
         void push(const Sample& sample)
         {
-            if (!mSamples.empty() && sample.mTime <= mSamples.back().mTime)
-                return; // reordered or duplicate
+            if (!mSamples.empty())
+            {
+                const Sample& last = mSamples.back();
+                if (sample.mTime <= last.mTime)
+                    return; // reordered or duplicate
+                const double gap = sample.mTime - last.mTime;
+                if (gap > maxGap || (sample.mPosition - last.mPosition).length() > maxSpeed * gap)
+                    mSamples.clear();
+            }
             mSamples.push_back(sample);
             while (mSamples.size() > maxSamples)
                 mSamples.pop_front();
@@ -56,6 +65,8 @@ namespace OMWMp
     private:
         static constexpr std::size_t maxSamples = 16;
         static constexpr double maxExtrapolation = 0.25; // seconds
+        static constexpr double maxGap = 0.25; // seconds, several snapshots
+        static constexpr double maxSpeed = 512.0 * 30; // units per second: 512 in a tick
 
         static float angleBetween(float from, float to)
         {
