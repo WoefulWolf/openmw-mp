@@ -427,6 +427,11 @@ namespace OMWServer
         // Slack over the activation distance for client-server latency
         constexpr float activationSlack = 128.f;
 
+        bool isScriptsFile(const std::string& lowerCaseName)
+        {
+            return lowerCaseName.ends_with(".omwscripts");
+        }
+
         // The towns a character's explored map marks (its global map record's markers); the map image is skipped
         void readMapMarkers(const std::vector<std::byte>& map, std::set<std::pair<int, int>>& into)
         {
@@ -505,6 +510,8 @@ namespace OMWServer
         });
         for (std::string& file : mSettings.mContentFiles)
             file = Misc::StringUtils::lowerCase(file);
+        // Scripts add no records: a server-only mod's, or a client's own, may differ
+        std::erase_if(mSettings.mContentFiles, isScriptsFile);
     }
 
     NetServer::~NetServer()
@@ -1267,7 +1274,8 @@ namespace OMWServer
         }
         std::vector<std::string> content;
         for (const std::string& file : hello.mContentFiles)
-            content.push_back(Misc::StringUtils::lowerCase(file));
+            if (!isScriptsFile(Misc::StringUtils::lowerCase(file)))
+                content.push_back(Misc::StringUtils::lowerCase(file));
         if (content != mSettings.mContentFiles)
         {
             std::string expected;

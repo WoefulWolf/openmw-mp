@@ -132,8 +132,18 @@ namespace MWLua
         ESM::LuaScriptsCfg cfg = MWBase::Environment::get().getESMStore()->getLuaScriptsCfg();
         if (!mClientScriptsEnabled)
         {
+            // Multiplayer: a mod's player scripts run on each player's body instead; stock's drive the UI
+            mModPlayerScripts.clear();
             for (ESM::LuaScriptCfg& script : cfg.mScripts)
+            {
+                if ((script.mFlags & ESM::LuaScriptCfg::sPlayer)
+                    && !script.mScriptPath.value().starts_with("scripts/omw/"))
+                {
+                    mModPlayerScripts.emplace_back(script.mScriptPath.value());
+                    Log(Debug::Info) << "Lua: " << script.mScriptPath << " runs on each player's body";
+                }
                 script.mFlags &= ~(ESM::LuaScriptCfg::sPlayer | ESM::LuaScriptCfg::sMenu);
+            }
         }
         mConfiguration.init(std::move(cfg), reload);
         Log(Debug::Verbose) << "Lua scripts configuration (" << mConfiguration.size() << " scripts):";
@@ -845,7 +855,9 @@ namespace MWLua
                 = mConfiguration.getLocalConf(getLiveCellRefType(ptr.mRef), ptr.getCellRef().getRefId(), getId(ptr));
             if (isPlayerBody(ptr))
             {
-                for (const std::string& path : playerBodies().mScripts)
+                std::vector<std::string> paths = playerBodies().mScripts;
+                paths.insert(paths.end(), mModPlayerScripts.begin(), mModPlayerScripts.end());
+                for (const std::string& path : paths)
                 {
                     if (const std::optional<int> id = mConfiguration.findId(VFS::Path::Normalized(path)))
                         autoStartConf.emplace(*id, mConfiguration[*id].mInitializationData);

@@ -225,6 +225,7 @@ namespace MWLua
 
         bool mInitialized = false;
         bool mClientScriptsEnabled = true;
+        std::vector<std::string> mModPlayerScripts; // Multiplayer: run on player bodies instead
         bool mGlobalScriptsStarted = false;
         bool mProcessingInputEvents = false;
         bool mApplyingDelayedActions = false;

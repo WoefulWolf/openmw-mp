@@ -155,6 +155,8 @@ int main(int argc, char** argv)
     // --report-walk: units a second; reports its own positions like a real client
     float reportSpeed = 0.f;
     float reportClimb = 0.f; // --report-climb: units a second of rise while walking, like a cheat
+    bool reportMagicka = false; // --report-magicka 1: own magicka once a second
+    int magickaReported = -1;
     std::string castSpell; // --fight with this spell ready instead of a weapon
     bool fightPlayers = false; // --fight the nearest other player instead of an NPC
     bool tap = false; // --fight with clicks too short for any input to carry
@@ -279,6 +281,8 @@ int main(int argc, char** argv)
             fightActor = static_cast<std::uint32_t>(std::strtoul(value.c_str(), nullptr, 10));
         else if (key == "--report-walk")
             reportSpeed = static_cast<float>(std::atof(value.c_str()));
+        else if (key == "--report-magicka")
+            reportMagicka = value == "1";
         else if (key == "--report-climb")
             reportClimb = static_cast<float>(std::atof(value.c_str()));
     }
@@ -1020,6 +1024,16 @@ int main(int argc, char** argv)
                     std::printf("%s: sees player %u leave\n", name.c_str(), l->mPlayerId);
                 else if (const auto* s = std::get_if<Protocol::Snapshot>(&message))
                 {
+                    if (reportMagicka)
+                    {
+                        const int second = static_cast<int>(std::chrono::duration<double>(Clock::now() - start).count());
+                        if (second != magickaReported)
+                        {
+                            magickaReported = second;
+                            std::printf("%s: MAGICKA %.3f of %.0f at tick %u\n", name.c_str(), s->mStats.mMagicka,
+                                s->mStats.mMagickaBase, s->mTick);
+                        }
+                    }
                     if (s->mAckedInput + 10 < sequence)
                         ++staleAcks;
                     // Far away without a teleport flag: a client would snap
