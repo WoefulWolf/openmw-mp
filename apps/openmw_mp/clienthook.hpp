@@ -69,7 +69,6 @@ namespace OMWMp
             std::uint8_t mAppliedFlags = 0; // as last applied, to start a hit or knockdown once
             std::optional<std::uint8_t> mAppliedAttacks; // attack press count, as last applied
             Multiplayer::Protocol::PlayerAppearance mLooks;
-            std::optional<osg::Vec3f> mPlacedAt; // where it was put last frame
         };
 
         void poll();
@@ -123,16 +122,6 @@ namespace OMWMp
         };
         SceneEvents mSceneEvents;
         double mSceneEventsSince = 0.0;
-        // How far something else moved remote players between frames; the server's track alone should
-        struct Drift
-        {
-            int mFrames = 0;
-            float mSum = 0, mVertical = 0, mMax = 0;
-        };
-        Drift mDrift;
-        void noteDrift(const osg::Vec3f& moved);
-        // Drawn from the server's track this frame: local physics must not move them on
-        std::vector<ESM::RefNum> mFollowing;
         void logSceneEvents();
         std::optional<double> mDisagreeingSince; // prediction off by more than the dead zone since
         void noteCorrection(bool snap, float size, const osg::Vec3f& server);
@@ -177,6 +166,8 @@ namespace OMWMp
         void openBook(const MWWorld::Ptr& book);
         void drawPuppet(Puppet& puppet, double renderTime);
         void drawActors(double renderTime);
+        std::optional<double> mLastDraw;
+        float mDrawStep = 0.f; // seconds since the last draw
         struct ActorStatus;
         void animateActor(const MWWorld::Ptr& actor, const Track& track, double renderTime, ActorStatus& status);
         void removePuppet(std::uint32_t playerId);

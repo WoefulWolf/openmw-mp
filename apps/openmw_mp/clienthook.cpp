@@ -130,6 +130,21 @@ namespace OMWMp
                     ptr, osg::Vec3f(pitch, 0.f, yaw), MWBase::RotationFlag_none);
         }
 
+        // On the ground, a small height difference to the server is this client's own ground under the walk: local
+        // physics keeps it there and the server's height is eased in, so the body doesn't bob between the two.
+        constexpr float groundSlack = 32.f;
+        constexpr float groundEaseRate = 2.f; // per second
+
+        osg::Vec3f followOnGround(const MWWorld::Ptr& ptr, osg::Vec3f target, float dt)
+        {
+            const MWBase::World& world = *MWBase::Environment::get().getWorld();
+            const float here = ptr.getRefData().getPosition().pos[2];
+            const float dz = target.z() - here;
+            if (std::abs(dz) < groundSlack && world.isOnGround(ptr) && !world.isSwimming(ptr) && !world.isFlying(ptr))
+                target.z() = here + dz * std::min(1.f, groundEaseRate * dt);
+            return target;
+        }
+
         osg::Vec3f fromWire(const Protocol::Vec3& v)
         {
             return { v.mX, v.mY, v.mZ };
@@ -1327,6 +1342,8 @@ namespace OMWMp
         if (mClockOffset)
         {
             const double renderTime = now() + *mClockOffset - interpolationDelay;
+            mDrawStep = mLastDraw ? static_cast<float>(std::clamp(renderTime - *mLastDraw, 0.0, 0.1)) : 0.f;
+            mLastDraw = renderTime;
             for (auto& [id, puppet] : mPuppets)
                 drawPuppet(puppet, renderTime);
             mark();
@@ -3144,7 +3161,6 @@ namespace OMWMp
             body = world.placeObject(ref.getPtr(), cell, position);
             ++mSceneEvents.mPuppetsMade;
             puppet.mRefNum = body.getCellRef().getRefNum();
-            puppet.mPlacedAt.reset();
             world.addRemotePlayer(body); // players pass through players
             puppet.mEquipmentChanged = true; // dress the new body
         }
@@ -3175,15 +3191,8 @@ namespace OMWMp
             }
         }
 
-        // Only the server's track moves it: local physics would walk it on and snap it to the ground, and the
-        // next frame put it back. Others still bump into it.
-        world.setActorCollisionMode(body, false, true);
-        if (puppet.mPlacedAt)
-            noteDrift(body.getRefData().getPosition().asVec3() - *puppet.mPlacedAt);
         // Movement settings only pick the walk or run animation
-        place(body, sample->mPosition, sample->mYaw, puppet.mLastState.mPitch);
-        puppet.mPlacedAt = body.getRefData().getPosition().asVec3();
-        mFollowing.push_back(body.getCellRef().getRefNum());
+        place(body, followOnGround(body, sample->mPosition, mDrawStep), sample->mYaw, puppet.mLastState.mPitch);
         const Protocol::PlayerState& state = puppet.mLastState;
         MWMechanics::Movement& movement = body.getClass().getMovementSettings(body);
         movement.mPosition[0] = state.mRight;
@@ -3344,21 +3353,6 @@ namespace OMWMp
                              << ", equipment " << e.mEquipment;
         mSceneEvents = SceneEvents();
         mSceneEventsSince = at;
-        if (mDrift.mMax > 1.f)
-            Log(Debug::Info) << "Multiplayer: remote players moved between frames by something other than the "
-                                "server, mean "
-                             << mDrift.mSum / mDrift.mFrames << " (vertical " << mDrift.mVertical / mDrift.mFrames
-                             << "), max " << mDrift.mMax << " units over " << mDrift.mFrames << " frames";
-        mDrift = Drift();
-    }
-
-    void ClientHook::noteDrift(const osg::Vec3f& moved)
-    {
-        const float length = moved.length();
-        ++mDrift.mFrames;
-        mDrift.mSum += length;
-        mDrift.mVertical += std::abs(moved.z());
-        mDrift.mMax = std::max(mDrift.mMax, length);
     }
 
     void ClientHook::drawActors(double renderTime)
@@ -3393,15 +3387,13 @@ namespace OMWMp
                 const auto status = mActorStatus.find(it->first);
                 const float pitch = status != mActorStatus.end() ? status->second.mPitch : 0.f;
                 const osg::Vec3f here = actor.getRefData().getPosition().asVec3();
-                MWBase::Environment::get().getWorld()->setActorCollisionMode(actor, false, true);
-                mFollowing.push_back(actor.getCellRef().getRefNum());
                 // Idling near the server's spot: its own idle moves it a little, as in vanilla,
                 // so the shift matches the animation.
                 if (status != mActorStatus.end() && status->second.mIdle >= 2
                     && (sample->mPosition - here).length() < idleSlack)
                     place(actor, here, sample->mYaw, pitch);
                 else
-                    place(actor, sample->mPosition, sample->mYaw, pitch);
+                    place(actor, followOnGround(actor, sample->mPosition, mDrawStep), sample->mYaw, pitch);
                 if (status != mActorStatus.end())
                     animateActor(actor, it->second, renderTime, status->second);
             }
@@ -3411,14 +3403,6 @@ namespace OMWMp
 
     void ClientHook::afterMechanics(float /*dt*/)
     {
-        // The animations ran; what they would move, the server moves
-        for (const ESM::RefNum& refNum : mFollowing)
-        {
-            const MWWorld::Ptr ptr = MWBase::Environment::get().getWorldModel()->getPtr(refNum);
-            if (!ptr.isEmpty() && ptr.isInCell())
-                MWBase::Environment::get().getWorld()->queueMovement(ptr, osg::Vec3f());
-        }
-        mFollowing.clear();
         if (!mWelcomed || mDisconnected)
             return;
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
