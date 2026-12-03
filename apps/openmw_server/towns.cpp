@@ -71,8 +71,13 @@ namespace OMWServer
         for (auto& [key, town] : byName)
         {
             const auto found = people.find(key);
-            if (found != people.end() && found->second.second >= 1 && found->second.first >= townPeople)
-                mTowns.push_back(std::move(town));
+            if (found == people.end() || found->second.second < 1 || found->second.first < townPeople)
+                continue;
+            const float cellSize = static_cast<float>(ESM::Land::REAL_SIZE);
+            for (const auto& [x, y] : town.mCells)
+                town.mCentre += osg::Vec2f(x + 0.5f, y + 0.5f) * cellSize;
+            town.mCentre /= static_cast<float>(town.mCells.size());
+            mTowns.push_back(std::move(town));
         }
     }
 

@@ -6134,6 +6134,7 @@ namespace OMWServer
             if (nearest.mTown != nullptr)
             {
                 wake.mTown = nearest.mTown->mName;
+                wake.mCentre = nearest.mTown->mCentre;
                 const osg::Vec3f flat(nearest.mPoint.x(), nearest.mPoint.y(), 0.f);
                 wake.mAnchor = osg::Vec3f(nearest.mPoint.x(), nearest.mPoint.y(),
                     world.getTerrainHeightAt(flat, ESM::Cell::sDefaultWorldspaceId) + 64.f);
@@ -6275,6 +6276,7 @@ namespace OMWServer
                     = spotForTownRespawn(player, body, outside, around, nearestGuard, nearestHostile);
                 const std::string town = outside.mTown;
                 const osg::Vec3f anchor = outside.mAnchor;
+                const osg::Vec2f centre = outside.mCentre;
                 const bool inTown = !outside.mOutside;
                 player.mTownRespawn.reset();
                 MWBase::Environment::get().getMechanicsManager()->resurrect(body);
@@ -6285,6 +6287,7 @@ namespace OMWServer
                     at.pos[0] = anchor.x();
                     at.pos[1] = anchor.y();
                     at.pos[2] = anchor.z();
+                    at.rot[2] = std::atan2(centre.x() - anchor.x(), centre.y() - anchor.y());
                     MWWorld::ActionTeleport(cellAt(at), at, false).execute(body);
                     Log(Debug::Warning) << (inTown ? "Network: no spot in " : "Crime: no spot outside ") << town
                                         << " for " << player.mName << "; respawned at the town's nearest point";
@@ -6315,6 +6318,7 @@ namespace OMWServer
                 Player::TownRespawn respawn;
                 respawn.mAnchor = wake.mAnchor;
                 respawn.mTown = wake.mTown;
+                respawn.mCentre = wake.mCentre;
                 respawn.mSince = now;
                 respawn.mOutside = wake.mOutside;
                 player.mTownRespawn = std::move(respawn);
@@ -6745,7 +6749,8 @@ namespace OMWServer
             position.pos[0] = at.x();
             position.pos[1] = at.y();
             position.pos[2] = at.z() + 8.f;
-            position.rot[2] = std::atan2(marker.x() - at.x(), marker.y() - at.y()); // facing the town
+            // Facing the town, not away from it
+            position.rot[2] = std::atan2(respawn.mCentre.x() - at.x(), respawn.mCentre.y() - at.y());
             if (guard >= respawnGuardClearance)
             {
                 if (good.empty())

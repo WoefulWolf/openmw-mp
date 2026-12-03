@@ -329,8 +329,12 @@ namespace OMWServer
                 body.mGridCenter.reset();
                 changed = true;
             }
+            // A teleport centres the grid on where it lands, as stock's; only walking keeps the old centre
+            const osg::Vec3f position = ptr.getRefData().getPosition().asVec3();
+            const std::optional<osg::Vec3f> from = body.mHold ? std::optional(body.mHold->mAt) : body.mLastSpot;
+            const bool jumped = from && (position - *from).length() > teleportDistance;
             const ESM::ExteriorCellLocation grid = gridFor(
-                body.mGridCenter, ptr.getRefData().getPosition().asVec3(), ptr.getCell()->getCell()->getWorldSpace());
+                jumped ? std::nullopt : body.mGridCenter, position, ptr.getCell()->getCell()->getWorldSpace());
             if (body.mGridCenter != grid)
             {
                 body.mGridCenter = grid;

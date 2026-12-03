@@ -219,6 +219,7 @@ namespace OMWServer
             struct TownRespawn
             {
                 osg::Vec3f mAnchor; // the town's point nearest where it died
+                osg::Vec2f mCentre; // it wakes facing this
                 std::string mTown;
                 std::chrono::steady_clock::time_point mSince;
                 bool mOutside = false; // in the wilds outside, away from its guards
@@ -367,6 +368,7 @@ namespace OMWServer
             bool mHostileNear = false; // outside because people in town would attack
             std::string mTown;
             osg::Vec3f mAnchor;
+            osg::Vec2f mCentre;
             bool mFound = false; // a town the character has found; else none was, and it is the nearest
         };
         WakePlace wakePlace(const Player& player, const MWWorld::Ptr& body) const;

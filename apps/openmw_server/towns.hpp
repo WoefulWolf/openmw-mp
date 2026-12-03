@@ -23,6 +23,7 @@ namespace OMWServer
     {
         std::string mName;
         std::set<std::pair<int, int>> mCells;
+        osg::Vec2f mCentre; // of its cells
     };
 
     class Towns
